@@ -111,6 +111,21 @@ local function buildCache(player: Player)
 		end
 	end
 	cache[player] = out
+	if d then
+		local stale = {}
+		for id in d.moves do
+			if not out[id] then
+				table.insert(stale, id)
+			end
+		end
+		if #stale > 0 then
+			ProfileService.Update(player, function(data)
+				for _, id in stale do
+					data.moves[id] = nil
+				end
+			end)
+		end
+	end
 end
 
 function MoveService.GetMove(player: Player, id: string): Move?
@@ -220,6 +235,18 @@ function MoveService.Save(player: Player, raw: any): { [string]: any }
 	move.code = if existing then (existing :: Move).code else nil
 	move.author = player.UserId
 	move.version = Config.SchemaVersion
+	-- what we store must still be valid after angle rounding
+	if not MoveValidator.Validate(MoveCodec.Decode(MoveCodec.Encode(move))) then
+		return result(false, "This move sits exactly on a limit; ease it back slightly.")
+	end
+	local d = ProfileService.Get(player)
+	local count = 0
+	for _ in (d and d.moves or {}) do
+		count += 1
+	end
+	if not existing and count >= MoveService.MaxMoves(player) then
+		return result(false, `Your library is full ({count}/{MoveService.MaxMoves(player)}). Delete a move or get more slots in the Shop.`)
+	end
 	move.code = publishCode(player, move)
 	local ok, why = addToLibrary(player, move)
 	if not ok then
@@ -395,17 +422,23 @@ function MoveService.Start()
 	Remotes.Function("SaveMove").OnServerInvoke = function(player, raw)
 		return MoveService.Save(player, raw)
 	end
+	local function limited(player: Player): { [string]: any }?
+		if not RateLimiter.Allow(player, "Library", 4, 6) then
+			return result(false, "Slow down a little.")
+		end
+		return nil
+	end
 	Remotes.Function("DeleteMove").OnServerInvoke = function(player, id)
-		return MoveService.Delete(player, id)
+		return limited(player) or MoveService.Delete(player, id)
 	end
 	Remotes.Function("EquipSlot").OnServerInvoke = function(player, slot, id)
-		return MoveService.EquipSlot(player, slot, id)
+		return limited(player) or MoveService.EquipSlot(player, slot, id)
 	end
 	Remotes.Function("RedeemCode").OnServerInvoke = function(player, code)
 		return MoveService.Redeem(player, code)
 	end
 	Remotes.Function("CopyPreset").OnServerInvoke = function(player, id)
-		return MoveService.CopyPreset(player, id)
+		return limited(player) or MoveService.CopyPreset(player, id)
 	end
 	Remotes.Function("TestMove").OnServerInvoke = function(player, raw)
 		return MoveService.Test(player, raw)

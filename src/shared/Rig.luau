@@ -198,11 +198,17 @@ function Rig.Driver(character: Model, timeout: number?): Driver?
 		ragdolled = false,
 	} :: any
 
+	local last: { [string]: Vector3 } = {}
 	function driver.SetPose(self: Driver, pose: Pose)
 		for name, j in self.joints do
 			local angles = pose[name]
 			if angles then
 				angles = JointLimits.Clamp(name, angles)
+				angles = Vector3.new(math.round(angles.X), math.round(angles.Y), math.round(angles.Z))
+				if last[name] == angles then
+					continue
+				end
+				last[name] = angles
 				j.target.CFrame = j.c0
 					* CFrame.fromEulerAnglesXYZ(math.rad(angles.X), math.rad(angles.Y), math.rad(angles.Z))
 			end
@@ -210,7 +216,7 @@ function Rig.Driver(character: Model, timeout: number?): Driver?
 	end
 
 	function driver.SetStrength(self: Driver, mult: number)
-		if self.ragdolled then
+		if self.ragdolled or math.abs(mult - self.strength) < 0.04 then
 			return
 		end
 		self.strength = mult

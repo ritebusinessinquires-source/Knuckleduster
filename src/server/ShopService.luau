@@ -201,15 +201,24 @@ function ShopService.Start()
 		end
 	end)
 	Remotes.Function("GetProfile").OnServerInvoke = function(player)
+		if not RateLimiter.Allow(player, "GetProfile", 1, 3) then
+			return nil
+		end
 		return view(player)
 	end
 	Remotes.Function("BuyItem").OnServerInvoke = function(player, kind, id)
 		return ShopService.Buy(player, kind, id)
 	end
 	Remotes.Function("EquipStyle").OnServerInvoke = function(player, id)
+		if not RateLimiter.Allow(player, "Equip", 3, 5) then
+			return result(false, "Slow down a little.")
+		end
 		return ShopService.EquipStyle(player, id)
 	end
 	Remotes.Function("EquipCosmetic").OnServerInvoke = function(player, kind, id)
+		if not RateLimiter.Allow(player, "Equip", 3, 5) then
+			return result(false, "Slow down a little.")
+		end
 		return ShopService.EquipCosmetic(player, kind, id)
 	end
 	Players.PlayerRemoving:Connect(function(player)

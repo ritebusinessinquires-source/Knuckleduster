@@ -28,6 +28,8 @@ local state = {
 	scores = {} :: { [number]: Score },
 	votes = {} :: { [Player]: string },
 	results = nil :: { any }?,
+	roundId = 0,
+	farm = {} :: { [string]: number },
 }
 
 local RoundStateRemote: RemoteEvent
@@ -101,6 +103,7 @@ local function broadcast()
 		votes = if state.phase == "Intermission" then voteCounts() else nil,
 		maps = MapBuilder.Order,
 		results = state.results,
+		roundId = state.roundId,
 	})
 end
 
@@ -136,6 +139,8 @@ local function startRound()
 	state.votes = {}
 	state.scores = {}
 	state.results = nil
+	state.farm = {}
+	state.roundId += 1
 	state.phase = "Round"
 	state.endsAt = os.clock() + Config.RoundLength
 	MapBuilder.ResetProps(state.map)
@@ -196,10 +201,20 @@ local function onKnockdown(attacker: CombatService.Fighter?, victim: CombatServi
 		return
 	end
 	local player = attacker.player :: Player
-	ProfileService.AddRewards(player, Config.CashPerKnockdown, Config.XPPerKnockdown)
-	ProfileService.Update(player, function(d)
-		d.stats.knockdowns += 1
-	end)
+	-- no farming: bots and the gym pay nothing, and repeat knockdowns on one victim stop paying
+	local rewarded = not victim.isBot and not attacker.inTraining and not victim.inTraining
+	if rewarded then
+		local key = `{player.UserId}:{victim.model.Name}`
+		local n = (state.farm[key] or 0) + 1
+		state.farm[key] = n
+		rewarded = n <= 4
+	end
+	if rewarded then
+		ProfileService.AddRewards(player, Config.CashPerKnockdown, Config.XPPerKnockdown)
+		ProfileService.Update(player, function(d)
+			d.stats.knockdowns += 1
+		end)
+	end
 	if state.phase == "Round" and inArena(player) and not victim.inTraining then
 		local s = scoreFor(player)
 		s.knockdowns += 1
@@ -210,8 +225,12 @@ local function setTraining(player: Player, on: boolean)
 	if (player:GetAttribute("InTraining") == true) == on then
 		return
 	end
-	player:SetAttribute("InTraining", on)
 	local f = player.Character and CombatService.Get(player.Character)
+	if f and (f.downed or f.grabbedBy or f.grab or os.clock() - f.lastHit < 4) then
+		NotifyRemote:FireClient(player, "You can't leave mid-fight. Wait a few seconds after being hit.")
+		return
+	end
+	player:SetAttribute("InTraining", on)
 	if f then
 		f.inTraining = on
 		CombatService.Reset(f)

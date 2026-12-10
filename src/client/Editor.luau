@@ -236,10 +236,24 @@ local function duration(): number
 	return draft.keyframes[#draft.keyframes].t
 end
 
-local function changed()
+local lastRefresh = 0
+local refreshPending = false
+
+local function refreshNow()
+	refreshPending = false
+	lastRefresh = os.clock()
 	dirty = true
 	for _, fn in refreshers do
 		fn()
+	end
+end
+
+-- Heavy work (validation, timeline, trail) runs at most ~10 times a second while dragging.
+local function changed()
+	if os.clock() - lastRefresh > 0.1 then
+		refreshNow()
+	else
+		refreshPending = true
 	end
 end
 
@@ -270,6 +284,7 @@ local function rebuildTrail()
 			local ball = Instance.new("Part")
 			ball.Anchored = true
 			ball.CanCollide = false
+			ball.CanQuery = false
 			ball.Shape = Enum.PartType.Ball
 			ball.Material = Enum.Material.Neon
 			ball.Size = Vector3.one * (if live then 0.35 else 0.18)
@@ -984,6 +999,9 @@ function Editor.Start()
 		end
 		local focus = Vector3.new(0, 2.6, 0)
 		cam.CFrame = CFrame.lookAt(focus + CFrame.Angles(0, math.rad(viewYaw), 0) * Vector3.new(0, 1.2, viewDist), focus)
+		if refreshPending and os.clock() - lastRefresh > 0.1 then
+			refreshNow()
+		end
 		if dirty then
 			dirty = false
 			rebuildTrail()

@@ -89,8 +89,8 @@ local function addTag(model: Model)
 	if tags[model] or model == player.Character then
 		return
 	end
-	local head = model:FindFirstChild("Head")
-	if not head then
+	local head = model:FindFirstChild("Head") or model:WaitForChild("Head", 10)
+	if not head or tags[model] then
 		return
 	end
 	local bb = UI.new("BillboardGui", {
@@ -150,10 +150,10 @@ local function watchFighters()
 	local function consider(inst: Instance)
 		if inst:IsA("Model") then
 			if inst:GetAttribute("KD_Fighter") then
-				addTag(inst)
+				task.spawn(addTag, inst)
 			else
 				inst:GetAttributeChangedSignal("KD_Fighter"):Once(function()
-					addTag(inst)
+					task.spawn(addTag, inst)
 				end)
 			end
 		end
@@ -443,8 +443,8 @@ function HUD.Start()
 			UI.label("No fighters yet", { TextSize = 13, TextColor3 = T.Sub, LayoutOrder = 1, Parent = scores })
 		end
 		-- results
-		if s.results ~= lastResults then
-			lastResults = s.results
+		if s.roundId ~= lastResults then
+			lastResults = s.roundId
 			UI.clear(resultsPanel, true)
 			if s.results and s.phase == "Intermission" then
 				resultsPanel.Visible = true

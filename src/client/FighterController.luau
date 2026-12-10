@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
+local Impulse = require(Shared.Impulse)
 local MoveMath = require(Shared.MoveMath)
 local Remotes = require(Shared.Remotes)
 local Rig = require(Shared.Rig)
@@ -205,7 +206,7 @@ function FighterController.Dodge()
 		dir = -r.CFrame.LookVector
 	end
 	dir = Vector3.new(dir.X, 0, dir.Z).Unit
-	r.AssemblyLinearVelocity = Vector3.new(dir.X * Config.DodgeSpeed, r.AssemblyLinearVelocity.Y + 4, dir.Z * Config.DodgeSpeed)
+	Impulse.Apply(r, Vector3.new(dir.X * Config.DodgeSpeed, 4, dir.Z * Config.DodgeSpeed), 0.18)
 	DodgeRemote:FireServer()
 end
 
@@ -369,7 +370,7 @@ local function step(dt: number)
 				local lunge = cur.move.lunge
 				if lunge and lunge ~= 0 then
 					local look = r.CFrame.LookVector
-					r.AssemblyLinearVelocity += Vector3.new(look.X, 0, look.Z).Unit * lunge
+					Impulse.Apply(r, Vector3.new(look.X, 0, look.Z).Unit * lunge, 0.22)
 				end
 			end
 		end
@@ -432,7 +433,11 @@ function FighterController.Start()
 		if typeof(velocity) ~= "Vector3" or not r then
 			return
 		end
-		r.AssemblyLinearVelocity += velocity
+		if ragdolled then
+			r.AssemblyLinearVelocity += velocity
+		else
+			Impulse.Apply(r, velocity, 0.2)
+		end
 		if type(loosen) == "number" and loosen > 0 then
 			looseUntil = os.clock() + Config.HitLooseTime * math.clamp(loosen * 1.5, 0.3, 1.5)
 		end

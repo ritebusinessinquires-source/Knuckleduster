@@ -14,7 +14,7 @@ local Styles = require(Shared.Styles)
 local ProfileService = {}
 
 local STORE_NAME = "KD_Profiles_v1"
-local LOCK_TIMEOUT = 600 -- seconds before a lock from a crashed server is considered stale
+local LOCK_TIMEOUT = 180 -- seconds before a lock from a crashed server is considered stale
 local AUTOSAVE = 60
 
 export type Data = {
@@ -114,7 +114,14 @@ local function retry<T>(fn: () -> T, attempts: number): (boolean, T | string)
 	return false, tostring(lastErr)
 end
 
+local releasing: { [number]: boolean } = {}
+
 local function loadProfile(player: Player): Session?
+	-- a quick rejoin on this same server must wait for the previous release save
+	local waited = 0
+	while releasing[player.UserId] and waited < 30 do
+		waited += task.wait(0.2)
+	end
 	if not store then
 		return { data = defaults(), dirty = false, persistent = false, released = false }
 	end
@@ -223,7 +230,7 @@ local function onPlayerAdded(player: Player)
 		return
 	end
 	if not session then
-		player:Kick("Your Knuckledust profile is still open in another server. Please rejoin in a minute.")
+		player:Kick("Couldn't load your Knuckledust profile (it may still be open in another server, or Roblox data is down). Please rejoin in a minute.")
 		return
 	end
 	sessions[player] = session
@@ -238,8 +245,10 @@ local function onPlayerRemoving(player: Player)
 		return
 	end
 	s.released = true
-	saveProfile(player, s, true)
+	releasing[player.UserId] = true
 	sessions[player] = nil
+	saveProfile(player, s, true)
+	releasing[player.UserId] = nil
 end
 
 function ProfileService.Start()

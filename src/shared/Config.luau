@@ -100,7 +100,7 @@ Config.MaxContactSpeed = 130
 Config.ContactSpeedSlack = 30
 
 -- Physics guard ---------------------------------------------------------------
-Config.MaxCharacterSpeed = 140
+Config.MaxCharacterSpeed = 45 -- horizontal studs/s outside dodge/lunge/knockback grace windows
 Config.TeleportDistance = 60
 Config.PhysicsStrikeLimit = 4
 

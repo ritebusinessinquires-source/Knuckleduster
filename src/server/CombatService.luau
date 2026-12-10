@@ -10,6 +10,7 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
+local Impulse = require(Shared.Impulse)
 local MoveMath = require(Shared.MoveMath)
 local MoveRunner = require(Shared.MoveRunner)
 local Remotes = require(Shared.Remotes)
@@ -61,6 +62,7 @@ export type Fighter = {
 	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
 	sentBalance: number,
 	sentStamina: number,
+	airTime: number?,
 }
 
 local fighters: { [Model]: Fighter } = {}
@@ -365,7 +367,7 @@ local function knockback(f: Fighter, velocity: Vector3, loosen: number)
 	if f.player and homeOwner(f) == f.player and not f.grabbedBy then
 		KnockbackRemote:FireClient(f.player, velocity, loosen)
 	else
-		f.root.AssemblyLinearVelocity += velocity
+		Impulse.Apply(f.root, velocity, 0.2)
 	end
 end
 
@@ -476,6 +478,18 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	return damage
 end
 
+local STRIKER_PARTS = {
+	Left = { "LeftHand", "LeftLowerArm" },
+	Right = { "RightHand", "RightLowerArm" },
+	Kick = { "RightFoot", "RightLowerLeg" },
+	Head = { "Head" },
+	Torso = { "UpperTorso" },
+}
+
+local function speedCap(cur: any): number
+	return math.min(Config.MaxContactSpeed, cur.stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + math.abs(cur.move.lunge or 0))
+end
+
 local function validateClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, binding: any): (Fighter?, BasePart?, string?)
 	if typeof(victimModel) ~= "Instance" or not victimModel:IsA("Model") then
 		return nil, nil, "victim"
@@ -524,9 +538,20 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 	if speed < Config.MinContactSpeed then
 		return nil, nil, "too slow"
 	end
-	local cap = math.min(Config.MaxContactSpeed, stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + attacker.root.AssemblyLinearVelocity.Magnitude)
-	if speed > cap then
-		speed = cap -- clamp rather than reject: physics overshoot is normal, exploits gain nothing
+	-- the striking limb must actually be near the claimed part (as the server sees both)
+	local near = false
+	for _, name in STRIKER_PARTS[cur.move.striker or cur.move.hand] do
+		local s = attacker.model:FindFirstChild(name)
+		if s and s:IsA("BasePart") then
+			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + victim.root.AssemblyLinearVelocity.Magnitude * 0.12
+			if (s.Position - part.Position).Magnitude <= slack then
+				near = true
+				break
+			end
+		end
+	end
+	if not near then
+		return nil, nil, "no contact"
 	end
 	return victim, part, nil
 end
@@ -578,8 +603,8 @@ function CombatService.TryGrab(f: Fighter, target: Fighter): (boolean, string?)
 	socket.Attachment0 = a0
 	socket.Attachment1 = a1
 	socket.Parent = hand
-	-- the grabber simulates both bodies so both players see the same throw
-	setOwner(target.model, homeOwner(f))
+	-- the server simulates the held body: a client never gets to move someone else
+	setOwner(target.model, nil)
 	target.humanoid.PlatformStand = true
 	target.grabbedBy = f
 	target.breakPresses = 0
@@ -652,18 +677,30 @@ end
 
 -- Per-frame upkeep ------------------------------------------------------------------------
 
+local revocations: { [Player]: number } = {}
+local groundParams = RaycastParams.new()
+groundParams.FilterType = Enum.RaycastFilterType.Exclude
+
 local function strike(f: Fighter, why: string)
 	local t = now()
 	table.insert(f.strikes, t)
 	while f.strikes[1] and t - f.strikes[1] > 10 do
 		table.remove(f.strikes, 1)
 	end
-	if #f.strikes >= Config.PhysicsStrikeLimit and f.player then
-		warn(`[Knuckledust] physics check: reclaiming ownership from {f.player.Name} ({why})`)
-		f.ownershipRevokedUntil = t + 3
+	local player = f.player
+	if #f.strikes >= Config.PhysicsStrikeLimit and player then
 		f.strikes = {}
+		local n = (revocations[player] or 0) + 1
+		revocations[player] = n
+		warn(`[Knuckledust] physics check: {player.Name} ({why}), offence {n}`)
+		if n >= 4 then
+			player:Kick("Movement check failed repeatedly.")
+			return
+		end
+		local hold = 3 * n
+		f.ownershipRevokedUntil = t + hold
 		setOwner(f.model, nil)
-		task.delay(3.1, function()
+		task.delay(hold + 0.1, function()
 			if f.model.Parent and not f.grabbedBy then
 				setOwner(f.model, homeOwner(f))
 			end
@@ -687,14 +724,28 @@ local function physicsGuard(dt: number)
 		local pos = f.root.Position
 		local elapsed = t - f.lastPosTime
 		local delta = (pos - f.lastPos).Magnitude
-		if t > f.allowFastUntil and not f.grabbedBy then
+		local flatDelta = Vector3.new(pos.X - f.lastPos.X, 0, pos.Z - f.lastPos.Z).Magnitude
+		if t > f.allowFastUntil and not f.grabbedBy and not f.downed then
 			if delta > Config.TeleportDistance then
 				strike(f, "teleport")
 				f.root.CFrame = CFrame.new(f.lastPos) * f.root.CFrame.Rotation
 				f.root.AssemblyLinearVelocity = Vector3.zero
 				continue
-			elseif elapsed > 0 and delta / elapsed > Config.MaxCharacterSpeed then
+			elseif elapsed > 0 and flatDelta / elapsed > Config.MaxCharacterSpeed then
 				strike(f, "speed")
+			end
+			-- hovering: rising, or far above the ground with no reason to be
+			groundParams.FilterDescendantsInstances = { f.model }
+			local below = workspace:Raycast(pos, Vector3.new(0, -40, 0), groundParams)
+			local airborne = below == nil or pos.Y - below.Position.Y > 12
+			if airborne and f.root.AssemblyLinearVelocity.Y > -2 and pos.Y >= f.lastPos.Y then
+				f.airTime = (f.airTime or 0) + elapsed
+				if f.airTime > 1.5 then
+					f.airTime = 0
+					strike(f, "flying")
+				end
+			else
+				f.airTime = 0
 			end
 		end
 		f.lastPos = pos
@@ -742,7 +793,7 @@ local function upkeep(dt: number)
 		local vy = f.root.AssemblyLinearVelocity.Y
 		if vy > -6 then
 			local drop = f.peakY - pos.Y
-			if drop > Config.FallSafeHeight and not f.grabbedBy then
+			if drop > Config.FallSafeHeight then
 				local damage = math.min(Config.MaxFallDamage, (drop - Config.FallSafeHeight) * Config.FallDamagePerStud)
 				local last = f.lastAttacker
 				local credit = if last and t - last.time < 6 then last else nil
@@ -801,9 +852,7 @@ function CombatService.Start()
 		end
 		local victim, part = validateClaim(f, victimModel, partName, speed, binding)
 		if victim and part then
-			local stats = (f.current :: any).stats
-			local cap = math.min(Config.MaxContactSpeed, stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + f.root.AssemblyLinearVelocity.Magnitude)
-			CombatService.ApplyHit(f, victim, part, math.min(speed, cap))
+			CombatService.ApplyHit(f, victim, part, math.min(speed, speedCap(f.current)))
 		end
 	end)
 
@@ -861,6 +910,7 @@ function CombatService.Start()
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
+		revocations[player] = nil
 		local f = byPlayer[player]
 		if f then
 			CombatService.Unregister(f.model)

@@ -57,7 +57,8 @@ function CharacterService.ApplyCosmetics(model: Model, player: Player)
 	end
 	-- aura
 	local torso = model:FindFirstChild("UpperTorso")
-	if torso then
+	if torso and model:GetAttribute("AuraId") ~= (eq.Aura or "") then
+		model:SetAttribute("AuraId", eq.Aura or "")
 		local old = torso:FindFirstChild("KD_Aura")
 		if old then
 			old:Destroy()
@@ -119,7 +120,11 @@ spawnInner = function(player: Player)
 	local style = Styles.ById[data.style] or Styles.ById[Styles.Default]
 	humanoid.WalkSpeed = style.stats.walkSpeed
 	Rig.Build(model)
-	model:PivotTo(CharacterService.SpawnProvider(player))
+	local spawnCf = CharacterService.SpawnProvider(player)
+	pcall(function()
+		player:RequestStreamAroundAsync(spawnCf.Position, 5)
+	end)
+	model:PivotTo(spawnCf)
 	model.Parent = Workspace
 	player.Character = model
 	CombatService.SetOwner(model, player)
@@ -151,6 +156,9 @@ function CharacterService.Place(player: Player, cf: CFrame)
 	if f and f.grab then
 		CombatService.ReleaseGrab(f, false)
 	end
+	pcall(function()
+		player:RequestStreamAroundAsync(cf.Position, 5)
+	end)
 	model:PivotTo(cf)
 	for _, p in model:GetDescendants() do
 		if p:IsA("BasePart") then

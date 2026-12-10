@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveRunner = require(Shared.MoveRunner)
+local Impulse = require(Shared.Impulse)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
 
@@ -32,6 +33,7 @@ type Bot = {
 	lungedFor: any,
 	ragdolled: boolean,
 	thinkEvery: number,
+	poseAccum: number?,
 }
 
 local bots: { Bot } = {}
@@ -268,6 +270,10 @@ local function step(dt: number)
 		if not bot.model.Parent or not f.model.Parent then
 			continue
 		end
+		if not f.root.Parent or f.root.Position.Y < -150 then
+			bot.model:Destroy()
+			continue
+		end
 		-- ragdoll state follows the server's Downed flag
 		if f.downed ~= bot.ragdolled then
 			bot.ragdolled = f.downed
@@ -303,13 +309,18 @@ local function step(dt: number)
 			local first = MoveRunner.FirstActive(cur.move) or 0
 			if cur.move.lunge and bot.lungedFor ~= cur and state.moveTime >= first then
 				bot.lungedFor = cur
-				f.root.AssemblyLinearVelocity += f.root.CFrame.LookVector * cur.move.lunge
+				local look = f.root.CFrame.LookVector
+				Impulse.Apply(f.root, Vector3.new(look.X, 0, look.Z).Unit * cur.move.lunge, 0.22)
 			end
 		else
 			state.move = nil
 		end
 		local pose, strength, live = FighterPoser.Compute(state, dt)
-		bot.driver:SetPose(pose)
+		bot.poseAccum = (bot.poseAccum or 0) + dt
+		if bot.poseAccum >= 1 / 30 or live then
+			bot.poseAccum = 0
+			bot.driver:SetPose(pose)
+		end
 		local stamina = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
 		bot.driver:SetStrength(strength * stamina * (Styles.ById[f.styleId].stats.jointStrength))
 		if live then
