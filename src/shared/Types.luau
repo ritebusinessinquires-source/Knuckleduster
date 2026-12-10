@@ -28,6 +28,7 @@ export type Move = {
 	lunge: number?, -- studs/s forward (negative = back step) applied at the first active frame
 	striker: Striker?, -- strike with head/torso instead of the hand/foot implied by `hand`
 	code: string?, -- share code, assigned by the server when saved
+	icon: string?, -- pose icon id from Icons.luau
 }
 
 export type StanceStats = {
@@ -53,7 +54,7 @@ export type Style = {
 	guard: Pose,
 	stats: StanceStats,
 	moves: { [string]: Move }, -- move id -> move
-	bindings: { [string]: string }, -- "Left.Forward" etc. -> move id
+	bindings: { [string]: string }, -- Basic1/Basic2/Kick/Stomp/Slot1..4 -> move id
 	order: number,
 }
 

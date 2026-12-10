@@ -6,6 +6,7 @@ local MoveValidator = shim.require("MoveValidator")
 local MoveMath = shim.require("MoveMath")
 local MoveCodec = shim.require("MoveCodec")
 local Config = shim.require("Config")
+local Icons = shim.require("Icons")
 
 local failures = 0
 local maxBudget = 0
@@ -23,8 +24,40 @@ for _, style in Styles.List do
 		if not ok then failures += 1 end
 		if s.budget > maxBudget then maxBudget = s.budget end
 	end
-	assert(count >= 6 and count <= 8, style.id .. " should have 6 to 8 moves")
+	assert(count >= 6 and count <= 10, style.id .. " should have 6 to 10 moves")
+	for _, binding in Styles.Bindings do
+		assert(style.bindings[binding], style.id .. " is missing binding " .. binding)
+	end
+	for id, move in style.moves do
+		assert(move.icon and Icons.ById[move.icon], id .. " has no valid icon")
+	end
 end
+assert(#Styles.SlotKeys == 4 and Styles.SlotKeys[1] == "E" and Styles.SlotKeys[4] == "C", "hotbar keys are E R T C")
+
+-- icons
+assert(#Icons.List >= 30, "need at least 30 pose icons, have " .. #Icons.List)
+local JointLimits = shim.require("JointLimits")
+for _, icon in Icons.List do
+	for _, j in JointLimits.Joints do
+		local v = icon.pose[j]
+		assert(v, icon.id .. " missing joint " .. j)
+		local c = JointLimits.Clamp(j, v)
+		assert(c == v, icon.id .. " " .. j .. " outside joint limits " .. tostring(v))
+	end
+end
+-- icon survives the codec + validator; junk icon ids are dropped
+do
+	local raw = MoveCodec.Decode(MoveCodec.Encode(Styles.FindMove("Boxer.Hook")))
+	raw.icon = "Roundhouse"
+	local ok, why = MoveValidator.Validate(raw)
+	assert(ok, why)
+	local san = MoveValidator.Sanitize(raw)
+	assert(san.icon == "Roundhouse", "icon kept")
+	raw.icon = "NotAnIcon"
+	san = MoveValidator.Sanitize(raw)
+	assert(san.icon == nil, "bad icon dropped")
+end
+print("icons", #Icons.List)
 print("max preset budget", maxBudget, "cap", Config.Validation.PowerBudget)
 
 -- negative cases

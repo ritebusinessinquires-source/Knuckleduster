@@ -8,6 +8,7 @@ local Config = require(script.Parent.Config)
 local JointLimits = require(script.Parent.JointLimits)
 local MoveMath = require(script.Parent.MoveMath)
 local MoveRunner = require(script.Parent.MoveRunner)
+local Icons = require(script.Parent.Icons)
 
 type Move = Types.Move
 type Keyframe = Types.Keyframe
@@ -102,6 +103,7 @@ function MoveValidator.Sanitize(raw: any): (Move?, string?)
 		lunge = raw.lunge,
 		striker = raw.striker,
 		code = if type(raw.code) == "string" then string.sub(raw.code, 1, 12) else nil,
+		icon = if type(raw.icon) == "string" and Icons.ById[raw.icon] then raw.icon else nil,
 	}
 	return move, nil
 end

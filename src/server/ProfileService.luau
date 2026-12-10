@@ -24,6 +24,7 @@ export type Data = {
 	level: number,
 	styles: { [string]: boolean },
 	style: string,
+	classChosen: boolean, -- picked a starting class on first join
 	moves: { [string]: any }, -- id -> encoded move
 	slots: { string }, -- move ids, "" = empty
 	cashSlots: number,
@@ -38,8 +39,9 @@ local function defaults(): Data
 		cash = 150,
 		xp = 0,
 		level = 1,
-		styles = { Brawler = true, Boxer = true },
+		styles = {}, -- the starting class is granted by ShopService.ChooseClass
 		style = Styles.Default,
+		classChosen = false,
 		moves = {},
 		slots = { "", "", "", "" },
 		cashSlots = 0,

@@ -194,14 +194,14 @@ local brawler = style({
 		stomp("Brawler"),
 	},
 	bindings = {
-		["Left.Forward"] = "Brawler.Jab",
-		["Left.Side"] = "Brawler.WildHook",
-		["Left.Up"] = "Brawler.ShoulderCharge",
-		["Right.Forward"] = "Brawler.Straight",
-		["Right.Side"] = "Brawler.Haymaker",
-		["Right.Up"] = "Brawler.Overhand",
-		["Kick.Forward"] = "Brawler.FrontKick",
-		["Kick.Side"] = "Brawler.Stomp",
+		Basic1 = "Brawler.Jab",
+		Basic2 = "Brawler.Straight",
+		Kick = "Brawler.FrontKick",
+		Stomp = "Brawler.Stomp",
+		Slot1 = "Brawler.Haymaker",
+		Slot2 = "Brawler.Overhand",
+		Slot3 = "Brawler.ShoulderCharge",
+		Slot4 = "Brawler.WildHook",
 	},
 })
 
@@ -245,16 +245,17 @@ local boxer = style({
 			{ t = 0.3, sh = V(80, 0, -32), el = V(135), both = true, strength = 1 },
 			{ t = 0.42, sh = boxerStance[1], el = boxerStance[2], both = true },
 		}, { lunge = -18, cooldown = 0.8 }),
+		stomp("Boxer"),
 	},
 	bindings = {
-		["Left.Forward"] = "Boxer.Jab",
-		["Left.Side"] = "Boxer.LeadHook",
-		["Left.Up"] = "Boxer.LeadUppercut",
-		["Right.Forward"] = "Boxer.Cross",
-		["Right.Side"] = "Boxer.Hook",
-		["Right.Up"] = "Boxer.Uppercut",
-		["Kick.Forward"] = "Boxer.ToeKick",
-		["Kick.Side"] = "Boxer.Slip",
+		Basic1 = "Boxer.Jab",
+		Basic2 = "Boxer.Cross",
+		Kick = "Boxer.ToeKick",
+		Stomp = "Boxer.Stomp",
+		Slot1 = "Boxer.Hook",
+		Slot2 = "Boxer.Uppercut",
+		Slot3 = "Boxer.LeadHook",
+		Slot4 = "Boxer.Slip",
 	},
 })
 
@@ -314,16 +315,17 @@ local kicker = style({
 			{ 0.38, V(10, 80, 85), V(-10) },
 			{ 0.62, LEG_REST[1], LEG_REST[2] },
 		}, { cooldown = 0.9 }),
+		stomp("Kicker"),
 	},
 	bindings = {
-		["Left.Forward"] = "Kicker.Jab",
-		["Left.Side"] = "Kicker.Backfist",
-		["Left.Up"] = "Kicker.LeadUppercut",
-		["Right.Forward"] = "Kicker.Cross",
-		["Right.Side"] = "Kicker.LowKick",
-		["Right.Up"] = "Kicker.HighKick",
-		["Kick.Forward"] = "Kicker.PushKick",
-		["Kick.Side"] = "Kicker.Roundhouse",
+		Basic1 = "Kicker.Jab",
+		Basic2 = "Kicker.Cross",
+		Kick = "Kicker.PushKick",
+		Stomp = "Kicker.Stomp",
+		Slot1 = "Kicker.Roundhouse",
+		Slot2 = "Kicker.HighKick",
+		Slot3 = "Kicker.LowKick",
+		Slot4 = "Kicker.Backfist",
 	},
 })
 
@@ -379,33 +381,66 @@ local grappler = style({
 		stomp("Grappler"),
 	},
 	bindings = {
-		["Left.Forward"] = "Grappler.Palm",
-		["Left.Side"] = "Grappler.ShortHook",
-		["Left.Up"] = "Grappler.Headbutt",
-		["Right.Forward"] = "Grappler.ForearmSmash",
-		["Right.Side"] = "Grappler.Clothesline",
-		["Right.Up"] = "Grappler.Uppercut",
-		["Kick.Forward"] = "Grappler.Knee",
-		["Kick.Side"] = "Grappler.Stomp",
+		Basic1 = "Grappler.Palm",
+		Basic2 = "Grappler.ForearmSmash",
+		Kick = "Grappler.Knee",
+		Stomp = "Grappler.Stomp",
+		Slot1 = "Grappler.Headbutt",
+		Slot2 = "Grappler.Clothesline",
+		Slot3 = "Grappler.ShortHook",
+		Slot4 = "Grappler.Uppercut",
 	},
 })
 
+Styles.MoveIcons = {
+	["Brawler.Jab"] = "Jab",
+	["Brawler.WildHook"] = "Hook",
+	["Brawler.ShoulderCharge"] = "ShoulderCharge",
+	["Brawler.Straight"] = "Cross",
+	["Brawler.Haymaker"] = "Haymaker",
+	["Brawler.Overhand"] = "Overhand",
+	["Brawler.FrontKick"] = "FrontKick",
+	["Brawler.Stomp"] = "Stomp",
+	["Boxer.Jab"] = "Jab",
+	["Boxer.LeadHook"] = "LeadHook",
+	["Boxer.LeadUppercut"] = "Uppercut",
+	["Boxer.Cross"] = "Cross",
+	["Boxer.Hook"] = "Hook",
+	["Boxer.Uppercut"] = "Uppercut",
+	["Boxer.ToeKick"] = "FrontKick",
+	["Boxer.Slip"] = "Slip",
+	["Boxer.Stomp"] = "Stomp",
+	["Kicker.Jab"] = "Jab",
+	["Kicker.Backfist"] = "Backfist",
+	["Kicker.LeadUppercut"] = "Uppercut",
+	["Kicker.Cross"] = "Cross",
+	["Kicker.LowKick"] = "LowKick",
+	["Kicker.HighKick"] = "HighKick",
+	["Kicker.PushKick"] = "PushKick",
+	["Kicker.Roundhouse"] = "Roundhouse",
+	["Kicker.Stomp"] = "Stomp",
+	["Grappler.Palm"] = "PalmStrike",
+	["Grappler.ShortHook"] = "LeadHook",
+	["Grappler.Headbutt"] = "Headbutt",
+	["Grappler.ForearmSmash"] = "ForearmSmash",
+	["Grappler.Clothesline"] = "Clothesline",
+	["Grappler.Uppercut"] = "Uppercut",
+	["Grappler.Knee"] = "Knee",
+	["Grappler.Stomp"] = "Stomp",
+}
+
 for _, s in { brawler, boxer, kicker, grappler } do
+	for id, move in s.moves do
+		move.icon = Styles.MoveIcons[id]
+	end
 	table.insert(Styles.List, s)
 	Styles.ById[s.id] = s
 end
 
 Styles.Default = "Brawler"
-Styles.Bindings = {
-	"Left.Forward",
-	"Left.Side",
-	"Left.Up",
-	"Right.Forward",
-	"Right.Side",
-	"Right.Up",
-	"Kick.Forward",
-	"Kick.Side",
-}
+-- Every binding a class fills. Slot1..Slot4 are the E / R / T / C hotbar.
+Styles.Bindings = { "Basic1", "Basic2", "Kick", "Stomp", "Slot1", "Slot2", "Slot3", "Slot4" }
+Styles.SlotKeys = { "E", "R", "T", "C" }
 Styles.LegRest = { RightHip = LEG_REST[1], RightKnee = LEG_REST[2], LeftHip = mirror(LEG_REST[1]), LeftKnee = LEG_REST[2] }
 
 -- Any preset move by id ("Boxer.Jab")

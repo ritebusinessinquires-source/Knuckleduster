@@ -20,6 +20,9 @@ local CombatService = require(script.Parent.CombatService)
 
 local BotService = {}
 
+-- Everything a class can throw except Stomp (only useful on a downed target).
+local BOT_BINDINGS = { "Basic1", "Basic2", "Kick", "Slot1", "Slot2", "Slot3", "Slot4" }
+
 type Bot = {
 	model: Model,
 	fighter: CombatService.Fighter,
@@ -256,7 +259,7 @@ local function think(bot: Bot, t: number)
 					end
 				end)
 			else
-				local binding = Styles.Bindings[math.random(1, #Styles.Bindings)]
+				local binding = BOT_BINDINGS[math.random(1, #BOT_BINDINGS)]
 				CombatService.StartMove(f, binding, 0)
 			end
 		end

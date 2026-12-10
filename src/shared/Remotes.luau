@@ -39,6 +39,7 @@ local FUNCTIONS = {
 	"TestMove",
 	"TopMoves",
 	"EquipCosmetic",
+	"ChooseClass",
 }
 
 local folder: Folder

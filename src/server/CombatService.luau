@@ -210,6 +210,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		byPlayer[opts.player] = f
 	end
 	model:SetAttribute("KD_Fighter", true)
+	model:AddTag("KD_Fighter")
 	model:SetAttribute("Style", f.styleId)
 	model:SetAttribute("Downed", false)
 	model:SetAttribute("Guarding", false)
@@ -302,11 +303,12 @@ function CombatService.ResolveMove(f: Fighter, binding: string): Move?
 		end
 		local slot = string.match(binding, "^Slot(%d)$")
 		if slot then
+			-- a custom move equipped on this hotbar key overrides the class move
 			local id = d.slots[tonumber(slot) :: number]
-			if id and id ~= "" then
-				return MoveService.GetMove(player, id)
+			local custom = if id and id ~= "" then MoveService.GetMove(player, id) else nil
+			if custom then
+				return custom
 			end
-			return nil
 		end
 		if binding == "Test" then
 			return if f.inTraining then MoveService.GetTestMove(player) else nil

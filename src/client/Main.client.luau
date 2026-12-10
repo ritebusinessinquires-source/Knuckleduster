@@ -6,6 +6,7 @@ local StarterGui = game:GetService("StarterGui")
 local TextChatService = game:GetService("TextChatService")
 
 local CameraController = require(script.Parent.CameraController)
+local ClassPicker = require(script.Parent.ClassPicker)
 local Editor = require(script.Parent.Editor)
 local FighterController = require(script.Parent.FighterController)
 local HUD = require(script.Parent.HUD)
@@ -26,6 +27,7 @@ HUD.Start()
 Menu.Start()
 Editor.Start()
 InputController.Start()
+ClassPicker.Start()
 
 local function toggleMenu()
 	if Editor.IsOpen() then
@@ -50,12 +52,12 @@ local function toggleEditor()
 end
 
 InputController.OnMenu = toggleMenu
-InputController.OnEditor = toggleEditor
 HUD.OnMenu = toggleMenu
 HUD.OnEditor = toggleEditor
 Menu.OnEditMove = openEditor
 Menu.Toast = HUD.Toast
 Editor.Toast = HUD.Toast
+ClassPicker.Toast = HUD.Toast
 
 -- VIP chat badge (purely cosmetic)
 TextChatService.OnIncomingMessage = function(message: TextChatMessage)
@@ -72,5 +74,5 @@ TextChatService.OnIncomingMessage = function(message: TextChatMessage)
 end
 
 task.delay(3, function()
-	HUD.Toast("LMB / RMB punch · move the mouse while punching to hook (sideways) or uppercut (up) · F guard · G grab · Q kick · Space dodge", Color3.fromRGB(255, 196, 92))
+	HUD.Toast("Click punch · E R T C class moves · Q kick · F guard · G grab · Space dodge · M menu", Color3.fromRGB(255, 196, 92))
 end)

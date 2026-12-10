@@ -11,10 +11,12 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
+local Icons = require(Shared.Icons)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
 
 local FighterController = require(script.Parent.FighterController)
+local IconRenderer = require(script.Parent.IconRenderer)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -247,7 +249,7 @@ function HUD.Start()
 		HUD.OnMenu()
 	end)
 	UI.accent(menuBtn)
-	UI.button("Move Editor [E]", { Size = UDim2.fromOffset(140, 34), Parent = buttons }, function()
+	UI.button("Move Editor", { Size = UDim2.fromOffset(140, 34), Parent = buttons }, function()
 		HUD.OnEditor()
 	end)
 	local trainBtn = UI.button("Training", { Size = UDim2.fromOffset(110, 34), Parent = buttons })
@@ -334,20 +336,79 @@ function HUD.Start()
 		Parent = gui,
 	}, { UI.corner(3) })
 
-	-- bottom centre: custom slots
+	-- bottom centre: E R T C hotbar with pose icons (tap on touch screens)
 	local slotBar = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -16),
-		Size = UDim2.fromOffset(4 * 132, 44),
+		Position = UDim2.new(0.5, 0, 1, -12),
+		Size = UDim2.fromOffset(4 * 92, 104),
 		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Center) })
-	local slotLabels = {}
-	for i = 1, Config.CustomSlots do
-		local p = UI.panel({ Size = UDim2.fromOffset(126, 40), Parent = slotBar })
-		UI.label(tostring(i), { Size = UDim2.fromOffset(20, 40), Position = UDim2.fromOffset(8, 0), Font = T.Title, TextColor3 = T.Accent, Parent = p })
-		slotLabels[i] = UI.label("empty", { Size = UDim2.new(1, -32, 1, 0), Position = UDim2.fromOffset(28, 0), TextSize = 13, TextColor3 = T.Sub, TextTruncate = Enum.TextTruncate.AtEnd, Parent = p })
+	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) })
+	type SlotUI = { icon: ViewportFrame, name: TextLabel, cd: Frame, cdText: TextLabel, custom: Frame, moveId: string? }
+	local slotUis: { SlotUI } = {}
+	for i, key in Styles.SlotKeys do
+		local btn = UI.new("TextButton", {
+			Text = "",
+			AutoButtonColor = false,
+			BackgroundColor3 = T.Panel,
+			BackgroundTransparency = 0.1,
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(84, 104),
+			LayoutOrder = i,
+			Parent = slotBar,
+		}, { UI.corner(10), UI.stroke(T.Panel2, 2) })
+		local icon = IconRenderer.Create(nil, { Size = UDim2.fromOffset(76, 76), Position = UDim2.fromOffset(4, 4), Parent = btn })
+		UI.corner(8).Parent = icon
+		UI.label(key, {
+			Font = T.Bold,
+			TextSize = 18,
+			TextColor3 = T.Bg,
+			BackgroundColor3 = T.Accent2,
+			BackgroundTransparency = 0,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Size = UDim2.fromOffset(24, 24),
+			Position = UDim2.fromOffset(2, 2),
+			ZIndex = 4,
+			Parent = btn,
+		})
+		local custom = UI.new("Frame", { BackgroundColor3 = T.Blue, Size = UDim2.fromOffset(8, 8), Position = UDim2.new(1, -12, 0, 6), ZIndex = 4, Visible = false, Parent = btn }, { UI.corner(4) })
+		local name = UI.label("-", { Size = UDim2.new(1, -6, 0, 20), Position = UDim2.fromOffset(3, 81), TextSize = 13, TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, Parent = btn })
+		local cd = UI.new("Frame", { BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.35, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset(4, 80), Size = UDim2.fromOffset(76, 0), ZIndex = 3, Parent = btn })
+		local cdText = UI.label("", { Size = UDim2.fromOffset(76, 76), Position = UDim2.fromOffset(4, 4), TextXAlignment = Enum.TextXAlignment.Center, Font = T.Bold, TextSize = 22, ZIndex = 5, Parent = btn })
+		btn.Activated:Connect(function()
+			FighterController.Use(`Slot{i}`)
+		end)
+		slotUis[i] = { icon = icon, name = name, cd = cd, cdText = cdText, custom = custom, moveId = nil }
 	end
+	local function refreshHotbar()
+		local p = State.Profile
+		for i, ui in slotUis do
+			local move = FighterController.Resolve(`Slot{i}`)
+			ui.moveId = move and move.id
+			ui.name.Text = if move then move.name else "-"
+			IconRenderer.Set(ui.icon, Icons.For(move))
+			local id = p and p.slots[i]
+			ui.custom.Visible = id ~= nil and id ~= "" and move ~= nil and move.id == id
+		end
+	end
+	local nextHotbar = 0
+	RunService.RenderStepped:Connect(function()
+		local t = os.clock()
+		if t >= nextHotbar then
+			nextHotbar = t + 0.5
+			refreshHotbar()
+		end
+		for _, ui in slotUis do
+			local left, total = FighterController.CooldownLeft(ui.moveId)
+			if left > 0 and total > 0 then
+				ui.cd.Size = UDim2.fromOffset(76, math.floor(76 * math.clamp(left / total, 0, 1)))
+				ui.cdText.Text = string.format("%.1f", left)
+			else
+				ui.cd.Size = UDim2.fromOffset(76, 0)
+				ui.cdText.Text = ""
+			end
+		end
+	end)
 
 	-- vote / results panel
 	local votePanel = UI.panel({
@@ -391,12 +452,7 @@ function HUD.Start()
 		if not p then
 			return
 		end
-		for i = 1, Config.CustomSlots do
-			local id = p.slots[i]
-			local m = id and id ~= "" and p.moves[id]
-			slotLabels[i].Text = if m then m.name else "empty"
-			slotLabels[i].TextColor3 = if m then T.Text else T.Sub
-		end
+		refreshHotbar()
 	end
 	State.ProfileChanged:Connect(refreshProfile)
 	refreshProfile()

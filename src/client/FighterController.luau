@@ -3,6 +3,7 @@
 -- hit reporting (claims only; the server decides damage), knockback, knockdown ragdoll and
 -- get-up, guard, grabs and dodges.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -52,6 +53,7 @@ local looseUntil = 0
 local ragdolled = false
 local lastDodge = 0
 local testMove: Move? = nil
+local nextMaintain = 0
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
 
 local messageEvent = Instance.new("BindableEvent")
@@ -74,6 +76,16 @@ function FighterController.SetTestMove(move: Move?)
 	testMove = move
 end
 
+-- Seconds left on a move's cooldown, and the full lockout it started with.
+local cooldownTotal: { [string]: number } = {}
+function FighterController.CooldownLeft(moveId: string?): (number, number)
+	if not moveId then
+		return 0, 0
+	end
+	local left = (cooldowns[moveId] or 0) - os.clock()
+	return math.max(0, left), cooldownTotal[moveId] or 0
+end
+
 function FighterController.Character(): Model?
 	return char
 end
@@ -88,7 +100,10 @@ function FighterController.Resolve(binding: string): Move?
 	local slot = string.match(binding, "^Slot(%d)$")
 	if slot then
 		local id = profile and profile.slots[tonumber(slot) :: number]
-		return if id and id ~= "" then profile.moves[id] else nil
+		local custom = if id and id ~= "" then profile.moves[id] else nil
+		if custom then
+			return custom
+		end
 	end
 	if binding == "Test" then
 		return if player:GetAttribute("InTraining") then testMove else nil
@@ -119,8 +134,30 @@ local function startNow(binding: string, move: Move): boolean
 	end
 	current = { binding = binding, move = move, stats = stats, start = t, lunged = false, hits = {} }
 	cooldowns[move.id] = t + stats.duration + move.cooldown
+	cooldownTotal[move.id] = stats.duration + move.cooldown
 	MoveStartRemote:FireServer(binding)
 	return true
+end
+
+-- A downed fighter close in front turns Kick into the class Stomp.
+local function downedNearby(): boolean
+	local r = root
+	if not r then
+		return false
+	end
+	local look = r.CFrame.LookVector
+	for _, m in CollectionService:GetTagged("KD_Fighter") do
+		if m:IsA("Model") and m ~= char and m:GetAttribute("Downed") then
+			local mr = m:FindFirstChild("HumanoidRootPart")
+			if mr and mr:IsA("BasePart") then
+				local off = mr.Position - r.Position
+				if off.Magnitude < 6 and look:Dot(off.Unit) > 0 then
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 function FighterController.Use(binding: string)
@@ -131,10 +168,13 @@ function FighterController.Use(binding: string)
 		ThrowRemote:FireServer()
 		return
 	end
+	if binding == "Kick" and downedNearby() then
+		binding = "Stomp"
+	end
 	local move = FighterController.Resolve(binding)
 	if not move then
 		if string.match(binding, "^Slot") then
-			messageEvent:Fire("That slot is empty. Equip a move in Menu > Moves.")
+			messageEvent:Fire("Nothing on that key. Equip a move in Menu > Moves.")
 		end
 		return
 	end
@@ -167,8 +207,8 @@ function FighterController.Grab()
 	end
 	local best, bestDist = nil, 7
 	local look = (root :: BasePart).CFrame.LookVector
-	for _, m in Workspace:GetDescendants() do
-		if m:IsA("Model") and m ~= char and m:GetAttribute("KD_Fighter") then
+	for _, m in CollectionService:GetTagged("KD_Fighter") do
+		if m:IsA("Model") and m ~= char then
 			local r = m:FindFirstChild("HumanoidRootPart")
 			if r and r:IsA("BasePart") then
 				local off = r.Position - (root :: BasePart).Position
@@ -335,6 +375,10 @@ local function step(dt: number)
 		return
 	end
 	local t = os.clock()
+	if t >= nextMaintain then
+		nextMaintain = t + 0.5
+		d:Maintain()
+	end
 	local styleId = (c:GetAttribute("Style") or Styles.Default) :: string
 	local style = Styles.ById[styleId] or Styles.ById[Styles.Default]
 	poser.style = style

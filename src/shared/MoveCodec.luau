@@ -37,6 +37,7 @@ function MoveCodec.Encode(move: Move): { [string]: any }
 		lunge = move.lunge,
 		striker = move.striker,
 		code = move.code,
+		icon = move.icon,
 	}
 end
 
@@ -75,6 +76,7 @@ function MoveCodec.Decode(data: any): any
 		lunge = data.lunge,
 		striker = data.striker,
 		code = data.code,
+		icon = data.icon,
 	}
 end
 

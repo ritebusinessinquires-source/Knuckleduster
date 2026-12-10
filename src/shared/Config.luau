@@ -71,7 +71,7 @@ Config.ThrowSpeed = 55
 
 -- Active ragdoll joints -----------------------------------------------------
 Config.JointMaxTorque = 60000
-Config.JointResponsiveness = 70
+Config.JointResponsiveness = 110
 Config.HitLooseTime = 0.35 -- joint strength dip after being hit
 Config.HitLooseFactor = 0.25
 

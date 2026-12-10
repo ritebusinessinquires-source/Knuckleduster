@@ -33,6 +33,7 @@ export type Driver = {
 	SetPose: (self: Driver, pose: Pose) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
 	SetRagdoll: (self: Driver, on: boolean) -> (),
+	Maintain: (self: Driver) -> (),
 }
 
 local function findMotor(character: Model, joint: string): Motor6D?
@@ -60,6 +61,9 @@ function Rig.Build(character: Model)
 	end
 	humanoid.RequiresNeck = false
 	humanoid.BreakJointsOnDeath = false
+	-- Automatic scaling rebuilds the rig's Motor6Ds (re-enabled), which would freeze every
+	-- limb in its rest pose and make moves invisible. Scaling is already baked in.
+	humanoid.AutomaticScalingEnabled = false
 	for _, joint in JointLimits.Joints do
 		local motor = findMotor(character, joint)
 		if not motor or not motor.Part0 or not motor.Part1 then
@@ -100,6 +104,12 @@ function Rig.Build(character: Model)
 		nc.Parent = part1
 
 		motor.Enabled = false
+		-- Anything that turns the motor back on (humanoid internals, scripts) loses.
+		motor:GetPropertyChangedSignal("Enabled"):Connect(function()
+			if motor.Enabled then
+				motor.Enabled = false
+			end
+		end)
 	end
 	for _, d in character:GetDescendants() do
 		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
@@ -215,6 +225,23 @@ function Rig.Driver(character: Model, timeout: number?): Driver?
 		end
 	end
 
+	-- The physics owner simulates with its own copy of the joints: make sure the posable motors
+	-- are off locally and the joint records still point at live instances.
+	function driver.Maintain(self: Driver)
+		local stale = false
+		for _, j in self.joints do
+			if not j.motor.Parent or not j.target.Parent or not j.align.Parent then
+				stale = true
+			elseif j.motor.Enabled then
+				j.motor.Enabled = false
+			end
+		end
+		if stale then
+			self.joints = getJoints(self.character)
+			table.clear(last)
+		end
+	end
+
 	function driver.SetStrength(self: Driver, mult: number)
 		if self.ragdolled or math.abs(mult - self.strength) < 0.04 then
 			return
@@ -239,6 +266,7 @@ function Rig.Driver(character: Model, timeout: number?): Driver?
 		end
 	end
 
+	driver:Maintain()
 	return driver :: Driver
 end
 

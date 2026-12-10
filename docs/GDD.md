@@ -32,7 +32,7 @@ Every feature should serve at least one of these four; anything that serves none
 ## Core gameplay loop
 
 1. **Queue or drop in** to an arena round (joining mid-round spawns you straight into the current map).
-2. **Fight** with your equipped style and any custom moves bound to your four slots.
+2. **Fight** with your class: click for basics, **E R T C** for the class's four signature moves (or custom moves you put on those keys).
 3. **Earn** Cash and XP from knockdowns, wins and round placement.
 4. **Improve** by unlocking a new style, buying side-grades, or opening the move editor to tune or build a move.
 5. **Test** the move on the training dummy (key 5 in the gym), then take it back into a round.
@@ -45,8 +45,9 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 
 - Standard R15 rig built from the player's own avatar (`CreateHumanoidModelFromDescription`), so avatars and clothing carry over and joints map one-to-one to the editor.
 - **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. Each is a `BallSocketConstraint` plus an `AlignOrientation` (TwoAttachment) pulling the child limb toward `C0 × pose`. Root, waist, neck, wrists and ankles stay rigid so the Humanoid acts as the balance controller.
+- The replaced Motor6Ds stay disabled: automatic scaling is turned off on the Humanoid (it would rebuild the rig with live motors and freeze every limb in its rest pose), the server snaps any re-enabled motor back off, and the physics owner re-checks its local copies twice a second.
 - Angle convention (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
-- Joint torque = `60000 × keyframe stiffness × style jointStrength`; drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
+- Joint torque = `60000 × keyframe stiffness × style jointStrength`, responsiveness 110; drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
 - Legs run a procedural walk cycle scaled by speed; arms hold the style stance (or guard pose).
 - Knockdown: joints go limp (2% torque), limbs collide, Humanoid enters `Physics`; get-up restores everything and stands the fighter upright.
 
@@ -56,19 +57,21 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 |---|---|---|---|
 | Move | WASD | Left stick | Thumbstick |
 | Camera | Mouse (locked) | Right stick | Drag empty screen |
-| Attack (left / right hand) | LMB / RMB | LT / RT | L / R buttons |
-| Attack direction | Mouse movement in the 70 ms after the click | Right stick while trigger held | Swipe on the attack button |
+| Basic attack (combo alternates the class's two basics) | LMB | RT | Punch |
+| Heavy basic (second basic) | RMB | LT | — |
+| **Hotbar moves 1–4** | **E / R / T / C** (1–4 also work) | X / Y / D-pad left / D-pad right | Tap the hotbar icons |
+| Kick (becomes **Stomp** next to a downed fighter) | Q | B | Kick |
 | Block / guard | F (hold) | LB | Guard (hold) |
 | Grab / throw | G (attack while holding = throw) | RB | Grab |
-| Kick | Q (+ mouse direction) | B (+ right stick) | Kick (+ swipe) |
 | Dodge / step | Space (+ WASD direction) | A | Dodge |
-| Custom move slots 1–4 | 1–4 | D-pad | Moves radial menu |
-| Test move (gym only) | 5 | — | — |
-| Taunt | T | Y | — |
-| Break free when grabbed | X (mash) or any attack | X | Tap attack |
-| Menu / editor | M / E | Select | HUD buttons |
+| Test move (gym only) | 5 | D-pad down | — |
+| Taunt | B | D-pad up | — |
+| Break free when grabbed | X (mash) or any attack | any attack | Tap attack |
+| Menu | M | Select | HUD button |
+| Move editor | Menu → Moves or the HUD button (no hotkey) | HUD button | HUD button |
 
-Direction mapping: no movement or downward = **Forward**, mostly horizontal = **Side**, upward = **Up**. Kick has Forward and Side.
+The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name and a cooldown sweep. A blue dot marks a custom move that replaced the class move on that key.
+
 
 ### Hits and damage
 
@@ -87,20 +90,27 @@ Direction mapping: no movement or downward = **Forward**, mostly horizontal = **
 - **Stamina 100**, regenerates 22/s after 0.6 s idle. Costs: moves `6 + 0.35 × power`, dodge 18, grab 15. Moves need at least half their cost. Below 25 stamina joints weaken (slower swings, easier to topple).
 - **Dodge:** 52 studs/s burst in the movement direction (backstep with no input), 0.6 s cooldown.
 
-## Preset attack styles
+## Classes (preset attack styles)
 
-Each style = 8 bound moves + stance + guard pose + stance stats. All moves are plain Move data validated by the same rules as player moves (`tests/run_tests.luau` checks every preset).
+On first join every player picks a **class** on a full-screen picker that shows each class's E R T C hotbar as pose icons. The chosen class is unlocked for free, equipped, and its moves fill the hotbar immediately. Other classes are bought later in Menu → Classes (Brawler and Boxer free, Kicker 750 Cash / level 3, Grappler 1000 Cash / level 5).
 
-| Style | Identity | Bindings (L.Fwd / L.Side / L.Up · R.Fwd / R.Side / R.Up · Kick.Fwd / Kick.Side) | Stance stats | Unlock |
-|---|---|---|---|---|
-| Brawler | Default all-rounder; wide, heavy swings | Jab / Wild Hook / Shoulder Charge · Straight / **Haymaker** / **Overhand** · Front Kick / Stomp | Walk 16, get-up 2.2 s, guard 60% | Free |
-| Boxer | Fast hands, tight guard, footwork | **Jab** / Lead Hook / Lead Uppercut · **Cross** / **Hook** / **Uppercut** · Toe Kick / **Slip** (back-step) | Walk 17.5, get-up 1.5 s, guard 70%, kicks ×0.6 | Free |
-| Kicker | Long range, punishes approaches | Long Jab / Backfist / Lead Uppercut · Cross / **Low Kick** / High Kick · **Push Kick** / **Roundhouse** | Reach +1.5, guard 50%, kicks ×1.25 | 750 Cash, level 3 |
-| Grappler | Close range, throws and clinch | Palm Strike / Short Hook / **Headbutt** · Forearm Smash / Clothesline / Uppercut · Knee / Stomp; grab = **Collar Tie**, throw = **Hip Throw** | Walk 15, grabs ×1.6, grab range 6, reach −0.5 | 1000 Cash, level 5 |
+Each class = basic combo + kick + stomp + 4 hotbar moves + stance + guard pose + stance stats. All moves are plain Move data validated by the same rules as player moves (`tests/run_tests.luau` checks every preset, its bindings and its icon).
 
-- A style fills the 8 attack + direction bindings and sets the stance/guard pose.
-- Four extra slots hold custom or community moves on top of the style.
-- Later styles (Drunken, Wrestler, Street) ship as content updates — they are just new entries in `Styles.luau`.
+| Class | Identity | Click / RMB | Q (kick · stomp) | E | R | T | C | Stance stats |
+|---|---|---|---|---|---|---|---|---|
+| Brawler | Default all-rounder; wide, heavy swings | Jab / Straight | Front Kick · Stomp | **Haymaker** | **Overhand** | Shoulder Charge | Wild Hook | Walk 16, get-up 2.2 s, guard 60% |
+| Boxer | Fast hands, tight guard, footwork | Jab / Cross | Toe Kick · Stomp | **Hook** | **Uppercut** | Lead Hook | **Slip** (back-step) | Walk 17.5, get-up 1.5 s, guard 70%, kicks ×0.6 |
+| Kicker | Long range, punishes approaches | Long Jab / Cross | Push Kick · Stomp | **Roundhouse** | High Kick | **Low Kick** | Backfist | Reach +1.5, guard 50%, kicks ×1.25 |
+| Grappler | Close range, throws and clinch | Palm Strike / Forearm Smash | Knee · Stomp | **Headbutt** | Clothesline | Short Hook | Uppercut | Walk 15, grabs ×1.6, grab range 6, reach −0.5; grab = **Collar Tie**, throw = **Hip Throw** |
+
+- Equipping a custom move on E/R/T/C (Menu → Moves → Key buttons) overrides that key's class move; unequipping restores it. Picking a class clears the overrides.
+- Later classes (Drunken, Wrestler, Street) ship as content updates — they are just new entries in `Styles.luau`.
+
+### Pose icons
+
+Every move has an **icon**: a cartoony training dummy (yellow skin, red torso, big red gloves, blue legs) frozen mid-move, striking a **black see-through silhouette** where the move hits something, with a yellow impact burst on the striking limb. Icons are rendered live in ViewportFrames from `Icons.luau` pose data (no image uploads), cached per icon.
+
+34 icons ship: Jab, Cross, Double Punch, Hook, Lead Hook, Uppercut, Overhand, Haymaker, Wind Up, Backfist, Palm Strike, Double Palm, Elbow Strike, Hammer Fist, Forearm Smash, Clothesline, Front Kick, Push Kick, Roundhouse, High Kick, Low Kick, Knee, Stomp (on a lying silhouette), Dropkick, Headbutt, Shoulder Charge, Collar Tie, Guard, Slip, Flex, Bow, Shrug, Come Here, Point. Custom moves pick any of them in the editor (**Choose icon**); the server keeps only known icon ids.
 
 ## Move editor
 
@@ -128,6 +138,7 @@ export type Move = {
     lunge: number?,                 -- studs/s forward (negative = back-step) at the first active frame
     striker: ("Head" | "Torso")?,   -- strike with head/torso instead of hand/foot (headbutt, shoulder charge)
     code: string?,                  -- share code assigned by the server
+    icon: string?,                  -- pose icon id (Icons.luau); unknown ids are dropped
 }
 ```
 
@@ -140,7 +151,7 @@ Joints a keyframe omits carry the nearest defined value; joints a move never def
 - **Preview:** play at full speed or 0.25× slow-mo; the ghost trail plots the striking limb's path coloured blue→red by speed, larger dots on live frames.
 - **Live stats:** duration, live time, windup, peak speed, reach and power vs. cap, plus the validator's verdict inline.
 - **Test:** sends the draft to the server for validation, binds it to key 5 and drops you in the Training gym with dummies (damage readout) and a sparring bot.
-- **Library (Menu → Moves):** list, edit, duplicate, delete, equip to slots 1–4, shows each move's share code. Free players hold 10 moves.
+- **Library (Menu → Moves):** list, edit, duplicate, delete, equip to hotbar keys E/R/T/C, shows its pose icon and each move's share code. Free players hold 10 moves.
 - Works on every platform: mouse on PC; touch-drag on mobile; on console the bumpers cycle joints, the sticks rotate them, the d-pad picks keyframes and Y previews.
 
 ### Validation (server-side, on save, on load and before use)
@@ -278,7 +289,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Area | State |
 |---|---|
 | Active ragdoll, stance, walk cycle, knockdown/get-up | Implemented |
-| 4 styles × 8 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
+| Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
 | Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |

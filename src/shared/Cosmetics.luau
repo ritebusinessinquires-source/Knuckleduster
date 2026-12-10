@@ -57,6 +57,7 @@ local function taunt(id: string, name: string, frames: { { any } }): Move
 		keyframes = kfs,
 		cooldown = 1,
 		version = Config.SchemaVersion,
+		icon = name, -- Bow / Flex / Shrug icons share the taunt's name
 	}
 end
 

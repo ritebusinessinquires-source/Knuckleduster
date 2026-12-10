@@ -16,11 +16,14 @@ local JointLimits = require(Shared.JointLimits)
 local MoveMath = require(Shared.MoveMath)
 local MoveRunner = require(Shared.MoveRunner)
 local MoveValidator = require(Shared.MoveValidator)
+local PoseFK = require(Shared.PoseFK)
+local Icons = require(Shared.Icons)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
 local FighterController = require(script.Parent.FighterController)
+local IconRenderer = require(script.Parent.IconRenderer)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -37,7 +40,7 @@ Editor.Toast = function(_text: string, _color: Color3?) end
 Editor.OnClosed = function() end
 
 type DraftKf = { t: number, pose: Pose, active: boolean, strength: number, ease: string }
-type Draft = { id: string?, code: string?, name: string, hand: string, striker: string?, cooldown: number, lunge: number, keyframes: { DraftKf } }
+type Draft = { id: string?, code: string?, name: string, hand: string, striker: string?, cooldown: number, lunge: number, icon: string?, keyframes: { DraftKf } }
 
 local draft: Draft
 local selKf = 1
@@ -59,13 +62,11 @@ local statsLabel: TextLabel
 local nameBox: TextBox
 local jointLabel: TextLabel
 local refreshers: { () -> () } = {}
+local openIconPicker: () -> ()
 
 -- Viewport dummy --------------------------------------------------------------------------
 
-type JointRec = { part0: BasePart, part1: BasePart, c0: CFrame, c1: CFrame, name: string }
 local dummy: Model? = nil
-local dummyRoot: BasePart? = nil
-local jointRecs: { JointRec } = {}
 local trailFolder: Folder
 local viewYaw = 200
 local viewDist = 10
@@ -98,12 +99,14 @@ local JOINT_NAMES: { [string]: string } = {
 
 local STRIKER_PART = { Left = "LeftHand", Right = "RightHand", Kick = "RightFoot", Head = "Head", Torso = "UpperTorso" }
 
+local fkRig: PoseFK.Rig? = nil
+
 local function buildDummy()
 	if dummy then
 		dummy:Destroy()
 		dummy = nil
 	end
-	jointRecs = {}
+	fkRig = nil
 	local char = player.Character
 	if not char then
 		return
@@ -114,60 +117,14 @@ local function buildDummy()
 	if not clone then
 		return
 	end
-	-- collect joints before stripping physics
-	local recs: { JointRec } = {}
-	for _, d in clone:GetDescendants() do
-		if d:IsA("JointInstance") and d.Part0 and d.Part1 then
-			table.insert(recs, { part0 = d.Part0 :: BasePart, part1 = d.Part1 :: BasePart, c0 = d.C0, c1 = d.C1, name = d.Name })
-		elseif d:IsA("WeldConstraint") and d.Part0 and d.Part1 then
-			local p0, p1 = d.Part0 :: BasePart, d.Part1 :: BasePart
-			table.insert(recs, { part0 = p0, part1 = p1, c0 = p0.CFrame:ToObjectSpace(p1.CFrame), c1 = CFrame.identity, name = "Weld" })
-		end
-	end
-	for _, d in clone:GetDescendants() do
-		if d:IsA("BaseScript") or d:IsA("Constraint") or d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("NoCollisionConstraint") or d:IsA("BillboardGui") or d:IsA("ParticleEmitter") or d:IsA("Sound") then
-			d:Destroy()
-		elseif d:IsA("BasePart") then
-			d.Anchored = true
-			d.CanCollide = false
-		end
-	end
-	local h = clone:FindFirstChildOfClass("Humanoid")
-	if h then
-		h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	end
-	jointRecs = recs
-	dummyRoot = clone:FindFirstChild("HumanoidRootPart") :: BasePart?
+	fkRig = PoseFK.Prepare(clone)
 	clone.Parent = world
 	dummy = clone
 end
 
 local function applyPose(pose: Pose)
-	local root = dummyRoot
-	if not root then
-		return
-	end
-	root.CFrame = CFrame.new(0, 3, 0)
-	local placed: { [BasePart]: boolean } = { [root] = true }
-	local progress = true
-	while progress do
-		progress = false
-		for _, r in jointRecs do
-			local tf = CFrame.identity
-			local angles = pose[r.name]
-			if angles and JointLimits.IsJoint(r.name) then
-				tf = CFrame.fromEulerAnglesXYZ(math.rad(angles.X), math.rad(angles.Y), math.rad(angles.Z))
-			end
-			if placed[r.part0] and not placed[r.part1] then
-				r.part1.CFrame = r.part0.CFrame * r.c0 * tf * r.c1:Inverse()
-				placed[r.part1] = true
-				progress = true
-			elseif placed[r.part1] and not placed[r.part0] then
-				r.part0.CFrame = r.part1.CFrame * r.c1 * tf:Inverse() * r.c0:Inverse()
-				placed[r.part0] = true
-				progress = true
-			end
-		end
+	if fkRig then
+		PoseFK.Apply(fkRig, pose, CFrame.new(0, 3, 0))
 	end
 end
 
@@ -199,6 +156,7 @@ local function toMove(): Move
 		version = Config.SchemaVersion,
 		lunge = if draft.lunge ~= 0 then draft.lunge else nil,
 		code = draft.code,
+		icon = draft.icon,
 	}
 end
 
@@ -206,7 +164,7 @@ local function fromMove(move: Move?): Draft
 	local src = move
 	if not src then
 		local style = Styles.ById[(player.Character and player.Character:GetAttribute("Style") or Styles.Default) :: string] or Styles.ById[Styles.Default]
-		src = style.moves[style.bindings["Right.Forward"]]
+		src = style.moves[style.bindings.Basic2]
 	end
 	local m = src :: Move
 	local stance = baseStance()
@@ -228,6 +186,7 @@ local function fromMove(move: Move?): Draft
 		striker = m.striker,
 		cooldown = m.cooldown,
 		lunge = m.lunge or 0,
+		icon = Icons.For(m),
 		keyframes = kfs,
 	}
 end
@@ -355,6 +314,49 @@ local function nudge(axis: string, amount: number)
 	k.pose[selJoint] = JointLimits.Clamp(selJoint, nv)
 end
 
+local iconPicker: Frame? = nil
+
+-- Grid of every pose icon; picking one sets the draft's icon.
+openIconPicker = function()
+	if iconPicker then
+		iconPicker:Destroy()
+		iconPicker = nil
+		return
+	end
+	local overlay = UI.panel({
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(640, 460),
+		ZIndex = 20,
+		Parent = gui,
+	})
+	iconPicker = overlay
+	UI.pad(12).Parent = overlay
+	UI.label("Choose an icon", { Font = T.Title, TextSize = 18, Size = UDim2.new(1, -100, 0, 24), Parent = overlay })
+	UI.button("Close", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(80, 26), Parent = overlay }, function()
+		overlay:Destroy()
+		iconPicker = nil
+	end)
+	local grid = UI.scroll({ Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 1, -34), Parent = overlay })
+	UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(92, 112), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
+	for i, icon in Icons.List do
+		local cell = UI.new("TextButton", { Text = "", AutoButtonColor = true, BackgroundColor3 = T.Panel2, BorderSizePixel = 0, LayoutOrder = i, Parent = grid }, { UI.corner(8) })
+		local vp = IconRenderer.Create(icon.id, { Size = UDim2.fromOffset(84, 84), Position = UDim2.fromOffset(4, 4), Parent = cell })
+		vp.Active = false
+		UI.corner(6).Parent = vp
+		UI.label(icon.name, { Position = UDim2.fromOffset(0, 90), Size = UDim2.new(1, 0, 0, 18), TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center, Parent = cell })
+		if draft and draft.icon == icon.id then
+			UI.stroke(T.Accent, 2).Parent = cell
+		end
+		cell.Activated:Connect(function()
+			draft.icon = icon.id
+			overlay:Destroy()
+			iconPicker = nil
+			changed()
+		end)
+	end
+end
+
 local function buildProps(parent: Frame)
 	local list = UI.scroll({ Size = UDim2.new(1, 0, 1, -112), Parent = parent })
 	UI.list(Enum.FillDirection.Vertical, 6).Parent = list
@@ -389,6 +391,20 @@ local function buildProps(parent: Frame)
 		if not nameBox:IsFocused() then
 			nameBox.Text = draft.name
 		end
+	end)
+	-- icon shown on the hotbar and in the library
+	local iconRow = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 64), LayoutOrder = nextOrder(), Parent = list })
+	local iconVp = IconRenderer.Create(draft and draft.icon, { Size = UDim2.fromOffset(64, 64), Parent = iconRow })
+	UI.corner(8).Parent = iconVp
+	local iconName = UI.label("", { Position = UDim2.fromOffset(72, 4), Size = UDim2.new(1, -72, 0, 20), TextSize = 14, Parent = iconRow })
+	UI.button("Choose icon", { Position = UDim2.fromOffset(72, 30), Size = UDim2.fromOffset(120, 28), TextSize = 13, Parent = iconRow }, function()
+		openIconPicker()
+	end)
+	table.insert(refreshers, function()
+		local id = draft.icon or Icons.Default
+		IconRenderer.Set(iconVp, id)
+		local icon = Icons.ById[id]
+		iconName.Text = `Icon: {icon and icon.name or id}`
 	end)
 	choice(list, "Limb", nextOrder(), { "Left", "Right", "Kick" }, function()
 		return draft.hand
@@ -858,6 +874,10 @@ function Editor.Open(move: Move?)
 end
 
 function Editor.Close()
+	if iconPicker then
+		iconPicker:Destroy()
+		iconPicker = nil
+	end
 	gui.Enabled = false
 	State.InEditor = false
 	State.SetUIOpen(false)

@@ -12,7 +12,9 @@ local Cosmetics = require(Shared.Cosmetics)
 local MoveMath = require(Shared.MoveMath)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
+local Icons = require(Shared.Icons)
 
+local IconRenderer = require(script.Parent.IconRenderer)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -78,6 +80,12 @@ renderers.Styles = function(frame)
 			string.format("Walk %.1f · Get-up %.1fs · Guard %d%% · Kicks x%.2f · Grabs x%.2f · Reach %+.1f", s.walkSpeed, s.getUpTime, s.guardReduction * 100, s.kickDamage, s.grabStrength, s.reach),
 			{ Position = UDim2.fromOffset(0, 64), TextSize = 12, TextColor3 = T.Sub, Parent = c }
 		)
+		local hotbar = {}
+		for i, key in Styles.SlotKeys do
+			local m = style.moves[style.bindings[`Slot{i}`]]
+			table.insert(hotbar, `{key} {m and m.name or "-"}`)
+		end
+		UI.label("Hotbar: " .. table.concat(hotbar, " · "), { Position = UDim2.fromOffset(0, 84), TextSize = 13, TextColor3 = T.Accent2, Parent = c })
 		local btn = UI.button("", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(150, 34), Parent = c })
 		if equipped then
 			btn.Text = "Equipped"
@@ -107,6 +115,17 @@ renderers.Styles = function(frame)
 	end
 end
 
+local BINDING_LABELS = {
+	Basic1 = "Click",
+	Basic2 = "Right click",
+	Kick = "Q",
+	Stomp = "Q on a downed foe",
+	Slot1 = "E",
+	Slot2 = "R",
+	Slot3 = "T",
+	Slot4 = "C",
+}
+
 function Menu.ShowPresetPicker(style: any)
 	local overlay = UI.panel({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(360, 380), ZIndex = 5, Parent = window })
 	UI.pad(12).Parent = overlay
@@ -117,9 +136,11 @@ function Menu.ShowPresetPicker(style: any)
 	for i, binding in Styles.Bindings do
 		local id = style.bindings[binding]
 		local move = style.moves[id]
-		local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 30), LayoutOrder = i, Parent = list })
-		UI.label(`{move.name}  ({binding})`, { Size = UDim2.new(1, -80, 1, 0), TextSize = 14, Parent = row })
-		UI.button("Copy", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(70, 28), TextSize = 13, Parent = row }, function()
+		local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 44), LayoutOrder = i, Parent = list })
+		local icon = IconRenderer.Create(Icons.For(move), { Size = UDim2.fromOffset(42, 42), Parent = row })
+		UI.corner(6).Parent = icon
+		UI.label(`{move.name}  ({BINDING_LABELS[binding] or binding})`, { Position = UDim2.fromOffset(50, 0), Size = UDim2.new(1, -130, 1, 0), TextSize = 14, Parent = row })
+		UI.button("Copy", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 8), Size = UDim2.fromOffset(70, 28), TextSize = 13, Parent = row }, function()
 			report(invoke("CopyPreset", id), `Copied {move.name}.`)
 		end)
 	end
@@ -154,12 +175,16 @@ renderers.Moves = function(frame)
 		return p.moves[a].name < p.moves[b].name
 	end)
 	if #ids == 0 then
-		UI.label("No moves yet. Make one with + New move, copy a preset from Styles, or redeem a share code.", { TextWrapped = true, Size = UDim2.new(1, -8, 0, 44), TextColor3 = T.Sub, Parent = list })
+		UI.label("No moves yet. Make one with + New move, copy a class move from Classes, or redeem a share code.", { TextWrapped = true, Size = UDim2.new(1, -8, 0, 44), TextColor3 = T.Sub, Parent = list })
 	end
 	for i, id in ids do
 		local m = p.moves[id]
 		local c = card(list, 74, i)
 		local stats = MoveMath.Analyze(m)
+		local icon = IconRenderer.Create(Icons.For(m), { Size = UDim2.fromOffset(54, 54), Parent = c })
+		UI.corner(6).Parent = icon
+		local body = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(62, 0), Size = UDim2.new(1, -62, 1, 0), Parent = c })
+		c = body
 		UI.label(m.name, { Font = T.Bold, TextSize = 16, Size = UDim2.new(0.5, 0, 0, 20), Parent = c })
 		local codeText = if m.code then `Code {m.code}` else "no code"
 		UI.label(
@@ -172,10 +197,10 @@ renderers.Moves = function(frame)
 			Size = UDim2.new(0.6, 0, 0, 24),
 			Parent = c,
 		}, { UI.list(Enum.FillDirection.Horizontal, 4) })
-		UI.label("Slot", { Size = UDim2.fromOffset(32, 24), TextSize = 12, TextColor3 = T.Sub, Parent = slotRow })
+		UI.label("Key", { Size = UDim2.fromOffset(32, 24), TextSize = 12, TextColor3 = T.Sub, Parent = slotRow })
 		for slot = 1, Config.CustomSlots do
 			local on = p.slots[slot] == id
-			local b = UI.button(tostring(slot), { Size = UDim2.fromOffset(28, 24), TextSize = 13, Parent = slotRow }, function()
+			local b = UI.button(Styles.SlotKeys[slot] or tostring(slot), { Size = UDim2.fromOffset(28, 24), TextSize = 13, Parent = slotRow }, function()
 				report(invoke("EquipSlot", slot, if p.slots[slot] == id then "" else id), nil)
 			end)
 			if on then
@@ -443,7 +468,7 @@ function Menu.Start()
 		Parent = window,
 	}, { UI.list(Enum.FillDirection.Horizontal, 6) })
 	for i, name in TABS do
-		tabButtons[name] = UI.button(name, { Size = UDim2.fromOffset(110, 32), LayoutOrder = i, Parent = tabs }, function()
+		tabButtons[name] = UI.button(if name == "Styles" then "Classes" else name, { Size = UDim2.fromOffset(110, 32), LayoutOrder = i, Parent = tabs }, function()
 			currentTab = name
 			render()
 		end)

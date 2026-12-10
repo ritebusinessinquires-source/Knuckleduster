@@ -34,6 +34,7 @@ local function view(player: Player): { [string]: any }?
 		xpNeeded = Config.XPForLevel(d.level),
 		styles = d.styles,
 		style = d.style,
+		classChosen = d.classChosen,
 		slots = d.slots,
 		cashSlots = d.cashSlots,
 		maxMoves = MoveService.MaxMoves(player),
@@ -152,6 +153,24 @@ function ShopService.EquipStyle(player: Player, id: any): { [string]: any }
 	return result(true)
 end
 
+-- First join: the chosen class is unlocked for free and equipped. Its moves fill the hotbar.
+function ShopService.ChooseClass(player: Player, id: any): { [string]: any }
+	local d = ProfileService.Get(player)
+	if not d or type(id) ~= "string" or not Styles.ById[id] then
+		return result(false, "No such class.")
+	end
+	if d.classChosen then
+		return result(false, "You already picked a starting class. Unlock more in Menu > Classes.")
+	end
+	ProfileService.Update(player, function(data)
+		data.styles[id] = true
+		data.style = id
+		data.classChosen = true
+		data.slots = { "", "", "", "" }
+	end)
+	return result(true)
+end
+
 function ShopService.EquipCosmetic(player: Player, kind: any, id: any): { [string]: any }
 	local d = ProfileService.Get(player)
 	if not d or type(kind) ~= "string" then
@@ -214,6 +233,12 @@ function ShopService.Start()
 			return result(false, "Slow down a little.")
 		end
 		return ShopService.EquipStyle(player, id)
+	end
+	Remotes.Function("ChooseClass").OnServerInvoke = function(player, id)
+		if not RateLimiter.Allow(player, "Equip", 3, 5) then
+			return result(false, "Slow down a little.")
+		end
+		return ShopService.ChooseClass(player, id)
 	end
 	Remotes.Function("EquipCosmetic").OnServerInvoke = function(player, kind, id)
 		if not RateLimiter.Allow(player, "Equip", 3, 5) then

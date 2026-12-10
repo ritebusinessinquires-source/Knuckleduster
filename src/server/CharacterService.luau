@@ -170,7 +170,52 @@ function CharacterService.Place(player: Player, cf: CFrame)
 	end
 end
 
+-- Cartoony training dummy the clients pose for move icons (see client/IconRenderer).
+local function buildIconDummy()
+	if ReplicatedStorage:FindFirstChild("KD_IconDummy") then
+		return
+	end
+	local desc = Instance.new("HumanoidDescription")
+	desc.HeadColor = Color3.fromRGB(255, 214, 120)
+	desc.TorsoColor = Color3.fromRGB(232, 72, 60)
+	desc.LeftArmColor = Color3.fromRGB(255, 214, 120)
+	desc.RightArmColor = Color3.fromRGB(255, 214, 120)
+	desc.LeftLegColor = Color3.fromRGB(60, 96, 200)
+	desc.RightLegColor = Color3.fromRGB(60, 96, 200)
+	local ok, model = pcall(function()
+		return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
+	end)
+	if not ok or not model then
+		warn("[Knuckledust] icon dummy failed", model)
+		return
+	end
+	for _, d in model:GetDescendants() do
+		if d:IsA("BaseScript") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			if d.Name == "HumanoidRootPart" then
+				d.Transparency = 1
+			elseif d.Name == "LeftHand" or d.Name == "RightHand" then
+				-- big red boxing gloves
+				d.Color = Color3.fromRGB(220, 40, 40)
+				d.Size *= 1.6
+			end
+		end
+	end
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		humanoid.AutomaticScalingEnabled = false
+	end
+	model.Name = "KD_IconDummy"
+	model:PivotTo(CFrame.new(0, 3, 0))
+	model.Parent = ReplicatedStorage
+end
+
 function CharacterService.Start()
+	task.spawn(buildIconDummy)
 	ProfileService.OnLoaded(function(player)
 		CharacterService.Spawn(player)
 	end)
