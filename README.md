@@ -1,0 +1,52 @@
+# Knuckledust
+
+A physics-driven bare-knuckle brawler for Roblox: active-ragdoll fighters, four preset styles,
+and a keyframe move editor whose moves fight on exactly the same physics as the presets.
+
+- Design: [docs/GDD.md](docs/GDD.md)
+- Experience: universe `10784154856`, start place `115902839804555`
+
+## Layout
+
+| Path | Becomes | What |
+|---|---|---|
+| `src/shared` | `ReplicatedStorage.Shared` | Move format, MoveRunner, MoveMath, validator, joint limits, styles, cosmetics, rig, remotes |
+| `src/server` | `ServerScriptService.Server` | Combat authority, profiles, moves/share codes, rounds, bots, shop, map builder |
+| `src/client` | `StarterPlayerScripts.Client` | Ragdoll driver, input, camera, HUD, menu, move editor |
+| `tests` | — | Runs the pure shared modules under plain Luau |
+
+## Build
+
+```bash
+rojo build default.project.json -o build/Knuckledust.rbxl
+```
+
+Live-sync into Studio with `rojo serve` and the Rojo plugin.
+
+## Checks
+
+```bash
+selene src
+```
+
+`tests/run_tests.luau` validates every preset move against the editor rules and checks that bad
+moves are rejected. It needs a Luau runner that provides `loadmodule(path, env)` (see
+`tests/shim.luau`); in Studio you can instead require the shared modules from the command bar.
+
+## Publish
+
+With an Open Cloud key that has `universe-places:write` for the universe:
+
+```bash
+curl -X POST "https://apis.roblox.com/universes/v1/10784154856/places/115902839804555/versions?versionType=Published" \
+  -H "x-api-key: $ROBLOX_API_KEY" -H "Content-Type: application/octet-stream" \
+  --data-binary @build/Knuckledust.rbxl
+```
+
+## Before launch
+
+- Create the game passes and put their IDs in `src/shared/Config.luau` (`GamePasses`).
+- Enable API access to DataStores is automatic for published games; in Studio turn on
+  *Game Settings → Security → Enable Studio Access to API Services* to test saving.
+- Add an icon and thumbnails, and enable console in the experience settings once the
+  content questionnaire is done.

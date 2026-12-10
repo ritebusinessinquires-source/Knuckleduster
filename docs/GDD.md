@@ -1,0 +1,289 @@
+# Knuckledust — Game Design Document (complete)
+
+Dec 10, 2026 · v1.0 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+
+## Overview
+
+A physics-driven bare-knuckle brawler on Roblox where every punch is simulated, and players fight with preset attack styles or moves they build themselves in a keyframe move editor.
+
+| Item | Detail |
+|---|---|
+| Working title | Knuckledust |
+| Genre | Physics fighting / arena brawler |
+| Platform | Roblox on PC, mobile and console, all supported at launch |
+| Art style | Smooth cartoon look on R15 characters with human proportions |
+| Team | Solo developer |
+| Audience | Roblox players 10+ who like Battlegrounds and fighting games, plus creative players who enjoy building and sharing |
+| Session | 3 to 10 minute drop-in rounds |
+| Inspirations | Half Punch (ragdoll brawling on Roblox), Half Sword (physics melee), Gladio Mori (custom move editor) |
+| Universe / place | 10784154856 / 115902839804555 |
+
+**The hook:** other ragdoll brawlers let you swing freely; this one lets you author the swing. A move made in the editor fights on exactly the same physics as the built-in styles, so a clever creator can out-design the presets.
+
+## Design pillars
+
+Every feature should serve at least one of these four; anything that serves none gets cut.
+
+- **Physics is the damage.** Knockdowns come from mass, speed and where you land the hit, not from health bars and canned animations.
+- **Moves are data.** Preset styles and player-made moves use one format and one runtime, so the editor is a first-class feature, not a side mode.
+- **Easy to throw, hard to master.** A new player lands a hit in their first 10 seconds; a veteran wins through spacing, timing and move design.
+- **Funny on the way to good.** Flailing, stumbling and ragdoll wipeouts are part of the fun and the clips people share.
+
+## Core gameplay loop
+
+1. **Queue or drop in** to an arena round (joining mid-round spawns you straight into the current map).
+2. **Fight** with your equipped style and any custom moves bound to your four slots.
+3. **Earn** Cash and XP from knockdowns, wins and round placement.
+4. **Improve** by unlocking a new style, buying side-grades, or opening the move editor to tune or build a move.
+5. **Test** the move on the training dummy (key 5 in the gym), then take it back into a round.
+
+The outer loop is creative: share move codes, copy a good move someone used on you (kill-feed **Copy** button), and climb the Community board of most-copied moves.
+
+## Combat system
+
+### Active ragdoll
+
+- Standard R15 rig built from the player's own avatar (`CreateHumanoidModelFromDescription`), so avatars and clothing carry over and joints map one-to-one to the editor.
+- **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. Each is a `BallSocketConstraint` plus an `AlignOrientation` (TwoAttachment) pulling the child limb toward `C0 × pose`. Root, waist, neck, wrists and ankles stay rigid so the Humanoid acts as the balance controller.
+- Angle convention (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
+- Joint torque = `60000 × keyframe stiffness × style jointStrength`; drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
+- Legs run a procedural walk cycle scaled by speed; arms hold the style stance (or guard pose).
+- Knockdown: joints go limp (2% torque), limbs collide, Humanoid enters `Physics`; get-up restores everything and stands the fighter upright.
+
+### Controls (shipped defaults)
+
+| Action | PC | Controller | Mobile |
+|---|---|---|---|
+| Move | WASD | Left stick | Thumbstick |
+| Camera | Mouse (locked) | Right stick | Drag empty screen |
+| Attack (left / right hand) | LMB / RMB | LT / RT | L / R buttons |
+| Attack direction | Mouse movement in the 70 ms after the click | Right stick while trigger held | Swipe on the attack button |
+| Block / guard | F (hold) | LB | Guard (hold) |
+| Grab / throw | G (attack while holding = throw) | RB | Grab |
+| Kick | Q (+ mouse direction) | B (+ right stick) | Kick (+ swipe) |
+| Dodge / step | Space (+ WASD direction) | A | Dodge |
+| Custom move slots 1–4 | 1–4 | D-pad | Moves radial menu |
+| Test move (gym only) | 5 | — | — |
+| Taunt | T | Y | — |
+| Break free when grabbed | X (mash) or any attack | X | Tap attack |
+| Menu / editor | M / E | Select | HUD buttons |
+
+Direction mapping: no movement or downward = **Forward**, mostly horizontal = **Side**, upward = **Up**. Kick has Forward and Side.
+
+### Hits and damage
+
+- **Damage = contact speed (studs/s) × body-part multiplier × 0.3**, only inside the move's active window; capped at 38 per hit; contacts under 6 studs/s are ignored.
+- Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms 0.5 · hands 0.45.
+- Fighters have **Balance 100**, not health. Hits drain it; it regenerates 6/s after 2.5 s without being hit. At 0 they are **knocked down** and ragdoll fully.
+- Knockback: 1.1 studs/s per point of damage away from the attacker (×1.6 plus a pop-up on knockdown).
+- **Knockdowns score a point.** Get-up time comes from the style (1.5–2.2 s, −0.15 s per Quick Up point, minimum 0.8 s). On standing, balance = the get-up pool (60) and the fighter is invulnerable for 0.9 s (stops juggling).
+- **Ground hits** (kicks and stomps on downed players, every mode) drain 12 from the get-up pool (minimum 10) and push the get-up back 0.45 s, never past 6 s total.
+- **No ring-outs.** Falls deal `(drop − 12 studs) × 2.2` balance damage, max 70. A fall within 6 s of being hit credits the attacker ("Haymaker + fall").
+
+### Guard, grabs and stamina
+
+- **Guard** raises the arms into the style's guard pose; hits on arms/hands lose 50–70% (style `guardReduction`). Guarding slows walking to 60% and cancels on attacking.
+- **Grabs** attach the grabber's right hand to the victim's upper torso with a ball socket (range = style grabRange + 1.5, must be in front, 15 stamina, 3 s cooldown). The grabber's client simulates both bodies so everyone sees the same throw. Hold time 2.6 s × grabStrength (+0.2 s per Iron Grip point). The victim breaks free by mashing 7 times or by hitting the grabbing arm. Attacking while holding = **throw** (22 × grabStrength damage, 55 studs/s launch). Grappler throws are called **Hip Throw**.
+- **Stamina 100**, regenerates 22/s after 0.6 s idle. Costs: moves `6 + 0.35 × power`, dodge 18, grab 15. Moves need at least half their cost. Below 25 stamina joints weaken (slower swings, easier to topple).
+- **Dodge:** 52 studs/s burst in the movement direction (backstep with no input), 0.6 s cooldown.
+
+## Preset attack styles
+
+Each style = 8 bound moves + stance + guard pose + stance stats. All moves are plain Move data validated by the same rules as player moves (`tests/run_tests.luau` checks every preset).
+
+| Style | Identity | Bindings (L.Fwd / L.Side / L.Up · R.Fwd / R.Side / R.Up · Kick.Fwd / Kick.Side) | Stance stats | Unlock |
+|---|---|---|---|---|
+| Brawler | Default all-rounder; wide, heavy swings | Jab / Wild Hook / Shoulder Charge · Straight / **Haymaker** / **Overhand** · Front Kick / Stomp | Walk 16, get-up 2.2 s, guard 60% | Free |
+| Boxer | Fast hands, tight guard, footwork | **Jab** / Lead Hook / Lead Uppercut · **Cross** / **Hook** / **Uppercut** · Toe Kick / **Slip** (back-step) | Walk 17.5, get-up 1.5 s, guard 70%, kicks ×0.6 | Free |
+| Kicker | Long range, punishes approaches | Long Jab / Backfist / Lead Uppercut · Cross / **Low Kick** / High Kick · **Push Kick** / **Roundhouse** | Reach +1.5, guard 50%, kicks ×1.25 | 750 Cash, level 3 |
+| Grappler | Close range, throws and clinch | Palm Strike / Short Hook / **Headbutt** · Forearm Smash / Clothesline / Uppercut · Knee / Stomp; grab = **Collar Tie**, throw = **Hip Throw** | Walk 15, grabs ×1.6, grab range 6, reach −0.5 | 1000 Cash, level 5 |
+
+- A style fills the 8 attack + direction bindings and sets the stance/guard pose.
+- Four extra slots hold custom or community moves on top of the style.
+- Later styles (Drunken, Wrestler, Street) ship as content updates — they are just new entries in `Styles.luau`.
+
+## Move editor
+
+Players build a move by posing a copy of their own fighter at up to 8 keyframes, marking when the strike is live, previewing it with a ghost trail and testing it on physics before saving; the server validates every move.
+
+### Move data format (schema v1)
+
+```lua
+export type Keyframe = {
+    t: number,                      -- seconds from move start
+    pose: { [string]: Vector3 },    -- joint name -> target angles (degrees)
+    active: boolean?,               -- segment from this frame to the next can deal damage
+    strength: number?,              -- 0..1 joint stiffness multiplier
+    ease: ("Linear" | "Sine" | "Quad" | "Back")?, -- easing of the segment starting here (default Sine)
+}
+
+export type Move = {
+    id: string,
+    name: string,
+    author: number,                 -- UserId (0 = preset)
+    hand: "Left" | "Right" | "Kick",-- Kick = right leg
+    keyframes: { Keyframe },
+    cooldown: number,               -- seconds after the move ends before it can be reused
+    version: number,                -- schema version for migrations
+    lunge: number?,                 -- studs/s forward (negative = back-step) at the first active frame
+    striker: ("Head" | "Torso")?,   -- strike with head/torso instead of hand/foot (headbutt, shoulder charge)
+    code: string?,                  -- share code assigned by the server
+}
+```
+
+Joints a keyframe omits carry the nearest defined value; joints a move never defines follow the style stance (so presets can animate one arm while the other keeps guard). DataStores hold poses as `{x, y, z}` arrays (`MoveCodec`).
+
+### Editor UI
+
+- **Pose view:** a clone of your fighter on a pedestal in a ViewportFrame. Click a limb to select its joint, drag to rotate (vertical = swing X, horizontal = raise Z, Shift = twist Y), or use the ±5° steppers. **Mirror →** copies one side to the other; **Copy prev** copies the previous keyframe; **Reset joint** returns to stance.
+- **Timeline:** numbered keyframe markers (drag to retime, ±0.02 s nudges), active segments highlighted, add/remove keys, per-keyframe live toggle, ease and stiffness.
+- **Preview:** play at full speed or 0.25× slow-mo; the ghost trail plots the striking limb's path coloured blue→red by speed, larger dots on live frames.
+- **Live stats:** duration, live time, windup, peak speed, reach and power vs. cap, plus the validator's verdict inline.
+- **Test:** sends the draft to the server for validation, binds it to key 5 and drops you in the Training gym with dummies (damage readout) and a sparring bot.
+- **Library (Menu → Moves):** list, edit, duplicate, delete, equip to slots 1–4, shows each move's share code. Free players hold 10 moves.
+- Works on every platform: mouse on PC; touch-drag on mobile; on console the bumpers cycle joints, the sticks rotate them, the d-pad picks keyframes and Y previews.
+
+### Validation (server-side, on save, on load and before use)
+
+| Rule | Limit | Why |
+|---|---|---|
+| Keyframes per move | 2 to 8, first at 0 s, ≥ 0.02 s apart | Readable and cheap to network |
+| Total duration | 0.25 to 2.0 s | Stops instant or endless moves |
+| Windup before first active frame | ≥ 0.12 s | Every hit is readable and blockable |
+| Active window | ≤ 0.4 s total | Stops sweeping "always live" moves |
+| Joint angles | clamped to per-joint ranges (`JointLimits.luau`) | No impossible bends or clipping exploits |
+| Cooldown | 0.3 to 10 s | Stops spam |
+| Lunge | −30 to 40 studs/s | Bounded movement |
+| Power budget | peak speed × reach × active time ≤ **60** (presets top out at ~51: Roundhouse) | Fast, long and wide can't all max together |
+| Name | 1–24 characters, filtered via TextService | Roblox policy |
+
+Speed and reach are estimated with forward kinematics of the striking limb on a standard R15 body (`MoveMath.luau`). Invalid moves are rejected with the reason shown inline. Any valid move is legal in every mode, so these limits are what keep ranked fair.
+
+### Sharing
+
+- Every saved move gets a 6-character share code (`KD_MoveCodes_v1` DataStore); entering a code copies it into your library.
+- The kill feed has a **Copy** button for the move that knocked someone down (presets copy as editable templates).
+- **Community board** (Menu → Community): top 10 moves by copies (`KD_MoveUses_v1` OrderedDataStore).
+
+## Game modes and maps
+
+| Mode | Players | Win condition | Status |
+|---|---|---|---|
+| Arena FFA | Up to 8 per server | Most knockdowns in a 5-minute round; 15 s intermission with map vote | **Live** |
+| Training | Solo | None; 3 dummies (instant balance reset, damage numbers), a sparring bot, a fall-test ledge | **Live** |
+| Duel | 1v1, best of 5 | First to 3 knockdowns | Update 1 |
+| Team Brawl | 3v3 or 4v4 | Last team standing per round | Update 2 |
+| King of the Ring | Up to 8 | Longest time holding the ring | Later |
+
+When fewer than 2 people are in the arena, 2 bots join so nobody fights alone.
+
+### Maps
+
+- **The Pit:** sand circle with a timber barrier, torches and stands; no edges; default.
+- **Rooftop:** street level plus a roof 22 studs up joined by a ramp staircase; railings have gaps, so knocking someone off deals fall damage.
+- **The Knuckle Bar:** unanchored tables and chairs (reset every round) to stumble over, a long bar and hanging lamps.
+- **Training Gym:** separate area, always available from the HUD.
+- Maps rotate by vote between rounds (ties broken randomly).
+
+## Progression and monetization
+
+Progress unlocks breadth (styles, cosmetics, editor slots), never raw power, so a free player with a great custom move can beat a paying one.
+
+### Progression
+
+- **XP and levels:** level n → n+1 needs `100 + 40 × (n − 1)` XP. XP: 10 per knockdown, 6 per minute in a round, placement 60/40/25, participation 10.
+- **Cash:** start with 150. 5 per knockdown, placement 100/60/40, participation 15 (placing without a knockdown only earns participation).
+- **Spend Cash on:** Kicker (750, lvl 3), Grappler (1000, lvl 5), cosmetics (150–900), +2 move slots (400 each, up to +10).
+- **Side-grades:** 3 upgrade points total, 300 Cash each, refundable for half: *Quick Up* (−0.15 s get-up) vs *Iron Grip* (+0.2 s grab hold). Capped so they never decide a fight.
+
+### Monetization (Robux)
+
+| Item | Type | Notes |
+|---|---|---|
+| Extra move library slots | Game pass | 30 saved moves (free: 10) |
+| Cosmetics: hand wraps, auras, hit effects | Cash now; developer products later | Purely visual |
+| Taunts (Bow free, Flex, Shrug) | Cash now; developer product later | Purely visual, press T |
+| VIP | Game pass | Gold name tag, chat badge, private server discount |
+| Private servers | Roblox private servers | For friend groups and creators |
+
+Game pass IDs live in `Config.GamePasses`; the shop shows "Coming soon" until they are set. **No pay-to-win:** nothing sold changes damage, balance or stamina.
+
+## Technical architecture and anti-exploit
+
+Each client simulates its own fighter for responsive controls; the server is the authority on every hit, score and saved move.
+
+```
+Shared (ReplicatedStorage.Shared): Types, Config, JointLimits, MoveRunner, MoveMath,
+        MoveValidator, MoveCodec, Styles, Cosmetics, FighterPoser, Rig, Remotes
+Client: FighterController (ragdoll driver, hit reporter) · InputController · CameraController
+        HUD · Menu · Editor
+Server: CombatService (move starts, hit validator, balance, grabs, falls, physics guard)
+        MoveService (move validator, library, share codes, board) · ProfileService (DataStore)
+        CharacterService · RoundService · BotService · ShopService · MapBuilder
+```
+
+### Networking
+
+- Each player owns the physics of their own character parts, so punches feel instant.
+- The client tells the server when it starts a move (`MoveStart` with a binding, never a move) and reports hits as claims (victim, part, contact speed, binding). The server applies balance damage only after validation.
+- Opponents' ragdolls replicate through Roblox physics; during grabs the grabber owns both bodies so both players see the same throw.
+- State the UI needs (Balance, Stamina, Downed, Guarding, Grabbed, Grabbing, Style) replicates as model attributes.
+
+### Anti-exploit checks
+
+- **Move starts:** move resolved server-side from the player's own validated library/style; cooldown, stamina, busy and state checks; latency compensation capped at 0.2 s.
+- **Hits:** attacker and victim within reach (7.5 + move reach + style reach + lunge), the move is the one the server saw start and is inside its active window (−0.15 / +0.45 s slack), one hit per victim per swing, contact speed clamped to what the move can produce (`1.6 × peak + 30`), victim not invulnerable, 8 claims/s rate limit.
+- **Moves:** every saved or loaded move runs through the validator; the server never trusts a move sent at fight time, only the stored validated copy.
+- **Physics:** checks for impossible character speed (>140 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge grace windows; repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
+- **Remotes:** typed payload checks, rejected on bad shape, token-bucket rate limits on every remote.
+
+### Project layout
+
+- Rojo project with strict Luau, Wally manifest, Selene and StyLua configs (`default.project.json`, `selene.toml`, `stylua.toml`, `wally.toml`).
+- `tests/run_tests.luau` runs the pure shared modules under plain Luau: validates every preset move and checks the validator rejects bad moves.
+- Profiles use session locking (`UpdateAsync` lock with JobId, 10-minute stale timeout), autosave every 60 s and `BindToClose`, with schema migration on load, so moves and Cash are never lost or duplicated.
+- Maps are generated from code at server start, so the place file stays small and reviewable.
+
+## Production roadmap
+
+Build the feel first: each phase ends with a playtest gate.
+
+1. **Ragdoll prototype.** Active ragdoll holds a guard, walks, stays upright, recovers from shoves. *Gate: it feels good to just move around.* — built
+2. **One move, one hit.** Moves from data; contact detection; balance damage; knockdown and get-up. *Gate: landing a punch feels satisfying.* — built
+3. **Styles and netcode.** Brawler and Boxer; server hit validation; 8-player test. *Gate: fights feel fair at ~150 ms ping.* — built, needs the 8-player test
+4. **Move editor v1.** Pose, timeline, preview, save to DataStore, validation, equip to slots. *Gate: a new tester builds a working move in under 5 minutes.* — built
+5. **Soft launch.** Arena FFA, training, Kicker and Grappler, progression, cosmetics shop, share codes. *Gate: retention and session length worth scaling.* — built; needs game pass IDs, icon/thumbnails, audio
+6. **Live updates.** Duels, team modes, new maps and styles, a fuller community board.
+
+## Launch KPIs
+
+| Metric | Target for scaling |
+|---|---|
+| Time to first landed hit | < 10 s for 80% of new players |
+| D1 / D7 retention | ≥ 25% / ≥ 8% |
+| Average session | ≥ 12 min |
+| Players who open the editor | ≥ 30%; who save a move ≥ 12% |
+| Moves copied via codes / kill feed per DAU | ≥ 0.3 |
+
+## Risks and open questions
+
+- **Physics feel varies with ping and frame rate.** Mitigation: tune joint torque/responsiveness in `Config`, the hit window slack and the speed cap after the 8-player test.
+- **Power budget tuning.** The cap (60) is set just above the strongest preset; watch the Community board for degenerate moves and tighten per-joint ranges first.
+- **Avatar variety.** Very large or tiny avatars change reach; consider normalising body scale in fights if it shows up in data.
+- **Audio** (hit thuds, crowd, music) and **VFX polish** are not in the slice yet.
+- **Console** is supported in code but must be enabled in the experience settings after the content questionnaire.
+
+## Implementation status
+
+| Area | State |
+|---|---|
+| Active ragdoll, stance, walk cycle, knockdown/get-up | Implemented |
+| 4 styles × 8 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
+| Server hit/move validation, rate limits, physics guard | Implemented |
+| Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
+| Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
+| Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |
+| Kill feed copy, community board | Implemented |
+| Game passes | Code ready; IDs pending in `Config.GamePasses` |
+| Duel, Team Brawl, King of the Ring | Roadmap |
+| Audio, thumbnails, icon | To do |

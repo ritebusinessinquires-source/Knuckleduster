@@ -1,0 +1,6 @@
+*.rbxl
+*.rbxlx
+*.lock
+Packages/
+build/
+roblox.yml

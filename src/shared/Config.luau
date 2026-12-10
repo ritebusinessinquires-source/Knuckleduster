@@ -1,0 +1,141 @@
+--!strict
+-- Every tuning number in one place so balance passes never touch logic.
+
+local Config = {}
+
+Config.SchemaVersion = 1
+
+-- Fighters ------------------------------------------------------------------
+Config.MaxBalance = 100
+Config.MaxStamina = 100
+Config.BalanceRegenDelay = 2.5 -- seconds without being hit before balance regenerates
+Config.BalanceRegen = 6 -- per second
+Config.StaminaRegenDelay = 0.6
+Config.StaminaRegen = 22
+Config.LowStaminaThreshold = 25 -- below this joints get weaker
+Config.GetUpBalance = 60 -- balance restored on standing up
+Config.GetUpInvulnerability = 0.9 -- seconds after standing; stops endless juggling
+Config.MaxDownTime = 6
+Config.GroundHitDelay = 0.45 -- each ground hit pushes the get-up back this much
+Config.GroundHitBalanceDrain = 12 -- balance removed from the get-up pool per ground hit
+
+-- Damage --------------------------------------------------------------------
+Config.DamageScale = 0.3 -- damage = contact speed * part multiplier * scale
+Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
+Config.MaxHitDamage = 38
+Config.PartMultipliers = {
+	Head = 1.6,
+	UpperTorso = 1.1,
+	LowerTorso = 1.0,
+	HumanoidRootPart = 1.0,
+	LeftUpperLeg = 0.8,
+	RightUpperLeg = 0.8,
+	LeftLowerLeg = 0.9,
+	RightLowerLeg = 0.9,
+	LeftFoot = 0.9,
+	RightFoot = 0.9,
+	LeftUpperArm = 0.55,
+	RightUpperArm = 0.55,
+	LeftLowerArm = 0.5,
+	RightLowerArm = 0.5,
+	LeftHand = 0.45,
+	RightHand = 0.45,
+} :: { [string]: number }
+Config.ArmParts = {
+	LeftUpperArm = true,
+	RightUpperArm = true,
+	LeftLowerArm = true,
+	RightLowerArm = true,
+	LeftHand = true,
+	RightHand = true,
+} :: { [string]: boolean }
+Config.KnockbackPerDamage = 1.1 -- studs/s of knockback per point of damage
+
+-- Fall damage (there are no ring-outs) -------------------------------------
+Config.FallSafeHeight = 12
+Config.FallDamagePerStud = 2.2
+Config.MaxFallDamage = 70
+
+-- Stamina costs -------------------------------------------------------------
+Config.MoveStaminaBase = 6
+Config.MoveStaminaPerBudget = 0.35
+Config.DodgeStamina = 18
+Config.DodgeSpeed = 52
+Config.DodgeCooldown = 0.6
+Config.GrabStamina = 15
+Config.GrabCooldown = 3
+Config.GrabMaxTime = 2.6
+Config.GrabBreakPresses = 7
+Config.ThrowDamage = 22
+Config.ThrowSpeed = 55
+
+-- Active ragdoll joints -----------------------------------------------------
+Config.JointMaxTorque = 60000
+Config.JointResponsiveness = 70
+Config.HitLooseTime = 0.35 -- joint strength dip after being hit
+Config.HitLooseFactor = 0.25
+
+-- Validation (server-side, on save and on load) -----------------------------
+Config.Validation = {
+	MinKeyframes = 2,
+	MaxKeyframes = 8,
+	MinDuration = 0.25,
+	MaxDuration = 2.0,
+	MinWindup = 0.12,
+	MaxActive = 0.4,
+	MinCooldown = 0.3,
+	MaxCooldown = 10,
+	MinLunge = -30,
+	MaxLunge = 40,
+	PowerBudget = 60, -- speed x reach x active time; tuned so every preset passes with headroom
+	MaxNameLength = 24,
+}
+
+-- Hit validation --------------------------------------------------------------
+Config.HitWindowEarly = 0.15 -- seconds of slack before the active window (clock skew)
+Config.HitWindowLate = 0.45 -- slack after it (latency)
+Config.BaseReach = 7.5 -- studs from attacker root to victim part
+Config.MaxClaimsPerSecond = 8
+Config.MaxContactSpeed = 130
+Config.ContactSpeedSlack = 30
+
+-- Physics guard ---------------------------------------------------------------
+Config.MaxCharacterSpeed = 140
+Config.TeleportDistance = 60
+Config.PhysicsStrikeLimit = 4
+
+-- Rounds --------------------------------------------------------------------
+Config.RoundLength = 300 -- 5 minute Arena FFA
+Config.IntermissionLength = 15
+Config.MinPlayersForBots = 2 -- fill with bots when fewer real fighters are in the arena
+Config.ArenaBots = 2
+Config.MaxPlayers = 8
+
+-- Rewards -------------------------------------------------------------------
+Config.CashPerKnockdown = 5
+Config.XPPerKnockdown = 10
+Config.XPPerMinute = 6
+Config.PlacementCash = { 100, 60, 40 }
+Config.PlacementXP = { 60, 40, 25 }
+Config.ParticipationCash = 15
+Config.ParticipationXP = 10
+
+-- Library -------------------------------------------------------------------
+Config.FreeMoveSlots = 10
+Config.PassMoveSlots = 30
+Config.CashMoveSlotPrice = 400 -- per +2 slots
+Config.MaxCashMoveSlots = 10
+Config.CustomSlots = 4
+
+-- Monetization: set these once the passes/products exist on the Creator Dashboard.
+Config.GamePasses = {
+	ExtraMoveSlots = 0,
+	VIP = 0,
+}
+
+-- Levels: xp needed to go from level n to n+1
+function Config.XPForLevel(level: number): number
+	return 100 + (level - 1) * 40
+end
+
+return Config

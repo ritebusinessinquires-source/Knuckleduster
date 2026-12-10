@@ -1,0 +1,43 @@
+{
+  "name": "Knuckledust",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": { "$path": "src/shared" }
+    },
+    "ServerScriptService": {
+      "Server": { "$path": "src/server" }
+    },
+    "StarterPlayer": {
+      "$properties": {
+        "CameraMaxZoomDistance": 30,
+        "CameraMinZoomDistance": 6,
+        "CharacterJumpPower": 0,
+        "CharacterUseJumpPower": true,
+        "CharacterWalkSpeed": 16,
+        "LoadCharacterAppearance": true
+      },
+      "StarterPlayerScripts": {
+        "Client": { "$path": "src/client" }
+      }
+    },
+    "Players": {
+      "$properties": { "CharacterAutoLoads": false, "RespawnTime": 3 }
+    },
+    "Workspace": {
+      "$properties": { "Gravity": 196.2, "FallenPartsDestroyHeight": -200 }
+    },
+    "Lighting": {
+      "$properties": {
+        "Ambient": [0.35, 0.33, 0.32],
+        "Brightness": 2.5,
+        "ClockTime": 15.5,
+        "OutdoorAmbient": [0.55, 0.52, 0.5]
+      }
+    },
+    "SoundService": {},
+    "StarterGui": {
+      "$properties": { "ResetPlayerGuiOnSpawn": false }
+    }
+  }
+}

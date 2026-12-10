@@ -1,0 +1,77 @@
+--!strict
+-- Every remote in one list. The server creates them; clients wait for them.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Remotes = {}
+
+local EVENTS = {
+	"MoveStart", -- C->S binding key; S->C (rejected) binding key + reason
+	"HitClaim", -- C->S claim
+	"HitConfirm", -- S->C attacker: victim, damage, part, position
+	"Guard", -- C->S boolean
+	"Grab", -- C->S target model
+	"GrabBreak", -- C->S mash press
+	"Throw", -- C->S
+	"Dodge", -- C->S direction
+	"Knockdown", -- S->C victim: duration
+	"GetUp", -- S->C victim
+	"Knockback", -- S->C victim: velocity, loosen
+	"Effect", -- S->all: kind, position, extra
+	"RoundState", -- S->all: state table
+	"KillFeed", -- S->all: entry
+	"ProfileUpdated", -- S->C: profile view
+	"VoteMap", -- C->S map name
+	"Notify", -- S->C text
+	"Training", -- C->S boolean (enter / leave training)
+}
+
+local FUNCTIONS = {
+	"GetProfile",
+	"SaveMove",
+	"DeleteMove",
+	"EquipSlot",
+	"EquipStyle",
+	"BuyItem",
+	"RedeemCode",
+	"CopyPreset",
+	"TestMove",
+	"TopMoves",
+	"EquipCosmetic",
+}
+
+local folder: Folder
+
+if RunService:IsServer() then
+	local existing = ReplicatedStorage:FindFirstChild("Remotes")
+	if existing then
+		folder = existing :: Folder
+	else
+		folder = Instance.new("Folder")
+		folder.Name = "Remotes"
+		for _, name in EVENTS do
+			local r = Instance.new("RemoteEvent")
+			r.Name = name
+			r.Parent = folder
+		end
+		for _, name in FUNCTIONS do
+			local r = Instance.new("RemoteFunction")
+			r.Name = name
+			r.Parent = folder
+		end
+		folder.Parent = ReplicatedStorage
+	end
+else
+	folder = ReplicatedStorage:WaitForChild("Remotes") :: Folder
+end
+
+function Remotes.Event(name: string): RemoteEvent
+	return folder:WaitForChild(name) :: RemoteEvent
+end
+
+function Remotes.Function(name: string): RemoteFunction
+	return folder:WaitForChild(name) :: RemoteFunction
+end
+
+return Remotes

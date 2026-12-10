@@ -1,0 +1,68 @@
+--!strict
+-- Shared data types. Preset styles and player-made moves use the exact same Move format
+-- ("Moves are data" pillar), so everything here is used by both client and server.
+
+export type Pose = { [string]: Vector3 } -- joint name -> target angles (degrees, Euler XYZ)
+
+export type Ease = "Linear" | "Sine" | "Quad" | "Back"
+
+export type Keyframe = {
+	t: number, -- seconds from move start
+	pose: Pose, -- joint name -> target angles (degrees)
+	active: boolean?, -- strike can deal damage from this frame until the next keyframe
+	strength: number?, -- 0..1 joint stiffness multiplier
+	ease: Ease?, -- easing of the segment that starts at this keyframe
+}
+
+export type Hand = "Left" | "Right" | "Kick"
+export type Striker = "Head" | "Torso"
+
+export type Move = {
+	id: string,
+	name: string,
+	author: number, -- UserId (0 = built-in preset)
+	hand: Hand,
+	keyframes: { Keyframe },
+	cooldown: number,
+	version: number, -- schema version for migrations
+	lunge: number?, -- studs/s forward (negative = back step) applied at the first active frame
+	striker: Striker?, -- strike with head/torso instead of the hand/foot implied by `hand`
+	code: string?, -- share code, assigned by the server when saved
+}
+
+export type StanceStats = {
+	walkSpeed: number,
+	getUpTime: number, -- seconds on the ground after a knockdown
+	jointStrength: number, -- multiplier on joint torque
+	guardReduction: number, -- fraction of balance damage blocked on guarded arms
+	kickDamage: number, -- multiplier on Kick moves
+	grabStrength: number, -- multiplier on throw damage / grab hold time
+	grabRange: number, -- studs
+	reach: number, -- extra hit-validation reach (studs)
+}
+
+export type Style = {
+	id: string,
+	name: string,
+	identity: string,
+	signature: string,
+	unlockText: string,
+	price: number, -- Cash; 0 = free
+	levelReq: number,
+	stance: Pose,
+	guard: Pose,
+	stats: StanceStats,
+	moves: { [string]: Move }, -- move id -> move
+	bindings: { [string]: string }, -- "Left.Forward" etc. -> move id
+	order: number,
+}
+
+export type HitClaim = {
+	victim: Model,
+	part: string,
+	speed: number,
+	binding: string,
+	time: number,
+}
+
+return {}

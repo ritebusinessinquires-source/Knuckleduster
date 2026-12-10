@@ -1,0 +1,448 @@
+--!strict
+-- Drives the local player's active ragdoll: style stance, walk cycle, predicted moves, lunges,
+-- hit reporting (claims only; the server decides damage), knockback, knockdown ragdoll and
+-- get-up, guard, grabs and dodges.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared.Config)
+local Cosmetics = require(Shared.Cosmetics)
+local FighterPoser = require(Shared.FighterPoser)
+local MoveMath = require(Shared.MoveMath)
+local Remotes = require(Shared.Remotes)
+local Rig = require(Shared.Rig)
+local Styles = require(Shared.Styles)
+local Types = require(Shared.Types)
+
+local CameraController = require(script.Parent.CameraController)
+local State = require(script.Parent.State)
+
+type Move = Types.Move
+
+local FighterController = {}
+
+local player = Players.LocalPlayer
+
+local MoveStartRemote = Remotes.Event("MoveStart")
+local HitClaimRemote = Remotes.Event("HitClaim")
+local GuardRemote = Remotes.Event("Guard")
+local GrabRemote = Remotes.Event("Grab")
+local GrabBreakRemote = Remotes.Event("GrabBreak")
+local ThrowRemote = Remotes.Event("Throw")
+local DodgeRemote = Remotes.Event("Dodge")
+
+type Current = { binding: string, move: Move, stats: MoveMath.Stats, start: number, lunged: boolean, hits: { [Model]: boolean } }
+
+local char: Model? = nil
+local driver: Rig.Driver? = nil
+local humanoid: Humanoid? = nil
+local root: BasePart? = nil
+local facing: AlignOrientation? = nil
+local poser: FighterPoser.State = FighterPoser.NewState(Styles.ById[Styles.Default])
+local current: Current? = nil
+local queued: { binding: string, at: number }? = nil
+local cooldowns: { [string]: number } = {}
+local guardHeld = false
+local looseUntil = 0
+local ragdolled = false
+local lastDodge = 0
+local testMove: Move? = nil
+local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
+
+local messageEvent = Instance.new("BindableEvent")
+FighterController.Message = messageEvent.Event -- short feedback text for the HUD
+
+local function statsFor(move: Move): MoveMath.Stats
+	local s = statsCache[move]
+	if not s then
+		s = MoveMath.Analyze(move)
+		statsCache[move] = s
+	end
+	return s
+end
+
+local function attr(name: string): any
+	return char and char:GetAttribute(name)
+end
+
+function FighterController.SetTestMove(move: Move?)
+	testMove = move
+end
+
+function FighterController.Character(): Model?
+	return char
+end
+
+-- Same resolution rules as CombatService.ResolveMove, using the cached profile view.
+function FighterController.Resolve(binding: string): Move?
+	local profile = State.Profile
+	if binding == "Taunt" then
+		local id = profile and profile.cosmetics.equipped.Taunt
+		return id and Cosmetics.Taunts[id] or nil
+	end
+	local slot = string.match(binding, "^Slot(%d)$")
+	if slot then
+		local id = profile and profile.slots[tonumber(slot) :: number]
+		return if id and id ~= "" then profile.moves[id] else nil
+	end
+	if binding == "Test" then
+		return if player:GetAttribute("InTraining") then testMove else nil
+	end
+	local style = Styles.ById[(attr("Style") or Styles.Default) :: string]
+	local id = style and style.bindings[binding]
+	return id and style.moves[id] or nil
+end
+
+local function canAct(): boolean
+	return char ~= nil and not ragdolled and attr("Grabbed") ~= true and not State.InEditor
+end
+
+local function startNow(binding: string, move: Move): boolean
+	local t = os.clock()
+	local stats = statsFor(move)
+	local stamina = (attr("Stamina") or 0) :: number
+	if stamina < stats.staminaCost * 0.5 then
+		messageEvent:Fire("Out of stamina!")
+		return false
+	end
+	if t < (cooldowns[move.id] or 0) then
+		return false
+	end
+	if guardHeld then
+		guardHeld = false
+		GuardRemote:FireServer(false)
+	end
+	current = { binding = binding, move = move, stats = stats, start = t, lunged = false, hits = {} }
+	cooldowns[move.id] = t + stats.duration + move.cooldown
+	MoveStartRemote:FireServer(binding)
+	return true
+end
+
+function FighterController.Use(binding: string)
+	if not canAct() then
+		return
+	end
+	if attr("Grabbing") == true and binding ~= "Taunt" then
+		ThrowRemote:FireServer()
+		return
+	end
+	local move = FighterController.Resolve(binding)
+	if not move then
+		if string.match(binding, "^Slot") then
+			messageEvent:Fire("That slot is empty. Equip a move in Menu > Moves.")
+		end
+		return
+	end
+	local t = os.clock()
+	local cur = current
+	if cur and t < cur.start + cur.stats.duration * 0.8 then
+		queued = { binding = binding, at = t } -- buffer one input
+		return
+	end
+	startNow(binding, move)
+end
+
+function FighterController.SetGuard(on: boolean)
+	if on and not canAct() then
+		return
+	end
+	if guardHeld ~= on then
+		guardHeld = on
+		GuardRemote:FireServer(on)
+	end
+end
+
+function FighterController.Grab()
+	if not canAct() or not char or not root then
+		return
+	end
+	if attr("Grabbing") == true then
+		ThrowRemote:FireServer()
+		return
+	end
+	local best, bestDist = nil, 7
+	local look = (root :: BasePart).CFrame.LookVector
+	for _, m in Workspace:GetDescendants() do
+		if m:IsA("Model") and m ~= char and m:GetAttribute("KD_Fighter") then
+			local r = m:FindFirstChild("HumanoidRootPart")
+			if r and r:IsA("BasePart") then
+				local off = r.Position - (root :: BasePart).Position
+				local d = off.Magnitude
+				if d < bestDist and look:Dot(off.Unit) > 0.2 then
+					best, bestDist = m, d
+				end
+			end
+		end
+	end
+	if best then
+		GrabRemote:FireServer(best)
+	end
+end
+
+function FighterController.Mash()
+	if attr("Grabbed") == true then
+		GrabBreakRemote:FireServer()
+	end
+end
+
+function FighterController.Dodge()
+	if not canAct() or not humanoid or not root then
+		return
+	end
+	local t = os.clock()
+	if t - lastDodge < Config.DodgeCooldown or ((attr("Stamina") or 0) :: number) < Config.DodgeStamina then
+		return
+	end
+	lastDodge = t
+	local h = humanoid :: Humanoid
+	local r = root :: BasePart
+	local dir = h.MoveDirection
+	if dir.Magnitude < 0.1 then
+		dir = -r.CFrame.LookVector
+	end
+	dir = Vector3.new(dir.X, 0, dir.Z).Unit
+	r.AssemblyLinearVelocity = Vector3.new(dir.X * Config.DodgeSpeed, r.AssemblyLinearVelocity.Y + 4, dir.Z * Config.DodgeSpeed)
+	DodgeRemote:FireServer()
+end
+
+-- Hit detection ---------------------------------------------------------------------------
+
+local STRIKERS = {
+	Left = { "LeftHand", "LeftLowerArm" },
+	Right = { "RightHand", "RightLowerArm" },
+	Kick = { "RightFoot", "RightLowerLeg" },
+	Head = { "Head" },
+	Torso = { "UpperTorso" },
+}
+
+local overlap = OverlapParams.new()
+overlap.FilterType = Enum.RaycastFilterType.Exclude
+
+local function detectHits(cur: Current)
+	if not char then
+		return
+	end
+	overlap.FilterDescendantsInstances = { char }
+	local names = STRIKERS[cur.move.striker or cur.move.hand]
+	for _, name in names do
+		local striker = char:FindFirstChild(name)
+		if not striker or not striker:IsA("BasePart") then
+			continue
+		end
+		local speed = striker.AssemblyLinearVelocity.Magnitude
+		if speed < Config.MinContactSpeed then
+			continue
+		end
+		local touched: { [Model]: BasePart } = {}
+		local bestDist: { [Model]: number } = {}
+		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), overlap) do
+			local m = p:FindFirstAncestorOfClass("Model")
+			if m and m:GetAttribute("KD_Fighter") and not cur.hits[m] and Config.PartMultipliers[p.Name] then
+				local d = (p.Position - striker.Position).Magnitude
+				if not bestDist[m] or d < bestDist[m] then
+					touched[m] = p
+					bestDist[m] = d
+				end
+			end
+		end
+		for m, p in touched do
+			cur.hits[m] = true
+			HitClaimRemote:FireServer(m, p.Name, speed, cur.binding)
+		end
+	end
+end
+
+-- Ragdoll ---------------------------------------------------------------------------------
+
+local function setRagdoll(on: boolean)
+	if ragdolled == on or not driver or not humanoid or not root then
+		return
+	end
+	ragdolled = on
+	local d = driver :: Rig.Driver
+	local h = humanoid :: Humanoid
+	local r = root :: BasePart
+	d:SetRagdoll(on)
+	if facing then
+		facing.Enabled = not on
+	end
+	current = nil
+	queued = nil
+	if on then
+		h:ChangeState(Enum.HumanoidStateType.Physics)
+	else
+		local pos = r.Position
+		local yawCf = CameraController.Facing()
+		r.CFrame = CFrame.new(pos + Vector3.new(0, 2.5, 0)) * yawCf
+		r.AssemblyLinearVelocity = Vector3.zero
+		r.AssemblyAngularVelocity = Vector3.zero
+		h:ChangeState(Enum.HumanoidStateType.GettingUp)
+	end
+end
+
+-- Character lifecycle ---------------------------------------------------------------------
+
+local function onCharacter(model: Model)
+	char = nil
+	driver = nil
+	current = nil
+	queued = nil
+	ragdolled = false
+	guardHeld = false
+	local d = Rig.Driver(model, 15)
+	if not d or player.Character ~= model then
+		return
+	end
+	local h = model:WaitForChild("Humanoid") :: Humanoid
+	local r = model:WaitForChild("HumanoidRootPart") :: BasePart
+	for _, s in { Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.Climbing, Enum.HumanoidStateType.Jumping } do
+		h:SetStateEnabled(s, false)
+	end
+	h.AutoRotate = false
+	local att = r:FindFirstChild("KD_FacingAtt") or Instance.new("Attachment")
+	att.Name = "KD_FacingAtt"
+	att.Parent = r
+	local align = Instance.new("AlignOrientation")
+	align.Name = "KD_ClientFacing"
+	align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	align.Attachment0 = att :: Attachment
+	align.MaxTorque = 1e6
+	align.Responsiveness = 40
+	align.Parent = r
+	char, driver, humanoid, root, facing = model, d, h, r, align
+	model:GetAttributeChangedSignal("Downed"):Connect(function()
+		setRagdoll(model:GetAttribute("Downed") == true)
+	end)
+	if model:GetAttribute("Downed") then
+		setRagdoll(true)
+	end
+end
+
+local function step(dt: number)
+	local d = driver
+	local c = char
+	local h = humanoid
+	local r = root
+	if not d or not c or not h or not r or not c.Parent then
+		return
+	end
+	if ragdolled then
+		return
+	end
+	local t = os.clock()
+	local styleId = (c:GetAttribute("Style") or Styles.Default) :: string
+	local style = Styles.ById[styleId] or Styles.ById[Styles.Default]
+	poser.style = style
+	poser.guarding = guardHeld or c:GetAttribute("Guarding") == true
+	local vel = r.AssemblyLinearVelocity
+	poser.speed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+
+	-- buffered input
+	local q = queued
+	if q and (not current or t >= current.start + current.stats.duration * 0.8) then
+		queued = nil
+		if t - q.at < 0.35 then
+			local move = FighterController.Resolve(q.binding)
+			if move then
+				startNow(q.binding, move)
+			end
+		end
+	end
+
+	local cur = current
+	local live = false
+	if cur then
+		local mt = t - cur.start
+		if mt > cur.stats.duration then
+			current = nil
+			poser.move = nil
+		else
+			poser.move = cur.move
+			poser.moveTime = mt
+			local first = cur.stats.firstActive or 0
+			if not cur.lunged and mt >= first then
+				cur.lunged = true
+				local lunge = cur.move.lunge
+				if lunge and lunge ~= 0 then
+					local look = r.CFrame.LookVector
+					r.AssemblyLinearVelocity += Vector3.new(look.X, 0, look.Z).Unit * lunge
+				end
+			end
+		end
+	else
+		poser.move = nil
+	end
+	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
+	live = isLive
+	d:SetPose(pose)
+	local stamina = (c:GetAttribute("Stamina") or Config.MaxStamina) :: number
+	local mult = strength * style.stats.jointStrength
+	if stamina < Config.LowStaminaThreshold then
+		mult *= 0.65
+	end
+	if t < looseUntil then
+		mult *= Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (1 - (looseUntil - t) / Config.HitLooseTime)
+	end
+	d:SetStrength(math.max(0.05, mult))
+	if live and cur then
+		detectHits(cur)
+	end
+	-- movement speed: slower while guarding or swinging
+	local speed = style.stats.walkSpeed
+	if poser.guarding then
+		speed *= 0.6
+	elseif cur then
+		speed *= 0.55
+	end
+	if c:GetAttribute("Grabbing") == true then
+		speed *= 0.5
+	end
+	h.WalkSpeed = speed
+	-- face the camera direction
+	if facing and not State.InEditor then
+		facing.CFrame = CameraController.Facing()
+	end
+end
+
+function FighterController.Start()
+	player.CharacterAdded:Connect(function(m)
+		task.spawn(onCharacter, m)
+	end)
+	if player.Character then
+		task.spawn(onCharacter, player.Character)
+	end
+	RunService.PreSimulation:Connect(step)
+
+	MoveStartRemote.OnClientEvent:Connect(function(binding, reason)
+		local cur = current
+		if cur and cur.binding == binding and os.clock() - cur.start < 1 then
+			current = nil
+			cooldowns[cur.move.id] = 0
+		end
+		if type(reason) == "string" and reason ~= "Busy" and reason ~= "Cooldown" then
+			messageEvent:Fire(reason)
+		end
+	end)
+	Remotes.Event("Knockback").OnClientEvent:Connect(function(velocity, loosen)
+		local r = root
+		if typeof(velocity) ~= "Vector3" or not r then
+			return
+		end
+		r.AssemblyLinearVelocity += velocity
+		if type(loosen) == "number" and loosen > 0 then
+			looseUntil = os.clock() + Config.HitLooseTime * math.clamp(loosen * 1.5, 0.3, 1.5)
+		end
+		CameraController.Shake = math.max(CameraController.Shake, 0.35)
+	end)
+	Remotes.Event("HitConfirm").OnClientEvent:Connect(function(_, damage)
+		if type(damage) == "number" then
+			CameraController.Shake = math.max(CameraController.Shake, math.clamp(damage / 60, 0.08, 0.4))
+		end
+	end)
+end
+
+return FighterController

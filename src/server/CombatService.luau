@@ -1,0 +1,873 @@
+--!strict
+-- Server authority for fighting: move starts, hit claims, balance, stamina, guard, grabs,
+-- knockdowns, fall damage and the physics sanity checks. Clients simulate their own fighters;
+-- nothing they send changes balance or score without passing the checks in this file.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared.Config)
+local Cosmetics = require(Shared.Cosmetics)
+local MoveMath = require(Shared.MoveMath)
+local MoveRunner = require(Shared.MoveRunner)
+local Remotes = require(Shared.Remotes)
+local Styles = require(Shared.Styles)
+local Types = require(Shared.Types)
+
+local MoveService = require(script.Parent.MoveService)
+local ProfileService = require(script.Parent.ProfileService)
+local RateLimiter = require(script.Parent.RateLimiter)
+
+type Move = Types.Move
+
+local CombatService = {}
+
+export type MoveInfo = { name: string, code: string?, presetId: string?, author: number }
+
+export type Fighter = {
+	model: Model,
+	humanoid: Humanoid,
+	root: BasePart,
+	player: Player?,
+	isBot: boolean,
+	isDummy: boolean,
+	styleId: string,
+	balance: number,
+	stamina: number,
+	lastHit: number,
+	lastStaminaUse: number,
+	downed: boolean,
+	downStart: number,
+	downUntil: number,
+	getUpPool: number,
+	invulnUntil: number,
+	guarding: boolean,
+	cooldowns: { [string]: number },
+	current: { binding: string, move: Move, stats: MoveMath.Stats, start: number, hits: { [Model]: boolean } }?,
+	grab: { target: any, constraint: Instance, attachments: { Instance }, untilTime: number }?,
+	grabbedBy: any?,
+	grabCooldownUntil: number,
+	breakPresses: number,
+	dodgeCooldownUntil: number,
+	allowFastUntil: number,
+	inTraining: boolean,
+	peakY: number,
+	lastPos: Vector3,
+	lastPosTime: number,
+	strikes: { number },
+	ownershipRevokedUntil: number,
+	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
+	sentBalance: number,
+	sentStamina: number,
+}
+
+local fighters: { [Model]: Fighter } = {}
+local byPlayer: { [Player]: Fighter } = {}
+local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
+local knockdownCallbacks: { (Fighter?, Fighter, MoveInfo?) -> () } = {}
+
+local EffectRemote: RemoteEvent
+local KnockbackRemote: RemoteEvent
+local MoveStartRemote: RemoteEvent
+local HitConfirmRemote: RemoteEvent
+local KillFeedRemote: RemoteEvent
+
+local function now(): number
+	return os.clock()
+end
+
+local function statsFor(move: Move): MoveMath.Stats
+	local s = statsCache[move]
+	if not s then
+		s = MoveMath.Analyze(move)
+		statsCache[move] = s
+	end
+	return s
+end
+
+local function styleOf(f: Fighter): Types.Style
+	return Styles.ById[f.styleId] or Styles.ById[Styles.Default]
+end
+
+local function upgrade(f: Fighter, name: string): number
+	if not f.player then
+		return 0
+	end
+	local d = ProfileService.Get(f.player)
+	return d and d.upgrades[name] or 0
+end
+
+local function hitColor(f: Fighter): Color3
+	if f.player then
+		local d = ProfileService.Get(f.player)
+		local id = d and d.cosmetics.equipped.HitFx
+		local item = id and Cosmetics.ById[id]
+		if item then
+			return item.color
+		end
+	end
+	return Cosmetics.ById["HitFx.Spark"].color
+end
+
+local function setAttr(f: Fighter, name: string, value: any)
+	if f.model:GetAttribute(name) ~= value then
+		f.model:SetAttribute(name, value)
+	end
+end
+
+local function syncAttributes(f: Fighter, force: boolean?)
+	if force or math.abs(f.balance - f.sentBalance) >= 0.5 then
+		f.sentBalance = f.balance
+		setAttr(f, "Balance", math.floor(f.balance * 10 + 0.5) / 10)
+	end
+	if force or math.abs(f.stamina - f.sentStamina) >= 0.5 then
+		f.sentStamina = f.stamina
+		setAttr(f, "Stamina", math.floor(f.stamina * 10 + 0.5) / 10)
+	end
+end
+
+local function moveInfo(move: Move): MoveInfo
+	local preset = Styles.FindMove(move.id)
+	return {
+		name = move.name,
+		code = move.code,
+		presetId = if preset == move then move.id else nil,
+		author = move.author,
+	}
+end
+
+-- Ownership helpers ---------------------------------------------------------------------
+
+local function setOwner(model: Model, owner: Player?)
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") and not d.Anchored then
+			pcall(function()
+				d:SetNetworkOwner(owner)
+			end)
+		end
+	end
+end
+CombatService.SetOwner = setOwner
+
+local function homeOwner(f: Fighter): Player?
+	if f.player and now() >= f.ownershipRevokedUntil then
+		return f.player
+	end
+	return nil
+end
+
+-- Registry --------------------------------------------------------------------------------
+
+function CombatService.Register(model: Model, opts: { player: Player?, styleId: string?, bot: boolean?, dummy: boolean? }): Fighter?
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	local root = model:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or not root:IsA("BasePart") then
+		return nil
+	end
+	local t = now()
+	local f: Fighter = {
+		model = model,
+		humanoid = humanoid,
+		root = root,
+		player = opts.player,
+		isBot = opts.bot == true,
+		isDummy = opts.dummy == true,
+		styleId = opts.styleId or Styles.Default,
+		balance = Config.MaxBalance,
+		stamina = Config.MaxStamina,
+		lastHit = -math.huge,
+		lastStaminaUse = -math.huge,
+		downed = false,
+		downStart = 0,
+		downUntil = 0,
+		getUpPool = Config.GetUpBalance,
+		invulnUntil = t + 1.5,
+		guarding = false,
+		cooldowns = {},
+		current = nil,
+		grab = nil,
+		grabbedBy = nil,
+		grabCooldownUntil = 0,
+		breakPresses = 0,
+		dodgeCooldownUntil = 0,
+		allowFastUntil = t + 2,
+		inTraining = false,
+		peakY = root.Position.Y,
+		lastPos = root.Position,
+		lastPosTime = t,
+		strikes = {},
+		ownershipRevokedUntil = 0,
+		lastAttacker = nil,
+		sentBalance = -1,
+		sentStamina = -1,
+	}
+	fighters[model] = f
+	if opts.player then
+		byPlayer[opts.player] = f
+	end
+	model:SetAttribute("KD_Fighter", true)
+	model:SetAttribute("Style", f.styleId)
+	model:SetAttribute("Downed", false)
+	model:SetAttribute("Guarding", false)
+	model:SetAttribute("Grabbed", false)
+	model:SetAttribute("Bot", f.isBot)
+	syncAttributes(f, true)
+	model.Destroying:Connect(function()
+		CombatService.Unregister(model)
+	end)
+	return f
+end
+
+function CombatService.Unregister(model: Model)
+	local f = fighters[model]
+	if not f then
+		return
+	end
+	if f.grab then
+		CombatService.ReleaseGrab(f, false)
+	end
+	if f.grabbedBy then
+		CombatService.ReleaseGrab(f.grabbedBy, false)
+	end
+	fighters[model] = nil
+	if f.player and byPlayer[f.player] == f then
+		byPlayer[f.player] = nil
+	end
+end
+
+function CombatService.Get(model: Model?): Fighter?
+	return model and fighters[model] or nil
+end
+
+function CombatService.ForPlayer(player: Player): Fighter?
+	return byPlayer[player]
+end
+
+function CombatService.All(): { [Model]: Fighter }
+	return fighters
+end
+
+function CombatService.OnKnockdown(fn: (Fighter?, Fighter, MoveInfo?) -> ())
+	table.insert(knockdownCallbacks, fn)
+end
+
+function CombatService.SetStyle(f: Fighter, styleId: string)
+	if Styles.ById[styleId] then
+		f.styleId = styleId
+		f.model:SetAttribute("Style", styleId)
+		f.humanoid.WalkSpeed = Styles.ById[styleId].stats.walkSpeed
+	end
+end
+
+-- Server moved the fighter (spawn, round start): don't flag it as a teleport exploit.
+function CombatService.Teleported(f: Fighter)
+	f.allowFastUntil = now() + 1.5
+	f.lastPos = f.root.Position
+	f.lastPosTime = now()
+	f.peakY = f.root.Position.Y
+end
+
+function CombatService.Reset(f: Fighter)
+	f.balance = Config.MaxBalance
+	f.stamina = Config.MaxStamina
+	f.cooldowns = {}
+	f.current = nil
+	if f.downed then
+		f.downed = false
+		setAttr(f, "Downed", false)
+	end
+	f.invulnUntil = now() + 1.5
+	syncAttributes(f, true)
+end
+
+-- Moves -----------------------------------------------------------------------------------
+
+function CombatService.ResolveMove(f: Fighter, binding: string): Move?
+	local player = f.player
+	if player then
+		local d = ProfileService.Get(player)
+		if not d then
+			return nil
+		end
+		if binding == "Taunt" then
+			local id = d.cosmetics.equipped.Taunt
+			if id and d.cosmetics.owned[id] then
+				return Cosmetics.Taunts[id]
+			end
+			return nil
+		end
+		local slot = string.match(binding, "^Slot(%d)$")
+		if slot then
+			local id = d.slots[tonumber(slot) :: number]
+			if id and id ~= "" then
+				return MoveService.GetMove(player, id)
+			end
+			return nil
+		end
+		if binding == "Test" then
+			return if f.inTraining then MoveService.GetTestMove(player) else nil
+		end
+	end
+	local style = styleOf(f)
+	local id = style.bindings[binding]
+	return id and style.moves[id] or nil
+end
+
+-- Returns ok, reason. Shared by player remotes and bots.
+function CombatService.StartMove(f: Fighter, binding: string, latency: number?): (boolean, string?)
+	local t = now()
+	if f.downed then
+		return false, "Down"
+	end
+	if f.grabbedBy then
+		return false, "Grabbed"
+	end
+	if f.grab then
+		return false, "Grabbing"
+	end
+	local move = CombatService.ResolveMove(f, binding)
+	if not move then
+		return false, "No move in that slot"
+	end
+	local stats = statsFor(move)
+	local cur = f.current
+	if cur and t < cur.start + cur.stats.duration * 0.8 - 0.12 then
+		return false, "Busy"
+	end
+	if t < (f.cooldowns[move.id] or 0) - 0.12 then
+		return false, "Cooldown"
+	end
+	if f.stamina < stats.staminaCost * 0.5 then
+		return false, "Out of stamina"
+	end
+	if f.guarding then
+		f.guarding = false
+		setAttr(f, "Guarding", false)
+	end
+	f.stamina = math.max(0, f.stamina - stats.staminaCost)
+	f.lastStaminaUse = t
+	local start = t - math.clamp(latency or 0, 0, 0.2)
+	f.current = { binding = binding, move = move, stats = stats, start = start, hits = {} }
+	f.cooldowns[move.id] = start + stats.duration + move.cooldown
+	if move.lunge and move.lunge ~= 0 then
+		f.allowFastUntil = t + stats.duration + 0.5
+	end
+	syncAttributes(f)
+	return true, nil
+end
+
+-- Damage ----------------------------------------------------------------------------------
+
+local function knockback(f: Fighter, velocity: Vector3, loosen: number)
+	f.allowFastUntil = now() + 1
+	if f.player and homeOwner(f) == f.player and not f.grabbedBy then
+		KnockbackRemote:FireClient(f.player, velocity, loosen)
+	else
+		f.root.AssemblyLinearVelocity += velocity
+	end
+end
+
+function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: MoveInfo?)
+	if victim.downed then
+		return
+	end
+	local t = now()
+	victim.downed = true
+	victim.downStart = t
+	local getUp = styleOf(victim).stats.getUpTime - 0.15 * upgrade(victim, "QuickUp")
+	victim.downUntil = t + math.max(0.8, getUp)
+	victim.getUpPool = Config.GetUpBalance
+	victim.balance = 0
+	victim.guarding = false
+	victim.current = nil
+	setAttr(victim, "Guarding", false)
+	setAttr(victim, "Downed", true)
+	if victim.grab then
+		CombatService.ReleaseGrab(victim, false)
+	end
+	if victim.grabbedBy then
+		CombatService.ReleaseGrab(victim.grabbedBy, false)
+	end
+	syncAttributes(victim, true)
+	EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
+	local entry = {
+		attacker = if attacker then (if attacker.player then attacker.player.DisplayName else attacker.model.Name) else nil,
+		victim = if victim.player then victim.player.DisplayName else victim.model.Name,
+		move = info and info.name or (if attacker then "Hit" else "Fall"),
+		code = info and info.code,
+		presetId = info and info.presetId,
+		attackerUserId = attacker and attacker.player and attacker.player.UserId,
+	}
+	KillFeedRemote:FireAllClients(entry)
+	for _, cb in knockdownCallbacks do
+		task.spawn(cb, attacker, victim, info)
+	end
+end
+
+function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?)
+	local t = now()
+	if victim.isDummy then
+		victim.lastHit = t
+	end
+	if victim.downed then
+		-- ground hits: drain the get-up pool and delay the get-up
+		victim.getUpPool = math.max(10, victim.getUpPool - Config.GroundHitBalanceDrain)
+		victim.downUntil = math.min(victim.downUntil + Config.GroundHitDelay, victim.downStart + Config.MaxDownTime)
+		if push then
+			knockback(victim, push * 0.4, 0)
+		end
+		return
+	end
+	victim.balance = math.max(0, victim.balance - damage)
+	victim.lastHit = t
+	if attacker and info then
+		victim.lastAttacker = { fighter = attacker, info = info, time = t }
+	end
+	syncAttributes(victim)
+	if victim.balance <= 0 then
+		if victim.isDummy then
+			victim.balance = Config.MaxBalance
+			syncAttributes(victim, true)
+			EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
+			return
+		end
+		CombatService.Knockdown(victim, attacker, info)
+		if push then
+			knockback(victim, push * 1.6 + Vector3.new(0, 18, 0), 1)
+		end
+	elseif push then
+		knockback(victim, push, math.clamp(damage / Config.MaxHitDamage, 0.2, 1))
+	end
+end
+
+-- Shared by validated player claims and trusted server bots.
+function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number): number?
+	local cur = attacker.current
+	if not cur then
+		return nil
+	end
+	cur.hits[victim.model] = true
+	local move = cur.move
+	local mult = Config.PartMultipliers[part.Name] or 0.8
+	local damage = speed * mult * Config.DamageScale
+	if move.hand == "Kick" then
+		damage *= styleOf(attacker).stats.kickDamage
+	end
+	if victim.guarding and Config.ArmParts[part.Name] then
+		damage *= 1 - styleOf(victim).stats.guardReduction
+	end
+	damage = math.clamp(damage, 0, Config.MaxHitDamage)
+	-- hitting the arm that holds you breaks the grab
+	local grabber = victim.grab
+	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Right") and (string.find(part.Name, "Arm") or string.find(part.Name, "Hand")) then
+		CombatService.ReleaseGrab(victim, false)
+	end
+	local dir = victim.root.Position - attacker.root.Position
+	dir = Vector3.new(dir.X, 0, dir.Z)
+	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
+	local push = dir * damage * Config.KnockbackPerDamage
+	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push)
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
+	if attacker.player then
+		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
+	end
+	return damage
+end
+
+local function validateClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, binding: any): (Fighter?, BasePart?, string?)
+	if typeof(victimModel) ~= "Instance" or not victimModel:IsA("Model") then
+		return nil, nil, "victim"
+	end
+	if type(partName) ~= "string" or type(speed) ~= "number" or speed ~= speed or type(binding) ~= "string" then
+		return nil, nil, "shape"
+	end
+	local victim = fighters[victimModel]
+	if not victim or victim == attacker then
+		return nil, nil, "victim"
+	end
+	if attacker.downed or attacker.grab then
+		return nil, nil, "state"
+	end
+	local cur = attacker.current
+	if not cur or cur.binding ~= binding then
+		return nil, nil, "no move"
+	end
+	if cur.hits[victim.model] then
+		return nil, nil, "already hit"
+	end
+	local t = now()
+	if t < victim.invulnUntil then
+		return nil, nil, "invulnerable"
+	end
+	local first = MoveRunner.FirstActive(cur.move)
+	local last = MoveRunner.LastActiveEnd(cur.move)
+	if not first or not last then
+		return nil, nil, "no active frames"
+	end
+	local elapsed = t - cur.start
+	if elapsed < first - Config.HitWindowEarly or elapsed > last + Config.HitWindowLate then
+		return nil, nil, "outside active window"
+	end
+	local part = victim.model:FindFirstChild(partName)
+	if not part or not part:IsA("BasePart") or Config.PartMultipliers[partName] == nil then
+		return nil, nil, "part"
+	end
+	local stats = cur.stats
+	local style = styleOf(attacker)
+	local reach = Config.BaseReach + stats.reach + style.stats.reach + math.max(cur.move.lunge or 0, 0) * 0.5
+	reach += victim.root.AssemblyLinearVelocity.Magnitude * 0.15
+	if (part.Position - attacker.root.Position).Magnitude > reach then
+		return nil, nil, "reach"
+	end
+	if speed < Config.MinContactSpeed then
+		return nil, nil, "too slow"
+	end
+	local cap = math.min(Config.MaxContactSpeed, stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + attacker.root.AssemblyLinearVelocity.Magnitude)
+	if speed > cap then
+		speed = cap -- clamp rather than reject: physics overshoot is normal, exploits gain nothing
+	end
+	return victim, part, nil
+end
+
+-- Grabs -----------------------------------------------------------------------------------
+
+function CombatService.TryGrab(f: Fighter, target: Fighter): (boolean, string?)
+	local t = now()
+	if f.downed or f.grab or f.grabbedBy or f.current and t < f.current.start + f.current.stats.duration then
+		return false, "busy"
+	end
+	if t < f.grabCooldownUntil then
+		return false, "cooldown"
+	end
+	if f.stamina < Config.GrabStamina then
+		return false, "stamina"
+	end
+	if target == f or target.downed or target.grabbedBy or target.grab or t < target.invulnUntil then
+		return false, "target"
+	end
+	local style = styleOf(f)
+	local offset = target.root.Position - f.root.Position
+	if offset.Magnitude > style.stats.grabRange + 1.5 then
+		return false, "range"
+	end
+	local flat = Vector3.new(offset.X, 0, offset.Z)
+	if flat.Magnitude > 0.5 and f.root.CFrame.LookVector:Dot(flat.Unit) < 0.1 then
+		return false, "facing"
+	end
+	local hand = f.model:FindFirstChild("RightHand") :: BasePart?
+	local torso = target.model:FindFirstChild("UpperTorso") :: BasePart?
+	if not hand or not torso then
+		return false, "parts"
+	end
+	f.stamina -= Config.GrabStamina
+	f.lastStaminaUse = t
+	f.grabCooldownUntil = t + Config.GrabCooldown
+	local local0 = torso.CFrame:PointToObjectSpace(hand.Position)
+	local half = torso.Size / 2
+	local a1 = Instance.new("Attachment")
+	a1.Name = "KD_GrabPoint"
+	a1.Position = Vector3.new(math.clamp(local0.X, -half.X, half.X), math.clamp(local0.Y, -half.Y, half.Y), -half.Z)
+	a1.Parent = torso
+	local a0 = Instance.new("Attachment")
+	a0.Name = "KD_GrabHand"
+	a0.Parent = hand
+	local socket = Instance.new("BallSocketConstraint")
+	socket.Name = "KD_Grab"
+	socket.Attachment0 = a0
+	socket.Attachment1 = a1
+	socket.Parent = hand
+	-- the grabber simulates both bodies so both players see the same throw
+	setOwner(target.model, homeOwner(f))
+	target.humanoid.PlatformStand = true
+	target.grabbedBy = f
+	target.breakPresses = 0
+	target.guarding = false
+	setAttr(target, "Guarding", false)
+	setAttr(target, "Grabbed", true)
+	setAttr(f, "Grabbing", true)
+	f.grab = {
+		target = target,
+		constraint = socket,
+		attachments = { a0, a1 },
+		untilTime = t + (Config.GrabMaxTime + 0.2 * upgrade(f, "IronGrip")) * styleOf(f).stats.grabStrength,
+	}
+	syncAttributes(f)
+	return true, nil
+end
+
+function CombatService.ReleaseGrab(f: Fighter, thrown: boolean)
+	local g = f.grab
+	if not g then
+		return
+	end
+	f.grab = nil
+	setAttr(f, "Grabbing", false)
+	local target = g.target :: Fighter
+	g.constraint:Destroy()
+	for _, a in g.attachments do
+		a:Destroy()
+	end
+	target.grabbedBy = nil
+	if target.model.Parent then
+		target.humanoid.PlatformStand = false
+		setAttr(target, "Grabbed", false)
+		setOwner(target.model, homeOwner(target))
+		target.allowFastUntil = now() + 1.5
+		if thrown then
+			local look = f.root.CFrame.LookVector
+			local push = Vector3.new(look.X, 0, look.Z).Unit * Config.ThrowSpeed + Vector3.new(0, 30, 0)
+			local damage = Config.ThrowDamage * styleOf(f).stats.grabStrength
+			local info: MoveInfo = {
+				name = if f.styleId == "Grappler" then "Hip Throw" else "Throw",
+				presetId = nil,
+				code = nil,
+				author = 0,
+			}
+			task.delay(0.1, function()
+				if target.model.Parent then
+					CombatService.ApplyDamage(target, damage, f, info, push)
+					EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f))
+				end
+			end)
+		end
+	end
+end
+
+-- Dodge -----------------------------------------------------------------------------------
+
+function CombatService.Dodge(f: Fighter): boolean
+	local t = now()
+	if f.downed or f.grabbedBy or f.grab or t < f.dodgeCooldownUntil or f.stamina < Config.DodgeStamina then
+		return false
+	end
+	f.stamina -= Config.DodgeStamina
+	f.lastStaminaUse = t
+	f.dodgeCooldownUntil = t + Config.DodgeCooldown
+	f.allowFastUntil = t + 0.8
+	syncAttributes(f)
+	return true
+end
+
+-- Per-frame upkeep ------------------------------------------------------------------------
+
+local function strike(f: Fighter, why: string)
+	local t = now()
+	table.insert(f.strikes, t)
+	while f.strikes[1] and t - f.strikes[1] > 10 do
+		table.remove(f.strikes, 1)
+	end
+	if #f.strikes >= Config.PhysicsStrikeLimit and f.player then
+		warn(`[Knuckledust] physics check: reclaiming ownership from {f.player.Name} ({why})`)
+		f.ownershipRevokedUntil = t + 3
+		f.strikes = {}
+		setOwner(f.model, nil)
+		task.delay(3.1, function()
+			if f.model.Parent and not f.grabbedBy then
+				setOwner(f.model, homeOwner(f))
+			end
+		end)
+	end
+end
+
+local guardAccumulator = 0
+
+local function physicsGuard(dt: number)
+	guardAccumulator += dt
+	if guardAccumulator < 0.2 then
+		return
+	end
+	guardAccumulator = 0
+	local t = now()
+	for _, f in fighters do
+		if not f.player then
+			continue
+		end
+		local pos = f.root.Position
+		local elapsed = t - f.lastPosTime
+		local delta = (pos - f.lastPos).Magnitude
+		if t > f.allowFastUntil and not f.grabbedBy then
+			if delta > Config.TeleportDistance then
+				strike(f, "teleport")
+				f.root.CFrame = CFrame.new(f.lastPos) * f.root.CFrame.Rotation
+				f.root.AssemblyLinearVelocity = Vector3.zero
+				continue
+			elseif elapsed > 0 and delta / elapsed > Config.MaxCharacterSpeed then
+				strike(f, "speed")
+			end
+		end
+		f.lastPos = pos
+		f.lastPosTime = t
+	end
+end
+
+local function upkeep(dt: number)
+	local t = now()
+	for model, f in fighters do
+		if not model.Parent then
+			continue
+		end
+		-- stamina and balance regen
+		if t - f.lastStaminaUse > Config.StaminaRegenDelay and f.stamina < Config.MaxStamina then
+			f.stamina = math.min(Config.MaxStamina, f.stamina + Config.StaminaRegen * dt)
+		end
+		if not f.downed and t - f.lastHit > (if f.isDummy then 1 else Config.BalanceRegenDelay) and f.balance < Config.MaxBalance then
+			f.balance = math.min(Config.MaxBalance, f.balance + Config.BalanceRegen * (if f.isDummy then 5 else 1) * dt)
+		end
+		-- get up
+		if f.downed and t >= f.downUntil then
+			f.downed = false
+			f.balance = math.max(20, f.getUpPool)
+			f.invulnUntil = t + Config.GetUpInvulnerability
+			f.allowFastUntil = t + 1
+			setAttr(f, "Downed", false)
+			syncAttributes(f, true)
+		end
+		-- grab timeout / validity
+		local g = f.grab
+		if g then
+			local target = g.target :: Fighter
+			if t > g.untilTime or not target.model.Parent or f.downed then
+				CombatService.ReleaseGrab(f, false)
+			end
+		end
+		-- finished moves
+		local cur = f.current
+		if cur and t > cur.start + cur.stats.duration + Config.HitWindowLate then
+			f.current = nil
+		end
+		-- fall damage (no ring-outs; falling only costs balance)
+		local pos = f.root.Position
+		local vy = f.root.AssemblyLinearVelocity.Y
+		if vy > -6 then
+			local drop = f.peakY - pos.Y
+			if drop > Config.FallSafeHeight and not f.grabbedBy then
+				local damage = math.min(Config.MaxFallDamage, (drop - Config.FallSafeHeight) * Config.FallDamagePerStud)
+				local last = f.lastAttacker
+				local credit = if last and t - last.time < 6 then last else nil
+				CombatService.ApplyDamage(
+					f,
+					damage,
+					credit and credit.fighter,
+					if credit then { name = `{credit.info.name} + fall`, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author } else nil,
+					nil
+				)
+				EffectRemote:FireAllClients("Fall", pos, damage, nil)
+			end
+			f.peakY = pos.Y
+		elseif pos.Y > f.peakY then
+			f.peakY = pos.Y
+		end
+		syncAttributes(f)
+	end
+	physicsGuard(dt)
+end
+
+-- Remotes ---------------------------------------------------------------------------------
+
+function CombatService.Start()
+	EffectRemote = Remotes.Event("Effect")
+	KnockbackRemote = Remotes.Event("Knockback")
+	MoveStartRemote = Remotes.Event("MoveStart")
+	HitConfirmRemote = Remotes.Event("HitConfirm")
+	KillFeedRemote = Remotes.Event("KillFeed")
+
+	MoveStartRemote.OnServerEvent:Connect(function(player, binding)
+		if type(binding) ~= "string" or #binding > 16 then
+			return
+		end
+		if not RateLimiter.Allow(player, "MoveStart", 8, 10) then
+			MoveStartRemote:FireClient(player, binding, "Too fast")
+			return
+		end
+		local f = byPlayer[player]
+		if not f then
+			return
+		end
+		local ok, reason = CombatService.StartMove(f, binding, player:GetNetworkPing())
+		if not ok then
+			MoveStartRemote:FireClient(player, binding, reason)
+		end
+	end)
+
+	Remotes.Event("HitClaim").OnServerEvent:Connect(function(player, victimModel, partName, speed, binding)
+		if not RateLimiter.Allow(player, "HitClaim", Config.MaxClaimsPerSecond, Config.MaxClaimsPerSecond) then
+			return
+		end
+		local f = byPlayer[player]
+		if not f then
+			return
+		end
+		local victim, part = validateClaim(f, victimModel, partName, speed, binding)
+		if victim and part then
+			local stats = (f.current :: any).stats
+			local cap = math.min(Config.MaxContactSpeed, stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + f.root.AssemblyLinearVelocity.Magnitude)
+			CombatService.ApplyHit(f, victim, part, math.min(speed, cap))
+		end
+	end)
+
+	Remotes.Event("Guard").OnServerEvent:Connect(function(player, on)
+		if type(on) ~= "boolean" or not RateLimiter.Allow(player, "Guard", 10, 10) then
+			return
+		end
+		local f = byPlayer[player]
+		if not f or f.downed or f.grabbedBy or f.grab then
+			return
+		end
+		f.guarding = on
+		setAttr(f, "Guarding", on)
+	end)
+
+	Remotes.Event("Grab").OnServerEvent:Connect(function(player, targetModel)
+		if not RateLimiter.Allow(player, "Grab", 2, 2) then
+			return
+		end
+		local f = byPlayer[player]
+		local target = typeof(targetModel) == "Instance" and fighters[targetModel :: any] or nil
+		if f and target then
+			CombatService.TryGrab(f, target)
+		end
+	end)
+
+	Remotes.Event("GrabBreak").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "GrabBreak", 12, 12) then
+			return
+		end
+		local f = byPlayer[player]
+		if f and f.grabbedBy then
+			f.breakPresses += 1
+			if f.breakPresses >= Config.GrabBreakPresses then
+				CombatService.ReleaseGrab(f.grabbedBy, false)
+			end
+		end
+	end)
+
+	Remotes.Event("Throw").OnServerEvent:Connect(function(player)
+		local f = byPlayer[player]
+		if f and f.grab then
+			CombatService.ReleaseGrab(f, true)
+		end
+	end)
+
+	Remotes.Event("Dodge").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "Dodge", 3, 3) then
+			return
+		end
+		local f = byPlayer[player]
+		if f then
+			CombatService.Dodge(f)
+		end
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		local f = byPlayer[player]
+		if f then
+			CombatService.Unregister(f.model)
+		end
+	end)
+
+	RunService.Heartbeat:Connect(upkeep)
+end
+
+return CombatService

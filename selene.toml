@@ -1,0 +1,6 @@
+std = "roblox"
+
+[lints]
+shadowing = "allow"
+roblox_manual_fromscale_or_fromoffset = "allow"
+manual_table_clone = "allow"
