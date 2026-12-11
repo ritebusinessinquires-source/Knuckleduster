@@ -81,5 +81,63 @@ m = copy(); m.keyframes[3].pose.LeftElbow = Vector3.new(500, 0, 0)
 local ok = MoveValidator.Validate(m)
 assert(ok and ok.keyframes[3].pose.LeftElbow.X == 150, "elbow clamp")
 
+-- arm IK: the hand centre lands on reachable targets, for both arms
+do
+	local FighterPoser = shim.require("FighterPoser")
+	local body = FighterPoser.DefaultBody
+	local function rot(v, deg)
+		-- Euler XYZ (Rx * Ry * Rz) applied to v
+		local ax, ay, az = math.rad(deg.X), math.rad(deg.Y), math.rad(deg.Z)
+		local x, y, z = v.X, v.Y, v.Z
+		x, y = x * math.cos(az) - y * math.sin(az), x * math.sin(az) + y * math.cos(az)
+		x, z = x * math.cos(ay) + z * math.sin(ay), -x * math.sin(ay) + z * math.cos(ay)
+		y, z = y * math.cos(ax) - z * math.sin(ax), y * math.sin(ax) + z * math.cos(ax)
+		return Vector3.new(x, y, z)
+	end
+	local function handAt(hand, sh, el)
+		local s = body.shoulders[hand]
+		local upper = rot(Vector3.new(0, -body.l1, 0), sh)
+		local fore = rot(rot(Vector3.new(0, -body.l2, 0), el), sh)
+		return s + upper + fore
+	end
+	local function offset(x, y)
+		return { X = x, Y = y, Magnitude = math.sqrt(x * x + y * y) }
+	end
+	for _, hand in { "Left", "Right" } do
+		local cases = {
+			{ offset(0, 0), false },
+			{ offset(0.4, 0.2), false },
+			{ offset(-0.3, -0.3), false },
+			{ offset(0.2, 0.5), false },
+			{ offset(-1.3, 0), false }, -- full sweep across
+			{ offset(1.3, 0.8), false },
+			{ offset(0, -1.3), false },
+			{ offset(0, 1), true }, -- Alt: straight punch
+			{ offset(0.3, -0.5), true },
+		}
+		for _, case in cases do
+			local o = case[1]
+			local target = FighterPoser.HandTarget(body, hand, o, case[2])
+			local sh, el = FighterPoser.ReachPoint(body, hand, target)
+			local got = handAt(hand, JointLimits.Clamp(hand .. "Shoulder", sh), JointLimits.Clamp(hand .. "Elbow", el))
+			local s = body.shoulders[hand]
+			local want, have = target - s, got - s
+			local reachable = want.Magnitude <= (body.l1 + body.l2) * 0.98
+			-- reachable: the hand lands on the target; too far: the straight arm points at it
+			local err = if reachable then (got - target).Magnitude else (want.Unit - have.Unit).Magnitude
+			if err > 0.05 then
+				print("IK miss", hand, tostring(target), tostring(got), err)
+				failures += 1
+			end
+		end
+	end
+	-- neutral fists sit in front of the chin, inside the shoulders
+	local n = FighterPoser.HandTarget(body, "Right", offset(0, 0), false)
+	local reach = body.l1 + body.l2
+	assert(n.Z < -0.5 and n.X < body.shoulders.Right.X and n.Y > body.shoulders.Right.Y, "neutral fist placement")
+	assert((n - body.shoulders.Right).Magnitude < reach * 0.8, "neutral fist leaves room to punch")
+	print("arm IK ok")
+end
+
 if failures > 0 then error(failures .. " failures") end
 print("ALL TESTS PASSED")

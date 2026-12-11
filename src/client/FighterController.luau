@@ -1,12 +1,14 @@
 --!strict
 -- Drives the local player's procedurally animated fighter: style stance, walk cycle, predicted
--- moves, lunges, mouse-held hands, hit reporting (claims only; the server decides damage),
--- knockback, knockdowns and get-ups, guard, grabs and dodges.
+-- moves, lunges, Half Sword-style mouse-held hands, weighted turning, running, hit reporting
+-- (claims only; the server decides damage), knockback, knockdowns and get-ups, guard, grabs
+-- and dodges.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -37,6 +39,8 @@ local GrabBreakRemote = Remotes.Event("GrabBreak")
 local ThrowRemote = Remotes.Event("Throw")
 local DodgeRemote = Remotes.Event("Dodge")
 local HandRemote = Remotes.Event("Hand")
+local StandRemote = Remotes.Event("Stand")
+local RunRemote = Remotes.Event("Run")
 
 type Current = { binding: string, move: Move, stats: MoveMath.Stats, start: number, lunged: boolean, hits: { [Model]: boolean } }
 
@@ -49,17 +53,26 @@ local poser: FighterPoser.State = FighterPoser.NewState(Styles.ById[Styles.Defau
 local current: Current? = nil
 local queued: { binding: string, at: number }? = nil
 local cooldowns: { [string]: number } = {}
-local guardHeld = false
+local guardHeld = false -- what the server was last told
+local guardKey = false -- F / LB / touch Guard
+local guardHands = false -- both mouse buttons held (high guard)
 local looseUntil = 0
 local downed = false
 local lastDodge = 0
 local testMove: Move? = nil
 local nextMaintain = 0
--- mouse-held hands: hand -> press time
-local handsHeld: { [string]: number } = {}
+-- Mouse-held hands (Half Sword-style position control): hold a button to raise that fist, then
+-- the mouse moves it. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3).
+type HeldHand = { pressed: number, offset: Vector2 }
+local handsHeld: { [string]: HeldHand } = {}
 local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
-local TAP_TIME = 0.2
+local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
+local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
+local TAP_TIME = 0.22
 local nextHandSend = 0
+local running = false
+local bodyYaw: number? = nil -- where the body faces (degrees); follows the camera at a turn rate
+local nextStandSend = 0
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
 
 local messageEvent = Instance.new("BindableEvent")
@@ -135,6 +148,8 @@ local function startNow(binding: string, move: Move): boolean
 		return false
 	end
 	if guardHeld then
+		guardKey = false
+		guardHands = false
 		guardHeld = false
 		GuardRemote:FireServer(false)
 	end
@@ -193,28 +208,85 @@ function FighterController.Use(binding: string)
 	startNow(binding, move)
 end
 
--- Hold a mouse button to take direct control of that hand: it reaches where you aim and
--- follows the camera, so swinging the mouse swings the fist. A quick tap throws the class's
--- basic strike for that hand instead.
+local function updateGuard()
+	local want = (guardKey or guardHands) and canAct()
+	if want ~= guardHeld then
+		guardHeld = want
+		GuardRemote:FireServer(want)
+	end
+end
+
+local function otherHand(hand: string): string
+	return if hand == "Left" then "Right" else "Left"
+end
+
+-- Hold a mouse button to raise that fist; while held, the mouse moves it (and the camera stays
+-- put). Sweep the mouse to swing: across for a hook, up for an uppercut, a big arc for a
+-- haymaker. Both buttons = high guard (both fists move together, no hits). Double-click = the
+-- class's basic strike for that hand (a jab). Alt + mouse up = a controlled straight punch.
 function FighterController.SetHand(hand: string, on: boolean)
+	local t = os.clock()
 	if on then
 		if handsHeld[hand] or not canAct() then
 			return
 		end
-		handsHeld[hand] = os.clock()
+		local other = handsHeld[otherHand(hand)]
+		handsHeld[hand] = { pressed = t, offset = if other then other.offset else Vector2.zero }
 		table.clear(handHits[hand])
-		HandRemote:FireServer(hand, true)
+		HandRemote:FireServer(hand, true, FighterPoser.HandTarget(poser.body, hand, handsHeld[hand].offset, thrustHeld))
+		if t - (lastClick[hand] or -1) < Config.DoubleClickTime then
+			lastClick[hand] = nil
+			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
+		end
+		guardHands = handsHeld.Left ~= nil and handsHeld.Right ~= nil
+		updateGuard()
 	else
-		local pressed = handsHeld[hand]
-		if not pressed then
+		local held = handsHeld[hand]
+		if not held then
 			return
 		end
 		handsHeld[hand] = nil
 		HandRemote:FireServer(hand, false)
-		if os.clock() - pressed < TAP_TIME then
-			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
-		end
+		lastClick[hand] = if t - held.pressed < TAP_TIME then t else nil
+		guardHands = false
+		updateGuard()
 	end
+end
+
+-- Mouse movement while a hand is held moves the fist(s) instead of the camera. Returns true when
+-- it used the movement (CameraController.MouseSink).
+function FighterController.MouseDelta(delta: Vector2): boolean
+	if not next(handsHeld) or not canAct() then
+		return false
+	end
+	local range = Config.HandRange
+	for _, held in handsHeld do
+		local o = held.offset + Vector2.new(delta.X, -delta.Y) * Config.HandSensitivity
+		held.offset = Vector2.new(math.clamp(o.X, -range, range), math.clamp(o.Y, -range, range))
+	end
+	return true
+end
+
+function FighterController.SetThrust(on: boolean)
+	if thrustHeld == on then
+		return
+	end
+	thrustHeld = on
+	-- switching what up/down means: start the new axis from the middle so the fist doesn't jump
+	for _, held in handsHeld do
+		held.offset = Vector2.new(held.offset.X, 0)
+	end
+end
+
+function FighterController.SetRun(on: boolean)
+	if running ~= on then
+		running = on
+		RunRemote:FireServer(on)
+	end
+end
+
+function FighterController.Notify(text: string)
+	messageEvent:Fire(text)
 end
 
 -- Posable joints found on your character (8 when the rig is healthy), nil before spawn.
@@ -228,13 +300,8 @@ function FighterController.HandHeld(hand: string): boolean
 end
 
 function FighterController.SetGuard(on: boolean)
-	if on and not canAct() then
-		return
-	end
-	if guardHeld ~= on then
-		guardHeld = on
-		GuardRemote:FireServer(on)
-	end
+	guardKey = on
+	updateGuard()
 end
 
 function FighterController.Grab()
@@ -387,6 +454,7 @@ local function setDowned(on: boolean)
 		HandRemote:FireServer(hand, false)
 	end
 	table.clear(handsHeld)
+	guardHands = false
 	if guardHeld then
 		guardHeld = false
 		GuardRemote:FireServer(false)
@@ -423,7 +491,13 @@ local function onCharacter(model: Model)
 	align.Responsiveness = 40
 	align.Parent = r
 	char, driver, humanoid, root, facing = model, d, h, r, align
-	poser = FighterPoser.NewState(Styles.ById[(model:GetAttribute("Style") or Styles.Default) :: string] or Styles.ById[Styles.Default], d.lieDrop)
+	local look = r.CFrame.LookVector
+	bodyYaw = math.deg(math.atan2(-look.X, -look.Z))
+	CameraController.SetYaw(bodyYaw :: number)
+	if running then
+		RunRemote:FireServer(true) -- the new fighter starts with running off on the server
+	end
+	poser = FighterPoser.NewState(Styles.ById[(model:GetAttribute("Style") or Styles.Default) :: string] or Styles.ById[Styles.Default], d.info)
 	model:GetAttributeChangedSignal("Downed"):Connect(function()
 		setDowned(model:GetAttribute("Downed") == true)
 	end)
@@ -452,6 +526,20 @@ local function step(dt: number)
 		d:SetStrength(1)
 		d:SetPose(pose, body)
 		h.WalkSpeed = 0
+		-- Half Sword-style: once you can, hold any direction to get up
+		local pushing = h.MoveDirection.Magnitude > 0.1
+		if not pushing and not State.UIOpen then
+			for _, k in { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D } do
+				if UserInputService:IsKeyDown(k) then
+					pushing = true
+					break
+				end
+			end
+		end
+		if c:GetAttribute("CanGetUp") == true and pushing and t >= nextStandSend then
+			nextStandSend = t + 0.25
+			StandRemote:FireServer()
+		end
 		return
 	end
 	local styleId = (c:GetAttribute("Style") or Styles.Default) :: string
@@ -497,21 +585,17 @@ local function step(dt: number)
 		poser.move = nil
 	end
 	if next(handsHeld) and attr("Grabbed") ~= true then
-		-- aim in the body's upright frame (the torso doesn't twist while hands are held)
-		local aim = Workspace.CurrentCamera.CFrame.LookVector
-		local localAim = r.CFrame:VectorToObjectSpace(aim)
+		-- each held fist goes where the mouse put it (root space; the torso stays square)
 		local hands = {}
 		local send = t >= nextHandSend
 		if send then
 			nextHandSend = t + 1 / 12
 		end
-		for hand in handsHeld do
-			-- angle each hand slightly toward the centre line so both fists meet in front
-			local inward = if hand == "Left" then 0.18 else -0.18
-			local dir = (localAim + Vector3.new(inward, 0, 0)).Unit
-			hands[hand] = dir
+		for hand, held in handsHeld do
+			local point = FighterPoser.HandTarget(poser.body, hand, held.offset, thrustHeld)
+			hands[hand] = point
 			if send then
-				HandRemote:FireServer(hand, true, dir) -- so the server and other players see the arm
+				HandRemote:FireServer(hand, true, point) -- so the server and other players see the arm
 			end
 		end
 		poser.hands = hands
@@ -533,29 +617,45 @@ local function step(dt: number)
 	if cur and current == cur then
 		detectHits(cur, live)
 	end
-	for hand in handsHeld do
-		if not (cur and cur.move.hand == hand) then
-			detectHandHits(hand)
+	if not guardHands then
+		for hand in handsHeld do
+			if not (cur and cur.move.hand == hand) then
+				detectHandHits(hand)
+			end
 		end
 	end
-	-- movement speed: slower while guarding or swinging
+	-- movement speed: slower while guarding or swinging, faster while running (Shift)
 	local speed = style.stats.walkSpeed
 	if poser.guarding then
 		speed *= 0.6
 	elseif cur then
 		speed *= 0.55
+	elseif running and stamina > 1 then
+		speed *= Config.RunSpeedMult
 	end
 	if c:GetAttribute("Grabbing") == true then
 		speed *= 0.5
 	end
 	h.WalkSpeed = speed
-	-- face the camera direction
+	-- turning is weighted: the body follows the camera at a limited rate (slower while guarding
+	-- or swinging) and the head and chest lead the hips. While a fist is held the mouse moves the
+	-- fist, so the camera (and body) stay put.
 	if facing and not State.InEditor then
-		facing.CFrame = CameraController.Facing()
+		local camYaw = CameraController.Yaw()
+		local yaw = bodyYaw or camYaw
+		local diff = ((camYaw - yaw + 180) % 360) - 180
+		local maxRate = if poser.guarding then Config.TurnRateGuard elseif cur then Config.TurnRateAttack else Config.TurnRate
+		local rate = math.clamp(diff * Config.TurnEase, -maxRate, maxRate)
+		yaw += rate * dt
+		bodyYaw = yaw
+		poser.turnLead = math.clamp(((camYaw - yaw + 180) % 360) - 180, -40, 40) * 0.8
+		poser.turnSpeed = math.abs(rate)
+		facing.CFrame = CFrame.Angles(0, math.rad(yaw), 0)
 	end
 end
 
 function FighterController.Start()
+	CameraController.MouseSink = FighterController.MouseDelta
 	player.CharacterAdded:Connect(function(m)
 		task.spawn(onCharacter, m)
 	end)

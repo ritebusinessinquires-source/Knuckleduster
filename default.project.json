@@ -15,6 +15,7 @@
         "CharacterJumpPower": 0,
         "CharacterUseJumpPower": true,
         "CharacterWalkSpeed": 16,
+        "EnableMouseLockOption": false,
         "LoadCharacterAppearance": true
       },
       "StarterPlayerScripts": {

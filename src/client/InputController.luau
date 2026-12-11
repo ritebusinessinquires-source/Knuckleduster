@@ -1,8 +1,9 @@
 --!strict
 -- Maps PC, controller and touch input to fighter actions.
--- PC: hold LMB / RMB to steer your left / right hand with the mouse (tap = basic strike),
--- E/R/T/C hotbar, Q kick (stomp on a downed foe),
--- F guard, G grab, Space dodge, B taunt, M menu.
+-- PC (Half Sword-style hands): hold LMB / RMB to raise your left / right fist and move it with
+-- the mouse; both = high guard; double-click = jab; Alt + mouse = straight punch.
+-- Mouse (no button held) turns. E/R/T/C hotbar, Q kick (stomp on a downed foe), F guard,
+-- G grab, Space dodge, Shift run, Z lock-on, B taunt, M menu. Knocked down: hold WASD to get up.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -93,6 +94,12 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 	end,
 	[Enum.KeyCode.X] = function()
 		FighterController.Mash()
+	end,
+	[Enum.KeyCode.Z] = function()
+		FighterController.Notify(if CameraController.ToggleLock() then "Lock-on: ON" else "Lock-on: OFF")
+	end,
+	[Enum.KeyCode.ButtonR3] = function()
+		FighterController.Notify(if CameraController.ToggleLock() then "Lock-on: ON" else "Lock-on: OFF")
 	end,
 	[Enum.KeyCode.M] = function()
 		InputController.OnMenu()
@@ -192,7 +199,7 @@ function InputController.Start()
 			if grabbed() then
 				FighterController.Mash()
 			else
-				-- hold = steer that hand with the mouse; tap = the class's basic strike
+				-- hold = raise that fist and move it with the mouse; double-click = jab
 				FighterController.SetHand(if t == Enum.UserInputType.MouseButton1 then "Left" else "Right", true)
 			end
 			return
@@ -206,6 +213,10 @@ function InputController.Start()
 		local key = input.KeyCode
 		if key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
 			FighterController.SetGuard(true)
+		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
+			FighterController.SetRun(true)
+		elseif key == Enum.KeyCode.LeftAlt or key == Enum.KeyCode.RightAlt then
+			FighterController.SetThrust(true)
 		elseif key == Enum.KeyCode.ButtonR2 then
 			triggersHeld += 1
 			CameraController.StickLocked = true
@@ -230,6 +241,10 @@ function InputController.Start()
 		local key = input.KeyCode
 		if key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
 			FighterController.SetGuard(false)
+		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
+			FighterController.SetRun(false)
+		elseif key == Enum.KeyCode.LeftAlt or key == Enum.KeyCode.RightAlt then
+			FighterController.SetThrust(false)
 		elseif key == Enum.KeyCode.ButtonL2 or key == Enum.KeyCode.ButtonR2 then
 			triggersHeld = math.max(0, triggersHeld - 1)
 			CameraController.StickLocked = triggersHeld > 0

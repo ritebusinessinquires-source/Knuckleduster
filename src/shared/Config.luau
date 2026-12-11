@@ -27,6 +27,18 @@ Config.HandSpeedCap = 55 -- most a held-hand hit can count for
 Config.HandHitCooldown = 0.45 -- per victim, per hand
 Config.HandDamageScale = 0.7 -- held-hand hits vs. move hits at the same speed
 Config.HandStamina = 4
+
+-- Half Sword-style controls --------------------------------------------------
+Config.HandSensitivity = 0.0045 -- fist offset per pixel of mouse travel (~220 px = full sweep)
+Config.HandRange = 1.3 -- how far the fist offset can go each way (beyond 1 over-extends)
+Config.DoubleClickTime = 0.3 -- second click within this = jab
+Config.TurnRate = 300 -- degrees/s the body can turn toward the camera
+Config.TurnRateGuard = 170
+Config.TurnRateAttack = 120
+Config.TurnEase = 7 -- turn speed per degree still to go (eases in near the end)
+Config.RunSpeedMult = 1.45 -- Shift
+Config.RunStamina = 9 -- per second while running
+Config.AutoGetUp = 4 -- seconds after you could have got up before you're stood up anyway
 Config.MaxHitDamage = 38
 Config.PartMultipliers = {
 	Head = 1.6,

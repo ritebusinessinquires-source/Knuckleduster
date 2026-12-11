@@ -10,6 +10,7 @@
 -- the KD_Body collision group (visual, but still found by hit queries that use KD_Hit).
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 local Body = {}
 
@@ -206,7 +207,12 @@ end
 
 -- Server only: body parts don't collide with the world or each other (the HumanoidRootPart
 -- does all the colliding), but queries in KD_Hit still find them.
+local groupsReady = false
 function Body.SetupCollisionGroups()
+	if groupsReady or not RunService:IsServer() then
+		return
+	end
+	groupsReady = true
 	local PhysicsService = game:GetService("PhysicsService")
 	for _, g in { Body.Group, Body.HitGroup } do
 		if not PhysicsService:IsCollisionGroupRegistered(g) then
@@ -221,6 +227,7 @@ end
 -- Collision and mass setup shared by every fighter body. The Humanoid forces CanCollide on
 -- the head and torso, so the collision group is what really keeps limbs out of the world.
 function Body.Prepare(model: Model)
+	Body.SetupCollisionGroups()
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
 			if d.Name == "HumanoidRootPart" and d.Parent == model then

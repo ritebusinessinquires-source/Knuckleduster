@@ -1,6 +1,14 @@
 -- Minimal Roblox shim so the pure shared modules can run under plain Luau (tests only).
 local Vector3 = {}
-Vector3.__index = Vector3
+Vector3.__index = function(v, k)
+	if k == "Magnitude" then
+		return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
+	elseif k == "Unit" then
+		local m = math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
+		return Vector3.new(v.X / m, v.Y / m, v.Z / m)
+	end
+	return rawget(Vector3, k)
+end
 function Vector3.new(x, y, z)
 	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, Vector3)
 end
@@ -10,14 +18,27 @@ function Vector3.__mul(a, b)
 	if type(b) == "number" then return Vector3.new(a.X * b, a.Y * b, a.Z * b) end
 	return Vector3.new(a.X * b.X, a.Y * b.Y, a.Z * b.Z)
 end
+function Vector3.__div(a, b) return Vector3.new(a.X / b, a.Y / b, a.Z / b) end
+function Vector3.__unm(a) return Vector3.new(-a.X, -a.Y, -a.Z) end
+function Vector3:Dot(b) return self.X * b.X + self.Y * b.Y + self.Z * b.Z end
+function Vector3:Cross(b)
+	return Vector3.new(self.Y * b.Z - self.Z * b.Y, self.Z * b.X - self.X * b.Z, self.X * b.Y - self.Y * b.X)
+end
 function Vector3.__eq(a, b) return a.X == b.X and a.Y == b.Y and a.Z == b.Z end
 function Vector3.__tostring(a) return string.format("(%g, %g, %g)", a.X, a.Y, a.Z) end
 function Vector3:Lerp(b, t) return Vector3.new(self.X + (b.X - self.X) * t, self.Y + (b.Y - self.Y) * t, self.Z + (b.Z - self.Z) * t) end
+
+Vector3.zero = Vector3.new(0, 0, 0)
 
 local function typeof_(v)
 	if type(v) == "table" and getmetatable(v) == Vector3 then return "Vector3" end
 	return type(v)
 end
+
+-- just enough CFrame for modules that build constants at load time
+local CFrame = { identity = {} }
+function CFrame.new() return {} end
+function CFrame.Angles() return {} end
 
 local root = ...
 local cache = {}
@@ -38,7 +59,7 @@ end
 local function req(s)
 	local path = s.__dir .. ".luau"
 	if cache[path] ~= nil then return cache[path] end
-	local env = setmetatable({ script = makeScript(s.__dir, s.__name), require = req, Vector3 = Vector3, typeof = typeof_ }, { __index = _G })
+	local env = setmetatable({ script = makeScript(s.__dir, s.__name), require = req, Vector3 = Vector3, CFrame = CFrame, typeof = typeof_ }, { __index = _G })
 	local f = loadmodule(path, env)
 	local r = f()
 	cache[path] = r

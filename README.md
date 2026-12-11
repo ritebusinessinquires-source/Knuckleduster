@@ -1,6 +1,6 @@
 # Knuckledust
 
-A physics-driven bare-knuckle brawler for Roblox: procedurally animated block fighters, four preset
+A physics-driven bare-knuckle brawler for Roblox: procedurally animated avatar fighters with Half Sword-style mouse hands, four preset
 styles, and a keyframe move editor whose moves fight on exactly the same physics as the presets.
 
 - Design: [docs/GDD.md](docs/GDD.md)

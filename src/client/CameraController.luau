@@ -1,8 +1,10 @@
 --!strict
--- Over-the-shoulder fight camera. Mouse (locked to centre), right stick and touch-drag all
--- rotate it; the fighter faces where the camera looks. Attack gestures read the same mouse /
--- stick input, so swinging the camera while attacking is how you aim a hook or uppercut.
+-- Over-the-shoulder fight camera. Mouse (locked to centre), right stick and touch-drag rotate
+-- it, and the fighter turns toward where it looks at a limited rate (FighterController). While
+-- a fist is held the mouse moves the fist instead (MouseSink), so the camera stays put. Z
+-- toggles lock-on: the camera is pulled toward the nearest opponent in view.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -22,6 +24,80 @@ local SENS_PAD = 220 -- degrees per second at full tilt
 
 CameraController.Yaw = function(): number
 	return yaw
+end
+
+function CameraController.SetYaw(value: number)
+	yaw = value
+end
+
+-- Set by FighterController: gets mouse movement first and returns true if it used it.
+CameraController.MouseSink = nil :: ((delta: Vector2) -> boolean)?
+
+-- Lock-on ----------------------------------------------------------------------------------
+local LOCK_RANGE = 35
+local LOCK_KEEP_RANGE = 45
+local LOCK_PULL = 240 -- degrees/s at most
+local lockTarget: Model? = nil
+local lockHighlight: Highlight? = nil
+
+local function rootOf(m: Model?): BasePart?
+	local r = m and m:FindFirstChild("HumanoidRootPart")
+	return if r and r:IsA("BasePart") then r else nil
+end
+
+local function setLock(target: Model?)
+	if lockHighlight then
+		lockHighlight:Destroy()
+		lockHighlight = nil
+	end
+	lockTarget = target
+	if target then
+		local h = Instance.new("Highlight")
+		h.Name = "KD_LockOn"
+		h.FillTransparency = 1
+		h.OutlineColor = Color3.fromRGB(255, 200, 60)
+		h.DepthMode = Enum.HighlightDepthMode.Occluded
+		h.Adornee = target
+		h.Parent = target
+		lockHighlight = h
+	end
+end
+
+-- Toggles lock-on; returns whether it is now on.
+function CameraController.ToggleLock(): boolean
+	if lockTarget then
+		setLock(nil)
+		return false
+	end
+	local me = player.Character
+	local myRoot = rootOf(me)
+	if not myRoot then
+		return false
+	end
+	local look = Workspace.CurrentCamera.CFrame.LookVector
+	local flatLook = Vector3.new(look.X, 0, look.Z).Unit
+	local best, bestScore = nil, -1
+	for _, m in CollectionService:GetTagged("KD_Fighter") do
+		if m:IsA("Model") and m ~= me then
+			local r = rootOf(m)
+			if r then
+				local off = r.Position - myRoot.Position
+				local flat = Vector3.new(off.X, 0, off.Z)
+				if flat.Magnitude < LOCK_RANGE and flat.Magnitude > 0.5 then
+					local dot = flatLook:Dot(flat.Unit)
+					if dot > 0.5 and dot > bestScore then
+						best, bestScore = m, dot
+					end
+				end
+			end
+		end
+	end
+	setLock(best)
+	return best ~= nil
+end
+
+function CameraController.LockTarget(): Model?
+	return lockTarget
 end
 
 -- Gamepad right stick is "attack direction" while a trigger is held (see InputController).
@@ -57,7 +133,8 @@ function CameraController.Start()
 
 	UserInputService.InputChanged:Connect(function(input, processed)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			if not State.UIOpen then
+			local sink = CameraController.MouseSink
+			if not State.UIOpen and not (sink and sink(Vector2.new(input.Delta.X, input.Delta.Y))) then
 				yaw -= input.Delta.X * SENS_MOUSE
 				pitch = math.clamp(pitch - input.Delta.Y * SENS_MOUSE, -65, 50)
 			end
@@ -101,6 +178,21 @@ function CameraController.Start()
 		if not focus then
 			return
 		end
+		-- lock-on pulls the camera (and so the body) toward the target; the mouse can still look
+		local target = lockTarget
+		if target then
+			local tr = rootOf(target)
+			if not tr or not target.Parent or (tr.Position - focus.Position).Magnitude > LOCK_KEEP_RANGE then
+				setLock(nil)
+			else
+				local off = tr.Position - focus.Position
+				if Vector3.new(off.X, 0, off.Z).Magnitude > 0.5 then
+					local want = math.deg(math.atan2(-off.X, -off.Z))
+					local diff = ((want - yaw + 180) % 360) - 180
+					yaw += math.clamp(diff * 6, -LOCK_PULL, LOCK_PULL) * dt
+				end
+			end
+		end
 		local rot = CFrame.Angles(0, math.rad(yaw), 0) * CFrame.Angles(math.rad(pitch), 0, 0)
 		local pivot = focus.Position + Vector3.new(0, 2.2, 0)
 		local shoulder = rot * Vector3.new(1.8, 0.6, 0)
@@ -126,11 +218,6 @@ function CameraController.Start()
 		camera.CFrame = CFrame.lookAt(camPos, camPos + rot.LookVector)
 		camera.Focus = CFrame.new(pivot)
 	end)
-end
-
--- Horizontal look direction for the fighter to face.
-function CameraController.Facing(): CFrame
-	return CFrame.Angles(0, math.rad(yaw), 0)
 end
 
 return CameraController

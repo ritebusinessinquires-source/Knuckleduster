@@ -65,7 +65,7 @@ local function card(parent: Instance, style: Types.Style, order: number)
 		local m = style.moves[style.bindings[b]]
 		table.insert(basics, m and m.name or "-")
 	end
-	UI.label(`Tap LMB / RMB: {basics[1]} / {basics[2]} · Q: {basics[3]}`, { TextColor3 = T.Sub, TextSize = 13, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = 4, Parent = c })
+	UI.label(`Double-click LMB / RMB: {basics[1]} / {basics[2]} · Q: {basics[3]}`, { TextColor3 = T.Sub, TextSize = 13, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = 4, Parent = c })
 	local pick = UI.button(`Pick {style.name}`, { Size = UDim2.new(1, 0, 0, 40), TextSize = 18, LayoutOrder = 5, Parent = c })
 	UI.accent(pick)
 	pick.Activated:Connect(function()

@@ -4,6 +4,14 @@
 
 export type Pose = { [string]: Vector3 } -- joint name -> target angles (degrees, Euler XYZ)
 
+-- Body measurements the procedural animation needs, read from each rig (Rig.Driver).
+export type BodyInfo = {
+	lieDrop: number, -- how far the body drops to lie on its back on the floor
+	shoulders: { [string]: Vector3 }, -- "Left"/"Right" shoulder pivots in HumanoidRootPart space
+	l1: number, -- shoulder to elbow
+	l2: number, -- elbow to the centre of the hand
+}
+
 export type Ease = "Linear" | "Sine" | "Quad" | "Back"
 
 export type Keyframe = {

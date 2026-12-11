@@ -30,7 +30,7 @@ type Move = Types.Move
 local CombatService = {}
 
 -- A mouse-held hand: where it aims (UpperTorso space) and per-victim hit cooldowns.
-export type Hold = { aim: Vector3, hits: { [Model]: number } }
+export type Hold = { aim: Vector3, hits: { [Model]: number } } -- aim = fist target, root space
 
 export type MoveInfo = { name: string, code: string?, presetId: string?, author: number }
 
@@ -49,6 +49,9 @@ export type Fighter = {
 	downed: boolean,
 	downStart: number,
 	downUntil: number,
+	canGetUp: boolean, -- the get-up time has passed (players then hold a direction to stand)
+	wantsUp: boolean,
+	running: boolean,
 	getUpPool: number,
 	invulnUntil: number,
 	guarding: boolean,
@@ -215,6 +218,9 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		downed = false,
 		downStart = 0,
 		downUntil = 0,
+		canGetUp = false,
+		wantsUp = false,
+		running = false,
 		getUpPool = Config.GetUpBalance,
 		invulnUntil = t + 1.5,
 		guarding = false,
@@ -416,6 +422,10 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	victim.downStart = t
 	local getUp = styleOf(victim).stats.getUpTime - 0.15 * upgrade(victim, "QuickUp")
 	victim.downUntil = t + math.max(0.8, getUp)
+	victim.canGetUp = false
+	victim.wantsUp = false
+	victim.running = false
+	setAttr(victim, "CanGetUp", false)
 	victim.getUpPool = Config.GetUpBalance
 	victim.balance = 0
 	victim.guarding = false
@@ -873,9 +883,25 @@ local function upkeep(dt: number)
 		if not f.downed and t - f.lastHit > (if f.isDummy then 1 else Config.BalanceRegenDelay) and f.balance < Config.MaxBalance then
 			f.balance = math.min(Config.MaxBalance, f.balance + Config.BalanceRegen * (if f.isDummy then 5 else 1) * dt)
 		end
-		-- get up
-		if f.downed and t >= f.downUntil then
+		-- running drains stamina while actually moving fast
+		if f.running and not f.downed then
+			local v = f.root.AssemblyLinearVelocity
+			if Vector3.new(v.X, 0, v.Z).Magnitude > styleOf(f).stats.walkSpeed * 1.05 then
+				f.stamina = math.max(0, f.stamina - Config.RunStamina * dt)
+				f.lastStaminaUse = t
+			end
+		end
+		-- get up: bots stand on their own; players hold a direction (Half Sword-style), or are
+		-- stood up anyway a few seconds later
+		if f.downed and t >= f.downUntil and not f.canGetUp then
+			f.canGetUp = true
+			setAttr(f, "CanGetUp", true)
+		end
+		if f.downed and f.canGetUp and (not f.player or f.wantsUp or t >= f.downUntil + Config.AutoGetUp) then
 			f.downed = false
+			f.canGetUp = false
+			f.wantsUp = false
+			setAttr(f, "CanGetUp", false)
 			f.balance = math.max(20, f.getUpPool)
 			f.invulnUntil = t + Config.GetUpInvulnerability
 			f.allowFastUntil = t + 1
@@ -953,7 +979,7 @@ posePlayers = function(dt: number)
 			if not driver then
 				continue
 			end
-			sp = { driver = driver, state = FighterPoser.NewState(styleOf(f), driver.lieDrop) }
+			sp = { driver = driver, state = FighterPoser.NewState(styleOf(f), driver.info) }
 			serverPoses[model] = sp
 		end
 		local state = sp.state
@@ -1039,20 +1065,41 @@ function CombatService.Start()
 		end
 		local attrName = `KD_Aim{hand}`
 		if on and not f.downed and not f.grabbedBy then
-			local dir = Vector3.new(0, 0, -1)
-			if typeof(aim) == "Vector3" and aim.X == aim.X and aim.Y == aim.Y and aim.Z == aim.Z and aim.Magnitude > 0.1 and aim.Magnitude < 2 then
-				dir = aim.Unit
+			-- fist target in root space; anything odd falls back to a raised fist
+			local point = Vector3.new(if hand == "Left" then -0.5 else 0.5, 1.1, -0.9)
+			if typeof(aim) == "Vector3" and aim.X == aim.X and aim.Y == aim.Y and aim.Z == aim.Z and aim.Magnitude < 5 then
+				point = aim
 			end
 			local hold = f.holds[hand]
 			if hold then
-				hold.aim = dir
+				hold.aim = point
 			else
-				f.holds[hand] = { aim = dir, hits = {} }
+				f.holds[hand] = { aim = point, hits = {} }
 			end
-			f.model:SetAttribute(attrName, dir)
+			f.model:SetAttribute(attrName, point)
 		else
 			f.holds[hand] = nil
 			f.model:SetAttribute(attrName, nil)
+		end
+	end)
+
+	Remotes.Event("Stand").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "Stand", 8, 8) then
+			return
+		end
+		local f = byPlayer[player]
+		if f and f.downed and f.canGetUp then
+			f.wantsUp = true
+		end
+	end)
+
+	Remotes.Event("Run").OnServerEvent:Connect(function(player, on)
+		if type(on) ~= "boolean" or not RateLimiter.Allow(player, "Run", 10, 10) then
+			return
+		end
+		local f = byPlayer[player]
+		if f then
+			f.running = on
 		end
 	end)
 

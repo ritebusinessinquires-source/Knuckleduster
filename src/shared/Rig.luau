@@ -11,6 +11,7 @@ local JointLimits = require(script.Parent.JointLimits)
 local Types = require(script.Parent.Types)
 
 type Pose = Types.Pose
+type BodyInfo = Types.BodyInfo
 
 local Rig = {}
 
@@ -32,7 +33,7 @@ export type Driver = {
 	joints: { [string]: Joint },
 	rootJoint: Motor6D?,
 	strength: number,
-	lieDrop: number, -- body drop that lays the torso on the floor (FighterPoser state.lieDrop)
+	info: BodyInfo, -- measurements for FighterPoser (lying depth, shoulders, arm lengths)
 	SetPose: (self: Driver, pose: Pose, body: CFrame?) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
@@ -123,6 +124,43 @@ local function clampExtra(v: Vector3): Vector3
 	)
 end
 
+-- Reads the measurements procedural animation needs from the rig's Motor6Ds at rest.
+function Rig.Measure(character: Model, humanoid: Humanoid): BodyInfo
+	local info: BodyInfo = {
+		lieDrop = 1.65,
+		shoulders = { Right = Vector3.new(1.5, 0.65, 0), Left = Vector3.new(-1.5, 0.65, 0) },
+		l1 = 0.6,
+		l2 = 0.9,
+	}
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	local lower = character:FindFirstChild("LowerTorso")
+	local rootJ = childMotor(character, "LowerTorso", "Root")
+	local waist = childMotor(character, "UpperTorso", "Waist")
+	if not (rootPart and rootPart:IsA("BasePart") and lower and lower:IsA("BasePart") and rootJ) then
+		return info
+	end
+	-- turned 90 degrees about the Root joint, the torso's back should rest on the floor
+	local pivotHeight = humanoid.HipHeight + rootPart.Size.Y / 2 + rootJ.C0.Y
+	info.lieDrop = math.max(0, pivotHeight - lower.Size.Z / 2 - 0.05)
+	if not waist then
+		return info
+	end
+	local upperCf = rootJ.C0 * rootJ.C1:Inverse() * waist.C0 * waist.C1:Inverse()
+	for _, side in { "Right", "Left" } do
+		local sh = childMotor(character, `{side}UpperArm`, `{side}Shoulder`)
+		local el = childMotor(character, `{side}LowerArm`, `{side}Elbow`)
+		local wr = childMotor(character, `{side}Hand`, `{side}Wrist`)
+		if sh and el and wr then
+			info.shoulders[side] = (upperCf * sh.C0).Position
+			if side == "Right" then
+				info.l1 = math.max(0.2, (el.C0.Position - sh.C1.Position).Magnitude)
+				info.l2 = math.max(0.2, (wr.C0.Position - el.C1.Position).Magnitude + wr.C1.Position.Magnitude)
+			end
+		end
+	end
+	return info
+end
+
 local function makeDriver(character: Model, humanoid: Humanoid): Driver
 	local driver = {
 		character = character,
@@ -130,16 +168,8 @@ local function makeDriver(character: Model, humanoid: Humanoid): Driver
 		joints = getJoints(character),
 		rootJoint = childMotor(character, "LowerTorso", "Root"),
 		strength = 1,
-		lieDrop = 1.65,
+		info = Rig.Measure(character, humanoid),
 	} :: any
-	-- turned 90 degrees about the Root joint, the torso's back should rest on the floor
-	local rootPart = character:FindFirstChild("HumanoidRootPart")
-	local lower = character:FindFirstChild("LowerTorso")
-	local rj = driver.rootJoint :: Motor6D?
-	if rootPart and rootPart:IsA("BasePart") and lower and lower:IsA("BasePart") and rj then
-		local pivotHeight = humanoid.HipHeight + rootPart.Size.Y / 2 + rj.C0.Y
-		driver.lieDrop = math.max(0, pivotHeight - lower.Size.Z / 2 - 0.05)
-	end
 
 	local lastPose = os.clock()
 	function driver.SetPose(self: Driver, pose: Pose, body: CFrame?)

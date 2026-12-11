@@ -108,7 +108,7 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 		model = model,
 		fighter = f,
 		driver = driver,
-		poser = FighterPoser.NewState(Styles.ById[style], driver.lieDrop),
+		poser = FighterPoser.NewState(Styles.ById[style], driver.info),
 		facing = facing,
 		kind = kind,
 		home = at,

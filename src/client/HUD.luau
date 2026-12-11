@@ -620,7 +620,7 @@ function HUD.Start()
 		if char:GetAttribute("Grabbed") then
 			prompt.Text = "GRABBED! Mash X / tap attack to break free"
 		elseif char:GetAttribute("Downed") then
-			prompt.Text = "KNOCKED DOWN"
+			prompt.Text = if char:GetAttribute("CanGetUp") then "DOWN — hold W A S D to get up" else "KNOCKED DOWN"
 		elseif char:GetAttribute("Grabbing") then
 			prompt.Text = "Attack to throw!"
 		else

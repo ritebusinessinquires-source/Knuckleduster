@@ -56,7 +56,7 @@ local function left(r: Range): Range
 	}
 end
 
-local shoulder = right(-70, -100, -45, 180, 120, 180)
+local shoulder = right(-70, -100, -80, 180, 120, 180) -- -Z: across the body (hooks)
 local elbow = right(0, -15, -15, 150, 15, 15)
 local hip = right(-50, -60, -35, 125, 90, 95)
 local knee = right(-150, -15, -15, 0, 15, 15)
