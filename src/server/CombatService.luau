@@ -14,6 +14,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
+local HitMath = require(Shared.HitMath)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveMath = require(Shared.MoveMath)
@@ -630,14 +631,13 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	cur.hits[victim.model] = true
 	local move = cur.move
 	local mult = Config.PartMultipliers[part.Name] or 0.8
-	local damage = speed * mult * Config.DamageScale
 	if move.hand == "Kick" then
-		damage *= styleOf(attacker).stats.kickDamage
+		mult *= styleOf(attacker).stats.kickDamage
 	end
+	local damage = HitMath.Damage(speed, mult) -- faster punches hurt more (shared/HitMath)
 	if victim.guarding and Config.ArmParts[part.Name] then
 		damage *= 1 - styleOf(victim).stats.guardReduction
 	end
-	damage = math.clamp(damage, 0, Config.MaxHitDamage)
 	-- hitting the arm that holds you breaks the grab
 	local grabber = victim.grab
 	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Right") and string.find(part.Name, "Arm") then
@@ -646,33 +646,33 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	local dir = victim.root.Position - attacker.root.Position
 	dir = Vector3.new(dir.X, 0, dir.Z)
 	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
-	local push = dir * damage * Config.KnockbackPerDamage
+	local push = dir * HitMath.Knockback(damage)
 	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
-		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
+		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
 	return damage
 end
 
--- A hit from a mouse-held hand (no move running). Damage follows the swing speed.
+-- A hit from a mouse-held hand (no move running). Damage follows the swing speed, as for moves.
 function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, hand: string): number
-	local mult = Config.PartMultipliers[part.Name] or 0.8
-	local damage = speed * mult * Config.DamageScale * Config.HandDamageScale
+	local mult = (Config.PartMultipliers[part.Name] or 0.8) * Config.HandDamageScale
+	local damage = HitMath.Damage(speed, mult)
 	if victim.guarding and Config.ArmParts[part.Name] then
 		damage *= 1 - styleOf(victim).stats.guardReduction
 	end
-	damage = math.clamp(damage, 0, Config.MaxHitDamage)
 	attacker.stamina = math.max(0, attacker.stamina - Config.HandStamina)
 	attacker.lastStaminaUse = now()
 	local dir = victim.root.Position - attacker.root.Position
 	dir = Vector3.new(dir.X, 0, dir.Z)
 	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
-	CombatService.ApplyDamage(victim, damage, attacker, info, dir * damage * Config.KnockbackPerDamage, part.Name)
+	local push = dir * HitMath.Knockback(damage)
+	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
-		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
+		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
 	syncAttributes(attacker)
 	return damage
@@ -1230,13 +1230,16 @@ function CombatService.Start()
 		if hand then
 			local hv, hp = validateHandClaim(f, victimModel, partName, speed, hand)
 			if hv and hp then
-				CombatService.ApplyHandHit(f, hv, hp, math.min(speed, Config.HandSpeedCap), hand)
+				-- (the speed is relative to the struck part: a victim moving into the fist adds to it)
+				local cap = Config.HandSpeedCap + hv.root.AssemblyLinearVelocity.Magnitude
+				CombatService.ApplyHandHit(f, hv, hp, math.min(speed, cap), hand)
 			end
 			return
 		end
 		local victim, part = validateClaim(f, victimModel, partName, speed, binding)
 		if victim and part then
-			CombatService.ApplyHit(f, victim, part, math.min(speed, speedCap(f.current)))
+			local cap = speedCap(f.current) + victim.root.AssemblyLinearVelocity.Magnitude
+			CombatService.ApplyHit(f, victim, part, math.min(speed, cap))
 		end
 	end)
 

@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 19 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 20 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -100,10 +100,13 @@ Config.FallTiltUp = 0.45 -- the server counts you as fallen when your chest's up
 Config.FallTiltTime = 0.3 -- ...for this long
 
 -- Damage --------------------------------------------------------------------
-Config.DamageScale = 0.3 -- damage = contact speed * part multiplier * scale
+-- Damage comes from the speed of the punch: the fist's (or foot's) speed relative to the part it
+-- lands on x DamageScale x the part's multiplier, bending smoothly toward MaxHitDamage near the
+-- top (shared/HitMath). Knockback = damage x KnockbackPerDamage, so it follows the speed too.
+Config.DamageScale = 0.3 -- damage per stud/s of punch speed (before the part multiplier)
 Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
 Config.HandMinSpeed = 12 -- held (mouse-controlled) hands must be swung to hit
-Config.HandSpeedCap = 55 -- most a held-hand hit can count for
+Config.HandSpeedCap = 130 -- most a held-hand hit's speed can count for (anti-cheat)
 Config.HandHitCooldown = 0.45 -- per victim, per hand
 Config.HandDamageScale = 0.7 -- held-hand hits vs. move hits at the same speed
 Config.HandStamina = 4

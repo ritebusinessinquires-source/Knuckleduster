@@ -26,5 +26,9 @@ CombatService.Start()
 ShopService.Start()
 RoundService.Start() -- sets the spawn provider before anyone spawns
 CharacterService.Start()
-BotService.Start(MapBuilder.DummySpots, MapBuilder.BotSpot)
+local dummySpots = table.clone(MapBuilder.DummySpots)
+for _, spot in MapBuilder.AdminDummySpots do
+	table.insert(dummySpots, spot)
+end
+BotService.Start(dummySpots, MapBuilder.BotSpot)
 ProfileService.Start() -- last: loading profiles triggers spawning

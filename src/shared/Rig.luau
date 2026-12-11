@@ -46,6 +46,7 @@ export type Driver = {
 	SetStrength: (self: Driver, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
 	PartSpeed: (self: Driver, part: BasePart) -> number,
+	PartVelocity: (self: Driver, part: BasePart) -> Vector3,
 	JointCount: (self: Driver) -> number,
 }
 
@@ -345,16 +346,19 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 	-- Speed of a part from its movement since the last call (works the same for parts this
 	-- machine simulates and parts whose positions arrive over the network).
 	local tracked: { [BasePart]: { pos: Vector3, t: number } } = {}
-	-- how fast a part's striking end (Body.Tip: the fist, the foot) is moving
-	function driver.PartSpeed(_self: Driver, part: BasePart): number
+	-- the velocity of a part's striking end (Body.Tip: the fist, the foot)
+	function driver.PartVelocity(_self: Driver, part: BasePart): Vector3
 		local t = os.clock()
 		local pos = (Body.Tip(part)).Position
 		local prev = tracked[part]
 		tracked[part] = { pos = pos, t = t }
 		if not prev or t - prev.t <= 1e-4 or t - prev.t > 0.2 then
-			return part:GetVelocityAtPosition(pos).Magnitude
+			return part:GetVelocityAtPosition(pos)
 		end
-		return (pos - prev.pos).Magnitude / (t - prev.t)
+		return (pos - prev.pos) / (t - prev.t)
+	end
+	function driver.PartSpeed(self: Driver, part: BasePart): number
+		return self:PartVelocity(part).Magnitude
 	end
 
 	function driver.JointCount(self: Driver): number

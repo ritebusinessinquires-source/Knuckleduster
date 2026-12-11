@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 11, 2026 · v2.1 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v2.2 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -71,8 +71,8 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
 - **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans into kicks, and the head counter-balances.
 - **Angle convention** (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
 - **Pose layers, in order:**
-  1. arms: **hands down** at the sides when idle (`Styles.HandsDown`, every fighter and bot); a move, a held hand or the guard brings the fists up into the style's stance (or guard pose), and they drop again 0.7 s after the last one (over 0.3 s), so combos keep the fists up;
-  2. arm counter-swing while walking (wider with the hands down; the legs belong to the balance's stepping, except in kicks and stomps);
+  1. arms: **hands down** at the sides (`Styles.HandsDown`, every fighter and bot), also while attacking: a move moves only the joints its keyframes animate (the other arm stays down; a move's own keys can raise the arm it uses), and a held fist goes only where the mouse puts it. Only the guard (F, or both buttons) raises both fists, while it is held;
+  2. arm counter-swing while walking (18° at full speed; the legs belong to the balance's stepping, except in kicks and stomps);
   3. breathing;
   4. held hands (two-bone inverse kinematics puts each fist on its target; the elbow hangs down and slightly out);
   5. the current move;
@@ -86,7 +86,7 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
   - **face up:** sit up with hands beside the hips, feet under into a crouch, stand.
 
   Let go, or get hit, mid-rise and the body drops limp again (*DOWN*), with 0.6 s before you can try again. When the rise starts, the muscles tighten to double strength and pull the limbs from where they landed into the get-up keys, and the balance lifts the body from where it lies along the keys' pelvis height and pitch (facing where the head pointed when face down, or the feet when face up), so nothing snaps. Near the end the feet plant and the legs straighten under the body. Idle players start rising on their own 6 s after they could; bots rise as soon as they can.
-- **Turning is weighted:** the body turns toward the camera at up to 300°/s, easing in near the end (170°/s while guarding, 120°/s mid-move). The head and chest lead and the hips follow, and the feet shuffle while turning on the spot. While a fist is raised, the mouse moves the fist instead of the camera, so you only turn when you mean to.
+- **Turning is weighted:** the body turns toward the camera at up to 300°/s, easing in near the end (170°/s while guarding, 120°/s mid-move). The head and chest lead and the hips follow, and the feet shuffle while turning on the spot. While a fist is held, the mouse moves the fist instead of the camera, and the body doesn't turn at all: it keeps the facing it had when the button went down and the chest stays square to it (no lead toward the camera). So a held-hand swing comes out the same wherever the camera points.
 - **Replication:** the machine that simulates a fighter runs its muscles and balance: the owning client for players (zero-latency controls), the server for bots and for a player's body while the server holds it (grabbed, or ownership revoked by the movement check). Every limb's position replicates from there, so other clients just see the physics; nothing is posed on watching machines. The balance's force and torque values replicate only from the server, which sends them only when they change noticeably. Attributes carry what the UI and the server need: Style, Guarding, Downed, the get-up (`GetUpT`, `GetUpFace`), Consciousness, `KD_Move` / `KD_MoveT` and the held-fist aims. Hit checks use the limbs as they replicate.
 - Humanoid automatic scaling and the Animator are removed so nothing overrides the joints. If fewer than 8 posable joints are found, the HUD shows a red "Rig problem" line.
 - **Build number:** the HUD's bottom-right corner shows the build (`Config.BuildNumber`); a server keeps running the build it started with.
@@ -129,8 +129,8 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 
 ### Hits and damage
 
-- **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: damage = speed (capped 55) × part multiplier × 0.3 × 0.7, 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part on its own posed copy of the attacker (posed from the replicated aim).
-- **Damage = contact speed (studs/s) × body-part multiplier × 0.3**, only inside the move's active window; capped at 38 per hit; contacts under 6 studs/s are ignored.
+- **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: the same damage curve as moves, with the part multiplier × 0.7 (`HandDamageScale`), speed capped at 130 (+ the victim's speed), 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part on its own posed copy of the attacker (posed from the replicated aim).
+- **Damage comes from the speed of the punch** (`shared/HitMath`): the fist's (or foot's) speed relative to the part it lands on, × body-part multiplier (× the style's kick factor for kicks) × 0.3. That holds up to 60% of the cap (22.8); past it the curve bends and creeps toward 38 without reaching it, so every bit of extra speed still adds damage. Only inside the move's active window; contacts under 6 studs/s are ignored. **Knockback = damage × 3.5** studs/s, so it follows the punch speed too.
 - Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms (with the fist) 0.5. Strike speed is measured at the fist or the foot (the last 0.6 studs of the forearm or shin).
 - Fighters have **Consciousness 100**, not health. Hits drain it (head ×1.0, torso ×0.35, limbs ×0.15 of the damage); it comes back at 12/s after 2 s without a hit. Low consciousness weakens the body (see Balance). At 0 they are **knocked out**: the body goes limp and tumbles, then the player holds a direction to get up. Fighters are also knocked down when they **fall over** for real: a hard push, a sweep or a dazed stumble that the stepping legs can't catch.
 - Knockback: 1.1 studs/s per point of damage away from the attacker (×1.6 plus a pop-up on knockdown).
@@ -299,15 +299,17 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 ### Anti-exploit checks
 
 - **Move starts:** move resolved server-side from the player's own validated library/style; cooldown, stamina, busy and state checks; latency compensation capped at 0.2 s.
-- **Hits:** attacker and victim within reach (7.5 + move reach + style reach + lunge), the move is the one the server saw start and is inside its active window (−0.15 / +0.45 s slack), one hit per victim per swing, contact speed clamped to what the move can produce (`1.6 × peak + 30`), victim not invulnerable, 8 claims/s rate limit.
+- **Hits:** attacker and victim within reach (7.5 + move reach + style reach + lunge), the move is the one the server saw start and is inside its active window (−0.15 / +0.45 s slack), one hit per victim per swing, contact speed clamped to what the move can produce (`1.6 × peak + 30`, + the victim's own speed, since speed is measured relative to the struck part), victim not invulnerable, 8 claims/s rate limit.
 - **Moves:** every saved or loaded move runs through the validator; the server never trusts a move sent at fight time, only the stored validated copy.
 - **Physics:** checks for impossible character speed (>45 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge grace windows (a knockback's window is 1 s plus 1 s per 80 studs/s of the hit, so big hits can slide you to a stop); repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
 - **Remotes:** typed payload checks, rejected on bad shape, token-bucket rate limits on every remote.
 - **Admin tuning:** while the experience is private, everyone may tune (`Config.TuningForEveryone`; turn it off before going public). Otherwise only admins (group rank `Config.AdminGroupRank` and up, the owner of a user-owned game, `Config.AdminUserIds`, or anyone in Studio) may change physics values; the server checks it on every change and clamps each value to its slider's range. While any value is tuned away from its default, the physics check only logs (speeds and gravity may legitimately be off).
 
-### Admin physics tuning (F2)
+### Admin menu (F2): test room and physics tuning
 
-Admins (for now, while the experience is private, everyone: `Config.TuningForEveryone`) get a **Tuning [F2]** button and a side panel of sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for about 46 physics values: muscle strength and speed (all, and per region: arms, legs, waist and neck), hit reactions and knockback, ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
+Admins get an **Admin [F2]** button (top bar and bottom right). The menu's top row takes you to the **admin room** and back, and resets its dummies. The admin room is an empty 90-stud room away from the maps, with a 5-stud floor grid for judging throws and four training dummies (`MapBuilder.Admin`; dummies walk back to their pads and reappear if thrown more than 30 studs). While you are in it, a **hit log** on the left lists your last 8 hits: the part, the punch speed, the damage and the knockback. Like the gym, the room is out of rounds, rewards and arena bots, and you respawn there.
+
+Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 50 physics values. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (damage per stud/s of punch speed, the damage cap, held-hand damage, the slowest hits that count, hit reactions, knockback), ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
 
 ### Project layout
 
@@ -357,6 +359,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
 | Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes; open to everyone while private | Implemented (builds 17–18); its values were baked in as the defaults in build 19 |
+| Admin test room (empty room, four dummies, hit log with punch speed, damage and knockback); damage and knockback from punch speed relative to the struck part | Implemented (build 20), not yet playtested in Roblox |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
 | Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |

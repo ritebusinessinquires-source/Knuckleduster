@@ -1,8 +1,10 @@
 --!strict
--- Admin physics tuning menu (F2 or the "Tuning" button; admins only, see server/AdminService).
--- Every slider changes the physics for everyone in the server at once; you can keep walking and
--- fighting with the keys while it is open (the mouse works the panel). The box at the bottom
--- lists every value that differs from the defaults, ready to copy and send back.
+-- Admin menu (F2 or the "Admin" buttons; admins only, see server/AdminService): the admin test
+-- room (an empty room with dummies; while you're in it a hit log shows each hit's punch speed,
+-- damage and knockback) and the physics tuning sliders. Every slider changes the physics for
+-- everyone in the server at once; you can keep walking and fighting with the keys while it is
+-- open (the mouse works the panel). The box at the bottom lists every value that differs from
+-- the defaults, ready to copy and send back.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -29,6 +31,11 @@ local gui: ScreenGui
 local panel: Frame
 local toggleButton: TextButton
 local copyBox: TextBox
+local roomButton: TextButton
+local resetDummiesButton: TextButton
+local hitLog: Frame
+local hitLines: { TextLabel } = {}
+local HIT_LOG_LINES = 8
 local rows: { [string]: Row } = {}
 local open = false
 local dragging: Row? = nil
@@ -178,7 +185,7 @@ end
 
 local function build()
 	gui = UI.new("ScreenGui", { Name = "KD_Admin", ResetOnSpawn = false, DisplayOrder = 40, Enabled = true, Parent = player:WaitForChild("PlayerGui") })
-	toggleButton = UI.button("Tuning [F2]", {
+	toggleButton = UI.button("Admin [F2]", {
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -24, 1, -28),
 		Size = UDim2.fromOffset(110, 26),
@@ -199,12 +206,20 @@ local function build()
 		Parent = gui,
 	})
 	UI.pad(12).Parent = panel
-	UI.label("Physics tuning", { Font = T.Title, TextSize = 20, Size = UDim2.new(1, -40, 0, 24), Parent = panel })
+	UI.label("Admin", { Font = T.Title, TextSize = 20, Size = UDim2.new(1, -40, 0, 24), Parent = panel })
 	UI.button("✕", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(28, 24), Parent = panel }, function()
 		AdminPanel.Toggle(false)
 	end)
-	UI.label("Changes apply to everyone in this server right away; keep walking and fighting with the keys. Nothing is saved: copy the box at the bottom and send it. Orange = changed; the grey tick is the default.", {
-		Position = UDim2.fromOffset(0, 26),
+	-- the admin test room
+	roomButton = UI.button("Admin Room", { Position = UDim2.fromOffset(0, 30), Size = UDim2.new(0.5, -4, 0, 30), Parent = panel }, function()
+		Remotes.Event("AdminRoom"):FireServer(player:GetAttribute("InAdminRoom") ~= true)
+	end)
+	UI.accent(roomButton)
+	resetDummiesButton = UI.button("Reset dummies", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 30), Size = UDim2.new(0.5, -4, 0, 30), Parent = panel }, function()
+		Remotes.Event("AdminAction"):FireServer("ResetDummies")
+	end)
+	UI.label("Physics: changes apply to everyone in this server right away; keep walking and fighting with the keys. Nothing is saved: copy the box at the bottom and send it. Orange = changed; the grey tick is the default.", {
+		Position = UDim2.fromOffset(0, 66),
 		Size = UDim2.new(1, 0, 0, 44),
 		TextSize = 12,
 		TextColor3 = T.Sub,
@@ -214,7 +229,8 @@ local function build()
 	})
 
 	local FOOT = 178
-	local list = UI.scroll({ Position = UDim2.fromOffset(0, 74), Size = UDim2.new(1, 0, 1, -74 - FOOT), Parent = panel })
+	local TOP = 114
+	local list = UI.scroll({ Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP - FOOT), Parent = panel })
 	UI.list(Enum.FillDirection.Vertical, 2).Parent = list
 	local order, section = 0, ""
 	for _, k in Tuning.Knobs do
@@ -260,6 +276,50 @@ local function build()
 		AdminPanel.Toggle(false)
 	end)
 	refreshCopy()
+
+	-- hit log (left side, while in the admin room): what each of your hits measured
+	hitLog = UI.panel({
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 16, 0.5, 0),
+		Size = UDim2.fromOffset(330, 40 + HIT_LOG_LINES * 20),
+		BackgroundTransparency = 0.25,
+		Visible = false,
+		Parent = gui,
+	})
+	UI.pad(10).Parent = hitLog
+	UI.label("Your hits: punch speed → damage, knockback", { Font = T.Bold, TextSize = 14, TextColor3 = T.Accent, Size = UDim2.new(1, 0, 0, 20), Parent = hitLog })
+	for i = 1, HIT_LOG_LINES do
+		hitLines[i] = UI.label("", {
+			Position = UDim2.fromOffset(0, 4 + i * 20),
+			Size = UDim2.new(1, 0, 0, 18),
+			Font = Enum.Font.Code,
+			TextSize = 13,
+			TextTransparency = (i - 1) * 0.08,
+			Parent = hitLog,
+		})
+	end
+end
+
+local hits: { string } = {}
+
+local function logHit(damage: number, partName: string, speed: number?, push: number?)
+	local line = string.format("%-11s %5.1f studs/s → %4.1f dmg", partName, speed or 0, damage)
+	if push then
+		line ..= string.format(", %3.0f push", push)
+	end
+	table.insert(hits, 1, line)
+	hits[HIT_LOG_LINES + 1] = nil
+	for i, label in hitLines do
+		label.Text = hits[i] or ""
+	end
+end
+
+local function refreshRoom()
+	local inRoom = player:GetAttribute("InAdminRoom") == true
+	local admin = player:GetAttribute("KD_Admin") == true
+	roomButton.Text = if inRoom then "Back to Arena" else "Admin Room"
+	resetDummiesButton.Visible = inRoom
+	hitLog.Visible = inRoom and admin
 end
 
 function AdminPanel.Toggle(want: boolean?)
@@ -283,9 +343,16 @@ function AdminPanel.Start()
 		if not admin and open then
 			AdminPanel.Toggle(false)
 		end
+		refreshRoom()
 	end
 	player:GetAttributeChangedSignal("KD_Admin"):Connect(refreshAdmin)
+	player:GetAttributeChangedSignal("InAdminRoom"):Connect(refreshRoom)
 	refreshAdmin()
+	Remotes.Event("HitConfirm").OnClientEvent:Connect(function(_victim: unknown, damage: unknown, partName: unknown, _pos: unknown, speed: unknown, push: unknown)
+		if type(damage) == "number" and type(partName) == "string" then
+			logHit(damage, partName, if type(speed) == "number" then speed else nil, if type(push) == "number" then push else nil)
+		end
+	end)
 
 	-- values change here (your sliders) or arrive from the server (another admin, or the echo)
 	Tuning.Changed:Connect(function(id: string, value: number)

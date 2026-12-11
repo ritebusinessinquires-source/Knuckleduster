@@ -59,6 +59,9 @@ InputController.OnMenu = toggleMenu
 InputController.OnHelp = HUD.ToggleHelp
 HUD.OnMenu = toggleMenu
 HUD.OnEditor = toggleEditor
+HUD.OnAdmin = function()
+	AdminPanel.Toggle()
+end
 Menu.OnEditMove = openEditor
 Menu.Toast = HUD.Toast
 Editor.Toast = HUD.Toast

@@ -37,14 +37,7 @@ export type State = {
 	getUpDrop: number, -- get-up: how far the pelvis sits below standing (fraction of lieDrop)
 	getUpPitch: number, -- get-up: the body's pitch (degrees; -90 face down, 90 face up)
 	moveLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
-	raise: number, -- 0 hands down at the sides (idle) .. 1 fists up in the style's stance
-	sinceAction: number, -- s since the last move, held hand or guard (the fists drop after a moment)
 }
-
--- Hands rest down; a move, a held hand or the guard brings the fists up, and they stay up this
--- long afterwards (so combos don't bob) before dropping back over FISTS_BLEND seconds.
-local FISTS_DOWN_AFTER = 0.7
-local FISTS_BLEND = 0.3
 
 -- Classic blocky R15 measurements, used until a rig reports its own.
 -- (the block body's measurements, as Rig.DefaultInfo)
@@ -79,8 +72,6 @@ function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 		getUpDrop = 0,
 		getUpPitch = 0,
 		moveLegs = nil,
-		raise = 0,
-		sinceAction = math.huge,
 	}
 end
 
@@ -322,24 +313,11 @@ end
 -- state.getUpDrop / getUpPitch (the pelvis height and body pitch Balance lifts the body to).
 function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 	local pose: Pose = {}
-	-- arms: hands down at the sides when idle, fists up in the style's stance while fighting
-	if state.move or state.hands or state.guarding then
-		state.sinceAction = 0
-	else
-		state.sinceAction += dt
-	end
-	local up = if state.sinceAction < FISTS_DOWN_AFTER then 1 else 0
-	state.raise += math.clamp(up - state.raise, -dt / FISTS_BLEND, dt / FISTS_BLEND)
-	local raised = smooth(state.raise)
-	if state.guarding then
-		for joint, v in state.style.guard do
-			pose[joint] = v
-		end
-	else
-		for joint, v in state.style.stance do
-			local down = Styles.HandsDown[joint]
-			pose[joint] = if down then down:Lerp(v, raised) else v
-		end
+	-- arms: hands down at the sides, also while attacking (a move moves only the joints it
+	-- animates; a held fist goes where the mouse puts it); the guard (F) raises both
+	local base = if state.guarding then state.style.guard else Styles.HandsDown
+	for joint, v in base do
+		pose[joint] = v
 	end
 
 	-- legs: rest stance plus a walk cycle scaled by speed (used in the air; on the ground the
@@ -358,7 +336,7 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 
 	-- arms: counter-swing while walking, a little breathing bob at rest
 	local breath = math.sin(state.breath)
-	local swing = if state.guarding then 0 else (10 + 8 * (1 - raised)) * k -- hanging arms swing more
+	local swing = if state.guarding then 0 else 18 * k
 	pose.RightShoulder = (pose.RightShoulder or Vector3.zero) + Vector3.new(-s * swing + breath * 2, 0, 0)
 	pose.LeftShoulder = (pose.LeftShoulder or Vector3.zero) + Vector3.new(s * swing + breath * 2, 0, 0)
 

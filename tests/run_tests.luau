@@ -139,29 +139,58 @@ do
 	print("arm IK ok")
 end
 
--- hands rest down when idle; the fists come up for the guard and drop again a moment after
+-- hands rest down, also while attacking: a move moves only the joints it keys (the other arm
+-- stays down), the guard raises both while it's held and they drop the moment it's let go
 do
 	local FighterPoser = shim.require("FighterPoser")
 	local Styles2 = shim.require("Styles")
 	for _, style in Styles2.List do
 		local state = FighterPoser.NewState(style)
 		local idle = FighterPoser.Compute(state, 1 / 60)
-		local raisedX = style.stance.RightShoulder.X
 		assert(idle.RightShoulder.X < 20 and idle.RightElbow.X < 30, `{style.id}: hands down when idle`)
 		state.guarding = true
-		for _ = 1, 60 do
-			FighterPoser.Compute(state, 1 / 60)
-		end
+		local guard = FighterPoser.Compute(state, 1 / 60)
+		assert(guard.RightShoulder.X > 50, `{style.id}: guard raises the fists`)
 		state.guarding = false
-		local justAfter = FighterPoser.Compute(state, 1 / 60)
-		assert(justAfter.RightShoulder.X > raisedX - 12, `{style.id}: fists stay up right after fighting`)
-		local later
-		for _ = 1, 120 do
-			later = FighterPoser.Compute(state, 1 / 60)
+		local after = FighterPoser.Compute(state, 1 / 60)
+		assert(after.RightShoulder.X < 20, `{style.id}: hands drop as soon as the guard ends`)
+		-- a one-handed move: the hand it doesn't key stays down the whole way through
+		local jab = style.moves[style.bindings.Basic1]
+		local keyed = {}
+		for _, kf in jab.keyframes do
+			for joint in kf.pose do
+				keyed[joint] = true
+			end
 		end
-		assert(later.RightShoulder.X < 20, `{style.id}: hands drop again`)
+		local free = if keyed.LeftShoulder then "Right" else "Left"
+		assert(not keyed[`{free}Shoulder`], `{style.id}: Basic1 is one-handed`)
+		state.move = jab
+		for i = 0, 10 do
+			state.moveTime = i * 0.05
+			local pose = FighterPoser.Compute(state, 0.05)
+			assert(pose[`{free}Shoulder`].X < 30, `{style.id}: the arm a move doesn't use stays down`)
+		end
 	end
 	print("hands down ok")
+end
+
+-- damage from punch speed: straight at first, always rising, never past the cap; knockback follows
+do
+	local HitMath = shim.require("HitMath")
+	local prev = 0
+	for speed = 0, 400, 2 do
+		local d = HitMath.Damage(speed, 1.6)
+		assert(d >= prev, "damage rises with speed")
+		assert(d < Config.MaxHitDamage, "damage stays under the cap")
+		if speed > 0 then
+			assert(d > prev, "every bit of extra speed adds damage")
+		end
+		prev = d
+	end
+	assert(math.abs(HitMath.Damage(20, 1) - 20 * Config.DamageScale) < 1e-6, "slow punches: speed x scale")
+	assert(HitMath.Damage(0 / 0, 1) == 0 and HitMath.Damage(-5, 1) == 0, "bad speeds do nothing")
+	assert(HitMath.Knockback(HitMath.Damage(80, 1)) > HitMath.Knockback(HitMath.Damage(40, 1)), "faster punches knock back further")
+	print("hit math ok")
 end
 
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose

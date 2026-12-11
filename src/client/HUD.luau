@@ -30,6 +30,7 @@ local T = UI.Theme
 
 HUD.OnMenu = function() end
 HUD.OnEditor = function() end
+HUD.OnAdmin = function() end -- opens the admin menu (client/AdminPanel)
 
 local gui: ScreenGui
 local toastHolder: Frame
@@ -422,7 +423,7 @@ function HUD.Start()
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 8),
-		Size = UDim2.fromOffset(520, 38),
+		Size = UDim2.fromOffset(700, 38),
 		Parent = gui,
 	}, { UI.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center) })
 	local function topButton(text: string, width: number, order: number): TextButton
@@ -456,6 +457,16 @@ function HUD.Start()
 	end
 	player:GetAttributeChangedSignal("InTraining"):Connect(refreshTrain)
 	refreshTrain()
+	-- admins: the admin menu (test room with dummies, physics tuning)
+	local adminBtn = topButton("Admin [F2]", 120, 5)
+	adminBtn.Activated:Connect(function()
+		HUD.OnAdmin()
+	end)
+	local function refreshAdmin()
+		adminBtn.Visible = player:GetAttribute("KD_Admin") == true
+	end
+	player:GetAttributeChangedSignal("KD_Admin"):Connect(refreshAdmin)
+	refreshAdmin()
 
 	-- top centre: round
 	local roundPanel = UI.panel({

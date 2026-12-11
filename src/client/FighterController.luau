@@ -447,8 +447,8 @@ local function detectHits(cur: Current, live: boolean)
 			continue
 		end
 		-- tracked every frame of the move so the speed is known when it goes live
-		local speed = d:PartSpeed(striker)
-		if not live or speed < Config.MinContactSpeed then
+		local vel = d:PartVelocity(striker)
+		if not live or vel.Magnitude < Config.MinContactSpeed then
 			continue
 		end
 		local touched: { [Model]: BasePart } = {}
@@ -465,8 +465,12 @@ local function detectHits(cur: Current, live: boolean)
 			end
 		end
 		for m, p in touched do
-			cur.hits[m] = true
-			HitClaimRemote:FireServer(m, p.Name, speed, cur.binding)
+			-- the punch's speed: the fist's, relative to the part it lands on
+			local speed = (vel - p:GetVelocityAtPosition(tip)).Magnitude
+			if speed >= Config.MinContactSpeed then
+				cur.hits[m] = true
+				HitClaimRemote:FireServer(m, p.Name, speed, cur.binding)
+			end
 		end
 	end
 end
@@ -486,15 +490,19 @@ local function detectHandHits(hand: string)
 		if not striker or not striker:IsA("BasePart") then
 			continue
 		end
-		local speed = d:PartSpeed(striker)
-		if speed < Config.HandMinSpeed then
+		local vel = d:PartVelocity(striker)
+		if vel.Magnitude < Config.HandMinSpeed then
 			continue
 		end
+		local tip = (Body.Tip(striker)).Position
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.5, 0.5, 0.5), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
 			if m and m:GetAttribute("KD_Fighter") and Config.PartMultipliers[p.Name] and t >= (hits[m] or 0) then
-				hits[m] = t + Config.HandHitCooldown
-				HitClaimRemote:FireServer(m, p.Name, speed, `Hold{hand}`)
+				local speed = (vel - p:GetVelocityAtPosition(tip)).Magnitude -- relative to what it hits
+				if speed >= Config.HandMinSpeed then
+					hits[m] = t + Config.HandHitCooldown
+					HitClaimRemote:FireServer(m, p.Name, speed, `Hold{hand}`)
+				end
 			end
 		end
 	end
@@ -725,9 +733,15 @@ local function step(dt: number)
 		poser.hands = nil
 	end
 	-- turning is weighted: the body follows the camera at a limited rate (slower while guarding
-	-- or swinging) and the head and chest lead the hips. While a fist is held the mouse moves the
-	-- fist, so the camera (and body) stay put.
-	if not State.InEditor then
+	-- or swinging) and the head and chest lead the hips. While a fist is held the swing must come
+	-- out the same wherever the camera points: the body keeps the facing it had when the button
+	-- went down and the chest stays square to it (no lead toward the camera), so the fist lands
+	-- where the mouse put it relative to the body.
+	if next(handsHeld) and not State.InEditor then
+		bodyYaw = bodyYaw or CameraController.Yaw()
+		poser.turnLead = 0
+		poser.turnSpeed = 0
+	elseif not State.InEditor then
 		local camYaw = CameraController.Yaw()
 		local yaw = bodyYaw or camYaw
 		local diff = ((camYaw - yaw + 180) % 360) - 180

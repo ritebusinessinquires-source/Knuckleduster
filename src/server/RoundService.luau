@@ -44,6 +44,10 @@ local function randomSpawn(list: { CFrame }): CFrame
 end
 
 CharacterService.SpawnProvider = function(player: Player): CFrame
+	local admin = MapBuilder.Admin
+	if player:GetAttribute("InAdminRoom") == true and admin then
+		return randomSpawn(admin.spawns)
+	end
 	if not inArena(player) and MapBuilder.Training then
 		return randomSpawn((MapBuilder.Training :: MapBuilder.MapInfo).spawns)
 	end
@@ -221,8 +225,22 @@ local function onKnockdown(attacker: CombatService.Fighter?, victim: CombatServi
 	end
 end
 
-local function setTraining(player: Player, on: boolean)
-	if (player:GetAttribute("InTraining") == true) == on then
+type Area = "Arena" | "Training" | "Admin"
+
+local function areaOf(player: Player): Area
+	if player:GetAttribute("InAdminRoom") == true then
+		return "Admin"
+	end
+	return if player:GetAttribute("InTraining") == true then "Training" else "Arena"
+end
+
+-- Moves a player between the arena, the training gym and the admin room (admins only). The gym
+-- and the admin room both count as training: out of rounds, rewards and arena bots.
+local function setArea(player: Player, area: Area)
+	if areaOf(player) == area then
+		return
+	end
+	if area == "Admin" and (player:GetAttribute("KD_Admin") ~= true or not MapBuilder.Admin) then
 		return
 	end
 	local f = player.Character and CombatService.Get(player.Character)
@@ -230,12 +248,17 @@ local function setTraining(player: Player, on: boolean)
 		NotifyRemote:FireClient(player, "You can't leave mid-fight. Wait a few seconds after being hit.")
 		return
 	end
+	local on = area ~= "Arena"
 	player:SetAttribute("InTraining", on)
+	player:SetAttribute("InAdminRoom", area == "Admin")
 	if f then
 		f.inTraining = on
 		CombatService.Reset(f)
 	end
-	if on and MapBuilder.Training then
+	local admin = MapBuilder.Admin
+	if area == "Admin" and admin then
+		CharacterService.Place(player, randomSpawn(admin.spawns))
+	elseif area == "Training" and MapBuilder.Training then
 		CharacterService.Place(player, randomSpawn((MapBuilder.Training :: MapBuilder.MapInfo).spawns))
 	else
 		CharacterService.Place(player, randomSpawn(MapBuilder.Get(state.map).spawns))
@@ -245,7 +268,11 @@ local function setTraining(player: Player, on: boolean)
 	end
 	refreshBots()
 end
+local function setTraining(player: Player, on: boolean)
+	setArea(player, if on then "Training" else "Arena")
+end
 RoundService.SetTraining = setTraining
+RoundService.SetArea = setArea
 
 function RoundService.Start()
 	RoundStateRemote = Remotes.Event("RoundState")
@@ -264,6 +291,20 @@ function RoundService.Start()
 	Remotes.Event("Training").OnServerEvent:Connect(function(player, on)
 		if type(on) == "boolean" and RateLimiter.Allow(player, "Training", 0.5, 2) then
 			setTraining(player, on)
+		end
+	end)
+	-- the admin test room: admins only (KD_Admin is set by the server, AdminService)
+	Remotes.Event("AdminRoom").OnServerEvent:Connect(function(player, on)
+		if type(on) == "boolean" and player:GetAttribute("KD_Admin") == true and RateLimiter.Allow(player, "Training", 0.5, 2) then
+			setArea(player, if on then "Admin" else "Arena")
+		end
+	end)
+	Remotes.Event("AdminAction").OnServerEvent:Connect(function(player, action)
+		if player:GetAttribute("KD_Admin") ~= true or not RateLimiter.Allow(player, "AdminAction", 1, 3) then
+			return
+		end
+		if action == "ResetDummies" then
+			BotService.ResetDummies(MapBuilder.AdminDummySpots)
 		end
 	end)
 	Players.PlayerAdded:Connect(function(player)

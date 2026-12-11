@@ -9,7 +9,7 @@ local Remotes = {}
 local EVENTS = {
 	"MoveStart", -- C->S binding key; S->C (rejected) binding key + reason
 	"HitClaim", -- C->S claim
-	"HitConfirm", -- S->C attacker: victim, damage, part, position
+	"HitConfirm", -- S->C attacker: victim, damage, part, position, punch speed, knockback speed
 	"Guard", -- C->S boolean
 	"Grab", -- C->S target model
 	"GrabBreak", -- C->S mash press
@@ -30,6 +30,8 @@ local EVENTS = {
 	"Run", -- C->S boolean (Shift held)
 	"GiveUp", -- C->S collapse on purpose (K): a knockdown, credited to whoever hit you last
 	"Tune", -- C->S admins: tuning knob id, value (nil = back to default; id "*reset" = everything)
+	"AdminRoom", -- C->S admins: boolean (go to / leave the admin test room)
+	"AdminAction", -- C->S admins: "ResetDummies"
 }
 
 local FUNCTIONS = {

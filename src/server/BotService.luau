@@ -144,15 +144,20 @@ local function detectHits(bot: Bot, live: boolean)
 			continue
 		end
 		-- track every frame of the move so the speed is known when it goes live
-		local speed = bot.driver:PartSpeed(striker)
-		if not live or speed < Config.MinContactSpeed then
+		local vel = bot.driver:PartVelocity(striker)
+		if not live or vel.Magnitude < Config.MinContactSpeed then
 			continue
 		end
+		local tip = (Body.Tip(striker)).Position
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), params) do
 			local victimModel = p:FindFirstAncestorOfClass("Model")
 			local victim = CombatService.Get(victimModel)
 			if victim and victim ~= f and not cur.hits[victim.model] and os.clock() >= victim.invulnUntil and Config.PartMultipliers[p.Name] then
-				CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10))
+				-- the punch's speed relative to the part it lands on (as players' hits measure it)
+				local speed = (vel - p:GetVelocityAtPosition(tip)).Magnitude
+				if speed >= Config.MinContactSpeed then
+					CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10 + victim.root.AssemblyLinearVelocity.Magnitude))
+				end
 			end
 		end
 	end
@@ -410,6 +415,19 @@ function BotService.ArenaBots(): { Bot }
 	return arenaBots
 end
 
+local keepTraining: () -> () = function() end
+
+-- Puts fresh dummies on these spots (the admin room's "Reset dummies").
+function BotService.ResetDummies(spots: { CFrame })
+	for _, b in table.clone(bots) do
+		if b.kind == "Dummy" and table.find(spots, b.home) then
+			b.model:Destroy()
+		end
+	end
+	keepTraining()
+end
+
+-- dummySpots: the gym's and the admin room's dummies; sparSpot: the gym's sparring bot
 function BotService.Start(dummySpots: { CFrame }, sparSpot: CFrame)
 	folder = Instance.new("Folder")
 	folder.Name = "Bots"
@@ -418,14 +436,14 @@ function BotService.Start(dummySpots: { CFrame }, sparSpot: CFrame)
 	training.Name = "TrainingBots"
 	training.Parent = Workspace
 	local busy = false
-	local function keepTraining()
+	keepTraining = function()
 		if busy then
 			return
 		end
 		busy = true
 		local alive = {}
 		for _, b in bots do
-			if b.kind ~= "Arena" then
+			if b.kind ~= "Arena" and b.model.Parent then
 				alive[b.home] = true
 			end
 		end

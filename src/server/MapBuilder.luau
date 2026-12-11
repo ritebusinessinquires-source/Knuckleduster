@@ -1,6 +1,6 @@
 --!strict
--- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar and the
--- Training gym.
+-- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar, the
+-- Training gym and the admin test room.
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
 local ServerStorage = game:GetService("ServerStorage")
@@ -20,6 +20,8 @@ MapBuilder.Maps = {} :: { [string]: MapInfo }
 MapBuilder.Order = { "Pit", "Rooftop", "Bar" }
 MapBuilder.Training = nil :: MapInfo?
 MapBuilder.DummySpots = {} :: { CFrame }
+MapBuilder.Admin = nil :: MapInfo?
+MapBuilder.AdminDummySpots = {} :: { CFrame }
 MapBuilder.BotSpot = CFrame.new()
 
 local root: Folder
@@ -523,6 +525,45 @@ local function buildTraining(): MapInfo
 	return { name = "Training", display = "Training Gym", spawns = spawns, center = c, model = model }
 end
 
+-- Admin test room -------------------------------------------------------------------------
+-- An empty box with a grid floor and a row of training dummies, for admins to try physics changes
+-- (F2) on. Only admins can go there (the Admin button; RoundService).
+local function buildAdmin(): MapInfo
+	local c = Vector3.new(0, 0, -600)
+	local model = Instance.new("Model")
+	model.Name = "AdminRoom"
+	local size = 90
+	part(model, { Name = "Floor", Size = Vector3.new(size, 2, size), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(70, 74, 84), Material = Enum.Material.SmoothPlastic })
+	-- a 5-stud grid, to judge how far a hit throws a body
+	for i = -9, 9 do
+		local major = i % 2 == 0
+		local col = if major then Color3.fromRGB(110, 116, 130) else Color3.fromRGB(88, 93, 106)
+		part(model, { Name = "Line", Size = Vector3.new(0.2, 0.05, size), CFrame = CFrame.new(c + Vector3.new(i * 5, 0.03, 0)), Color = col, Material = Enum.Material.SmoothPlastic, CanCollide = false })
+		part(model, { Name = "Line", Size = Vector3.new(size, 0.05, 0.2), CFrame = CFrame.new(c + Vector3.new(0, 0.03, i * 5)), Color = col, Material = Enum.Material.SmoothPlastic, CanCollide = false })
+	end
+	local half = size / 2
+	for _, d in { Vector3.new(half, 0, 0), Vector3.new(-half, 0, 0), Vector3.new(0, 0, half), Vector3.new(0, 0, -half) } do
+		local wallSize = if d.X ~= 0 then Vector3.new(1, 16, size) else Vector3.new(size, 16, 1)
+		part(model, { Name = "Wall", Size = wallSize, CFrame = CFrame.new(c + d + Vector3.new(0, 8, 0)), Color = Color3.fromRGB(52, 56, 66), Material = Enum.Material.SmoothPlastic })
+		wall(model, CFrame.new(c + d + Vector3.new(0, 40, 0)), wallSize + Vector3.new(0, 50, 0))
+	end
+	-- four dummies in a row facing the spawns
+	local spots = {}
+	for i, x in { -18, -6, 6, 18 } do
+		local pos = c + Vector3.new(x, 0, -14)
+		part(model, { Name = "Pad", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.3, 7, 7), CFrame = CFrame.new(pos + Vector3.new(0, 0.1, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(255, 140, 60), Material = Enum.Material.SmoothPlastic, CanCollide = false })
+		spots[i] = CFrame.lookAt(pos + Vector3.new(0, 3.5, 0), pos + Vector3.new(0, 3.5, 10))
+	end
+	MapBuilder.AdminDummySpots = spots
+	sign(model, CFrame.new(c + Vector3.new(0, 10, -half + 0.8)), "ADMIN ROOM", Color3.fromRGB(255, 170, 80))
+	model.Parent = root
+	local spawns = {}
+	for i = 0, 3 do
+		table.insert(spawns, CFrame.lookAt(c + Vector3.new(-9 + i * 6, 3.5, 4), c + Vector3.new(-9 + i * 6, 3.5, -14)))
+	end
+	return { name = "Admin", display = "Admin Room", spawns = spawns, center = c, model = model }
+end
+
 function MapBuilder.Build()
 	root = Instance.new("Folder")
 	root.Name = "Maps"
@@ -531,6 +572,7 @@ function MapBuilder.Build()
 	MapBuilder.Maps.Rooftop = buildRooftop()
 	MapBuilder.Maps.Bar = buildBar()
 	MapBuilder.Training = buildTraining()
+	MapBuilder.Admin = buildAdmin()
 	MapBuilder.ResetProps("Bar")
 end
 

@@ -10,7 +10,7 @@ the presets.
 
 - Design: [docs/GDD.md](docs/GDD.md)
 - Experience: universe `10784154856`, start place `115902839804555`
-- Physics tuning: press **F2** in game for live sliders (everyone may, while `Config.TuningForEveryone` is on: turn it off before going public); the panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
+- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live physics sliders. Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
 
 ## Layout
 
