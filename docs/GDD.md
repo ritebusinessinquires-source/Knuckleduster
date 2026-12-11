@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 11, 2026 · v2.0 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v2.1 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -53,9 +53,9 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
   - **Players keep their own look:** Roblox builds the avatar (forced to the classic head and standard scale, `Body.Classic`), and its head (with face, hats and hair), other accessories (refitted by their R15 attachment names), body colours and **classic clothing** go onto the block body. Shirts, pants and T-shirts are painted onto the blocks the way R6 shows them: each face of the torso, arms and legs shows its square of the 585 × 559 template, split between the two parts of a limb at the joint (`Body.Dress`). Each picture is fitted to its face's flat part, reaching halfway round the rounded edges (a flat picture can't bend round the curve). Layered (3D) clothing can't fit blocks and is left off.
   - Training dummies look like Half Punch's sparring partners (tan skin, maroon vest, dark trousers); sparring bots wear coloured shirts. Hand wraps (a cosmetic) are a band of cloth around each fist.
 - **Muscles (`Ragdoll.luau`, `Rig.luau`):** `Ragdoll.Setup` turns each of the 14 limb joints into a `BallSocketConstraint` plus an `AlignOrientation` (the muscle) and switches the limb Motor6Ds off; they stay only as a record of each joint's frames. The Humanoid does nothing: it is held in the `Physics` state with its other states disabled (`Rig.Unpower`), so it never walks, stands or turns the body. The HumanoidRootPart is a massless, non-colliding ghost welded to the pelvis (it only gives the camera and the network something to follow). Each frame the driver sets every muscle's target (`C0 × pose rotation`) and its strength:
-  - torque at full strength is a few times the gravity torque of everything hanging below the joint (measured from the body when it is built): 6× at the waist and neck, 7× shoulders and elbows, 9× hips and knees. So the physics shows: a weakened guard sags, punches whip, the body sways;
+  - torque at full strength is a few times the gravity torque of everything hanging below the joint (measured from the body when it is built, at standard gravity 196.2 whatever the world's gravity is): 6× at the waist and neck, 7× shoulders and elbows, 9× hips and knees. So the physics shows: a weakened guard sags, punches whip, the body sways;
   - responsiveness (muscle speed) 12 waist, 13 neck, 14–16 arms, 18–20 legs, × √strength, so weaker means laggier as well as softer;
-  - `Config.MuscleStrength` (3) and `Config.MuscleSpeed` (1.8) scale all of them (lower is floppier, higher looks more animated); they were raised in build 16 because hands and moves were too hard to move;
+  - `Config.MuscleStrength` (6.3) and `Config.MuscleSpeed` (2.35) scale all of them (lower is floppier, higher looks more animated), with extra per-region multipliers: arms 4.1 strength and 3.4 speed, legs 2.9, torso 1. These and the world's **gravity of 108** (Roblox default 196.2: bodies are light and floaty) and knockback of 3.5 studs/s per damage come from the build 18 playtest tuning;
   - every muscle pushes back on what it hangs from (reaction torque): a punch twists the chest, a kick rocks the hips, the head rocks the torso;
   - strength = keyframe stiffness × style jointStrength × consciousness × stamina × support. It dips to 25% for 0.35 s after a hit, so the body staggers and the struck limb flops before it recovers, and to 65% when stamina is below 25;
   - all limbs share one density (0.7); feet have extra grip (friction 0.9) so planted feet hold.
@@ -71,8 +71,8 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
 - **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans into kicks, and the head counter-balances.
 - **Angle convention** (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
 - **Pose layers, in order:**
-  1. style stance (or guard pose);
-  2. arm counter-swing while walking (the legs belong to the balance's stepping, except in kicks and stomps);
+  1. arms: **hands down** at the sides when idle (`Styles.HandsDown`, every fighter and bot); a move, a held hand or the guard brings the fists up into the style's stance (or guard pose), and they drop again 0.7 s after the last one (over 0.3 s), so combos keep the fists up;
+  2. arm counter-swing while walking (wider with the hands down; the legs belong to the balance's stepping, except in kicks and stomps);
   3. breathing;
   4. held hands (two-bone inverse kinematics puts each fist on its target; the elbow hangs down and slightly out);
   5. the current move;
@@ -301,7 +301,7 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 - **Move starts:** move resolved server-side from the player's own validated library/style; cooldown, stamina, busy and state checks; latency compensation capped at 0.2 s.
 - **Hits:** attacker and victim within reach (7.5 + move reach + style reach + lunge), the move is the one the server saw start and is inside its active window (−0.15 / +0.45 s slack), one hit per victim per swing, contact speed clamped to what the move can produce (`1.6 × peak + 30`), victim not invulnerable, 8 claims/s rate limit.
 - **Moves:** every saved or loaded move runs through the validator; the server never trusts a move sent at fight time, only the stored validated copy.
-- **Physics:** checks for impossible character speed (>140 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge grace windows; repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
+- **Physics:** checks for impossible character speed (>45 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge grace windows (a knockback's window is 1 s plus 1 s per 80 studs/s of the hit, so big hits can slide you to a stop); repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
 - **Remotes:** typed payload checks, rejected on bad shape, token-bucket rate limits on every remote.
 - **Admin tuning:** while the experience is private, everyone may tune (`Config.TuningForEveryone`; turn it off before going public). Otherwise only admins (group rank `Config.AdminGroupRank` and up, the owner of a user-owned game, `Config.AdminUserIds`, or anyone in Studio) may change physics values; the server checks it on every change and clamps each value to its slider's range. While any value is tuned away from its default, the physics check only logs (speeds and gravity may legitimately be off).
 
@@ -356,7 +356,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Half Punch-style presentation: castle courtyard arena, gold-framed top buttons, controls panel (H), body-silhouette damage icon, red hit chips that stay on the floor, white knockdown flash | Implemented, not yet playtested in Roblox |
 | Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
-| Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes; open to everyone while private | Implemented (builds 17–18), not yet playtested in Roblox |
+| Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes; open to everyone while private | Implemented (builds 17–18); its values were baked in as the defaults in build 19 |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
 | Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |

@@ -4,19 +4,21 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 18 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 19 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
 -- it (6x neck and waist, 7x arms, 9x legs), and its responsiveness is 12-20. These scale all of
 -- them: higher = stiffer and snappier (more "animated"), lower = floppier. (A knocked-down body's
--- slack muscles don't scale with them.)
-Config.MuscleStrength = 3
-Config.MuscleSpeed = 1.8
+-- slack muscles don't scale with them.) The gravity torque is worked out at standard gravity
+-- (Ragdoll's SIZING_GRAVITY), not the world's, so changing gravity leaves the muscles alone.
+-- (Values from the build 18 playtest tuning.)
+Config.MuscleStrength = 6.3
+Config.MuscleSpeed = 2.35
 -- extra multipliers per body region: arms (shoulders, elbows), legs (hips, knees), torso (waist, neck)
-Config.MuscleArms = 1
-Config.ArmSpeed = 1 -- (arm responsiveness)
-Config.MuscleLegs = 1
+Config.MuscleArms = 4.1
+Config.ArmSpeed = 3.4 -- (arm responsiveness)
+Config.MuscleLegs = 2.9
 Config.MuscleTorso = 1
 Config.LimpTorque = 0.03 -- knocked down: fraction of each muscle left (well under gravity)
 Config.BodyFriction = 0.4
@@ -138,7 +140,7 @@ Config.ArmParts = {
 	LeftLowerArm = true,
 	RightLowerArm = true,
 } :: { [string]: boolean }
-Config.KnockbackPerDamage = 1.1 -- studs/s of knockback per point of damage
+Config.KnockbackPerDamage = 3.5 -- studs/s of knockback per point of damage
 
 -- Fall damage (there are no ring-outs) -------------------------------------
 Config.FallSafeHeight = 12

@@ -26,7 +26,7 @@
       "$properties": { "CharacterAutoLoads": false, "RespawnTime": 3 }
     },
     "Workspace": {
-      "$properties": { "Gravity": 196.2, "FallenPartsDestroyHeight": -200, "StreamingEnabled": false }
+      "$properties": { "Gravity": 108, "FallenPartsDestroyHeight": -200, "StreamingEnabled": false }
     },
     "Lighting": {
       "$properties": {

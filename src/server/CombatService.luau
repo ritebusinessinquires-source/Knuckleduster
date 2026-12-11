@@ -437,7 +437,8 @@ end
 -- it falls over), the struck part snaps away from the hit and the muscles pull it back; a
 -- knockdown flings the whole limp body.
 local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName: string?)
-	f.allowFastUntil = now() + 1
+	-- the speed check waits until the body could have slid to a stop (big hits throw you far)
+	f.allowFastUntil = math.max(f.allowFastUntil, now() + 1 + velocity.Magnitude / 80)
 	if f.player and homeOwner(f) == f.player and not f.grabbedBy then
 		KnockbackRemote:FireClient(f.player, velocity, loosen, partName)
 	elseif f.downed and not f.gettingUp then

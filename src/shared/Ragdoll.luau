@@ -43,6 +43,9 @@ local JOINTS: { { any } } = {
 	{ "Knee", 100, 8, 9, 20 },
 }
 local MIN_TORQUE = 150
+-- muscles are sized against standard gravity, not the world's: lowering gravity makes bodies
+-- lighter to move around but doesn't weaken them (that's how the build 18 values were tuned)
+local SIZING_GRAVITY = 196.2
 local DENSITY = 0.7
 -- (friction and the slack muscles' strength while knocked down are in Config: admins tune them)
 local LIMP_RESPONSIVENESS = 6
@@ -245,7 +248,7 @@ function Ragdoll.Setup(model: Model)
 			end
 		end
 	end
-	local gravity = workspace.Gravity
+	local gravity = SIZING_GRAVITY
 	local neighbours: { [BasePart]: { [BasePart]: boolean } } = {}
 	local function pair(a: BasePart, b: BasePart)
 		neighbours[a] = neighbours[a] or {}

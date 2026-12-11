@@ -442,6 +442,9 @@ Styles.Default = "Brawler"
 Styles.Bindings = { "Basic1", "Basic2", "Kick", "Stomp", "Slot1", "Slot2", "Slot3", "Slot4" }
 Styles.SlotKeys = { "E", "R", "T", "C" }
 Styles.LegRest = { RightHip = LEG_REST[1], RightKnee = LEG_REST[2], LeftHip = mirror(LEG_REST[1]), LeftKnee = LEG_REST[2] }
+-- Everyone's idle arms: hanging relaxed at the sides, a touch forward and out, elbows soft. The
+-- fists come up to the style's stance for a move (FighterPoser blends between the two).
+Styles.HandsDown = both(V(8, 0, 5), V(16))
 
 -- Any preset move by id ("Boxer.Jab")
 function Styles.FindMove(id: string): Move?

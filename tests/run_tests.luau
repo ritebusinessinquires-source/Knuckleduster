@@ -139,6 +139,31 @@ do
 	print("arm IK ok")
 end
 
+-- hands rest down when idle; the fists come up for the guard and drop again a moment after
+do
+	local FighterPoser = shim.require("FighterPoser")
+	local Styles2 = shim.require("Styles")
+	for _, style in Styles2.List do
+		local state = FighterPoser.NewState(style)
+		local idle = FighterPoser.Compute(state, 1 / 60)
+		local raisedX = style.stance.RightShoulder.X
+		assert(idle.RightShoulder.X < 20 and idle.RightElbow.X < 30, `{style.id}: hands down when idle`)
+		state.guarding = true
+		for _ = 1, 60 do
+			FighterPoser.Compute(state, 1 / 60)
+		end
+		state.guarding = false
+		local justAfter = FighterPoser.Compute(state, 1 / 60)
+		assert(justAfter.RightShoulder.X > raisedX - 12, `{style.id}: fists stay up right after fighting`)
+		local later
+		for _ = 1, 120 do
+			later = FighterPoser.Compute(state, 1 / 60)
+		end
+		assert(later.RightShoulder.X < 20, `{style.id}: hands drop again`)
+	end
+	print("hands down ok")
+end
+
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose
 do
 	local FighterPoser = shim.require("FighterPoser")
