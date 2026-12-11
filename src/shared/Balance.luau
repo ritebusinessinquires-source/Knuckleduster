@@ -9,8 +9,9 @@
 --  * a drive force on the pelvis chases the walking speed and brakes after a push;
 --  * the legs step: each foot stays planted on the floor until the body's capture point (where
 --    the centre of mass is heading) leaves the feet, or the body walks off it, and then it
---    swings to where it is needed. Two-bone IK (LegIK.luau) turns the foot targets into hip,
---    knee and ankle muscle targets, so the legs really reach the floor.
+--    swings to where it is needed. Two-bone IK (LegIK.luau) turns the foot targets into hip and
+--    knee muscle targets, so the legs really reach the floor. (There are no ankles: the foot is
+--    the end of the shin, and the sole is its bottom face.)
 --
 -- If the capture point gets too far outside the feet, or the chest tips too far, the lift and
 -- the torques fade out (faster for a dazed fighter: low strength shrinks the margin) and the body
@@ -61,11 +62,10 @@ type Foot = {
 	side: string,
 	sign: number, -- 1 right, -1 left
 	stagger: number, -- studs forward of the hips when standing (fighting stance)
-	part: BasePart,
+	part: BasePart, -- the shin (its bottom is the sole)
 	hip: Motor6D,
 	knee: Motor6D,
-	ankle: Motor6D,
-	pos: Vector3, -- planted ankle position (world)
+	pos: Vector3, -- planted sole position (world, its centre)
 	planted: boolean,
 	swing: Swing?,
 }
@@ -106,10 +106,8 @@ local UPPER_BODY = {
 	Head = true,
 	LeftUpperArm = true,
 	LeftLowerArm = true,
-	LeftHand = true,
 	RightUpperArm = true,
 	RightLowerArm = true,
-	RightHand = true,
 }
 
 local function flat(v: Vector3): Vector3
@@ -163,11 +161,10 @@ function Balance.new(model: Model, info: BodyInfo): Controller?
 	end
 	local feet: { [string]: Foot } = {}
 	for _, side in { "Right", "Left" } do
-		local part = model:FindFirstChild(`{side}Foot`)
+		local part = model:FindFirstChild(`{side}LowerLeg`)
 		local hip = childMotor(model, `{side}UpperLeg`, `{side}Hip`)
 		local knee = childMotor(model, `{side}LowerLeg`, `{side}Knee`)
-		local ankle = childMotor(model, `{side}Foot`, `{side}Ankle`)
-		if not (part and part:IsA("BasePart") and hip and knee and ankle) then
+		if not (part and part:IsA("BasePart") and hip and knee) then
 			return nil
 		end
 		feet[side] = {
@@ -177,7 +174,6 @@ function Balance.new(model: Model, info: BodyInfo): Controller?
 			part = part,
 			hip = hip,
 			knee = knee,
-			ankle = ankle,
 			pos = Vector3.zero,
 			planted = false,
 			swing = nil,
@@ -273,8 +269,8 @@ local function groundAt(c: Controller, x: number, z: number, fromY: number, dept
 	return if hit then hit.Position.Y else nil
 end
 
-local function ankleWorld(f: Foot): Vector3
-	return (f.part.CFrame * f.ankle.C1).Position
+local function soleWorld(f: Foot): Vector3
+	return (f.part.CFrame * CFrame.new(0, -f.part.Size.Y / 2, 0)).Position
 end
 
 local function hipWorld(c: Controller, f: Foot): CFrame
@@ -283,7 +279,7 @@ end
 
 -- plants a foot where it is now (on the floor below it)
 local function plant(c: Controller, f: Foot)
-	local p = ankleWorld(f)
+	local p = soleWorld(f)
 	local gy = groundAt(c, p.X, p.Z, p.Y + 1.5, 4)
 	f.pos = Vector3.new(p.X, (gy or c.ground) + c.info.ankleDrop, p.Z)
 	f.planted = true
@@ -291,10 +287,10 @@ local function plant(c: Controller, f: Foot)
 end
 
 -- most a foot can be from its hip sideways with the leg nearly straight
-local function reachAt(c: Controller, f: Foot, ankleY: number): (Vector3, number)
+local function reachAt(c: Controller, f: Foot, soleY: number): (Vector3, number)
 	local hip = hipWorld(c, f).Position
 	local r = LegIK.HipHeight(0, c.info.thigh, c.info.shin, 0.97)
-	local v = hip.Y - ankleY
+	local v = hip.Y - soleY
 	return hip, math.sqrt(math.max(0, r * r - v * v))
 end
 
@@ -309,21 +305,13 @@ local function withinReach(c: Controller, f: Foot, p: Vector3): Vector3
 	return p
 end
 
--- Hip, knee and ankle muscle targets (degrees) that put the ankle at `target` with the foot flat
--- and turned to `yaw`.
-local function solveLeg(c: Controller, f: Foot, target: Vector3, yawCf: CFrame, pose: Pose)
+-- Hip and knee muscle targets (degrees) that put the sole's centre at `target`.
+local function solveLeg(c: Controller, f: Foot, target: Vector3, pose: Pose)
 	local hip = hipWorld(c, f)
 	local d = hip:PointToObjectSpace(target)
 	local rx, rz, flex = LegIK.Solve(d, c.info.thigh, c.info.shin)
-	local thighT = CFrame.fromEulerAnglesXYZ(rx, 0, rz)
-	local kneeT = CFrame.fromEulerAnglesXYZ(-flex, 0, 0)
-	-- the foot's joint frame, flat and facing forward, relative to the shin's end
-	local shinEnd = hip.Rotation * thighT * f.hip.C1.Rotation:Inverse() * f.knee.C0.Rotation * kneeT * f.knee.C1.Rotation:Inverse() * f.ankle.C0.Rotation
-	local ankleT = shinEnd:Inverse() * yawCf.Rotation * f.ankle.C1.Rotation
-	local ax, ay, az = ankleT:ToEulerAnglesXYZ()
 	pose[`{f.side}Hip`] = Vector3.new(math.deg(rx), 0, math.deg(rz))
 	pose[`{f.side}Knee`] = Vector3.new(-math.deg(flex), 0, 0)
-	pose[`{f.side}Ankle`] = Vector3.new(math.deg(ax), math.deg(ay), math.deg(az))
 end
 
 local function segmentDistance(p: Vector3, a: Vector3, b: Vector3): number
@@ -479,7 +467,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 				if not f.planted then
 					plant(c, f)
 				end
-				solveLeg(c, f, withinReach(c, f, f.pos), yawCf, pose)
+				solveLeg(c, f, withinReach(c, f, f.pos), pose)
 			end
 		end
 		c.sf = 1
@@ -682,7 +670,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 			elseif not f.planted then
 				continue
 			end
-			solveLeg(c, f, withinReach(c, f, p), yawCf, pose)
+			solveLeg(c, f, withinReach(c, f, p), pose)
 		end
 	end
 	return 0.35 + 0.65 * sf

@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 11, 2026 · v1.6 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v1.7 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -11,7 +11,7 @@ A physics-driven bare-knuckle brawler on Roblox where every punch is simulated, 
 | Working title | Knuckledust |
 | Genre | Physics fighting / arena brawler |
 | Platform | Roblox on PC, mobile and console, all supported at launch |
-| Art style | Half Punch look: players' own avatars on the classic blocky R15 body; procedural motion standing, physics ragdoll when knocked down; castle-courtyard arena, gold-framed UI |
+| Art style | Half Punch look: a stretched-out R6 block body on R15 joints wearing the player's own head, hats, colours and classic clothes; procedural motion standing, physics ragdoll when knocked down; castle-courtyard arena, gold-framed UI |
 | Team | Solo developer |
 | Audience | Roblox players 10+ who like Battlegrounds and fighting games, plus creative players who enjoy building and sharing |
 | Session | 3 to 10 minute drop-in rounds |
@@ -45,13 +45,15 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 
 Every fighter is an **active ragdoll** at all times (Half Punch style). Each limb is its own physical part hanging from a ball socket, and a **muscle** at every joint pulls it toward the angle the procedural animation wants. Stance, walk cycle, moves, held hands and get-ups are only targets, computed each frame with no keyframed animation assets: the limbs get there under physics, with weight, lag and overshoot, and they wobble when hit. A **knocked-down fighter's muscles go slack**: it falls limp, tumbles and piles up on the floor, then tightens up again to get up.
 
-- **Look (Half Punch style):** every player fights as **their own Roblox avatar** on the **classic blocky R15 body**: marshmallow head, box limbs, classic proportions, about 5 studs tall.
-  - Clothes (shirt, pants, T-shirt), face, hair, hats and body colours all carry over.
-  - Body packages and dynamic heads are swapped for the default blocky parts (`Body.Classic`), so there are no ridged hands or legs and every fighter has the same reach.
-  - Training dummies look like Half Punch's sparring partners (tan skin, maroon vest, dark trousers); sparring bots wear coloured shirts.
-- **R15 joints:** avatar models now come with Roblox's Avatar Joint Upgrade rig (`AnimationConstraint`s). `Body.Motorize` replaces them with `Motor6D`s built from the R15 rig attachments: Root, Waist, Neck, Shoulders, Elbows, Wrists, Hips, Knees and Ankles. A plain-part block body at the same proportions is the fallback if the avatar can't be built.
+- **Look: a stretched-out R6 body on R15 joints (`Body.luau`).** Every fighter is built from sharp-edged blocks in R6's look, made taller: 6.4 studs from soles to the top of the head (R6 is 5.2).
+  - Torso 2 × 2.4 × 1, split at the waist into the chest (1.7) and the hips (0.7).
+  - Arms 1 × 2.6 × 1, split at the elbow (1.3 + 1.3). There is no hand: the fist is the end of the forearm.
+  - Legs 0.94 × 2.8 × 1, split at the knee (1.4 + 1.4), with a hair of space between them so they don't rub. There is no foot: the sole is the bottom of the shin.
+  - Joints: Root, Waist, Neck, Shoulders, Elbows, Hips and Knees (R15's, without wrists and ankles). The shoulders turn about a point just inside the top of the arm and the hips about the top of the leg, which keeps raised fists out of the chest and the legs out of each other.
+  - **Players keep their own look:** Roblox builds the avatar (forced to the classic head and standard scale, `Body.Classic`), and its head (with face, hats and hair), other accessories (refitted by their R15 attachment names), body colours and **classic clothing** go onto the block body. Shirts, pants and T-shirts are painted onto the blocks the way R6 shows them: each face of the torso, arms and legs shows its square of the 585 × 559 template, split between the two parts of a limb at the joint (`Body.Dress`). Layered (3D) clothing can't fit blocks and is left off.
+  - Training dummies look like Half Punch's sparring partners (tan skin, maroon vest, dark trousers); sparring bots wear coloured shirts. Hand wraps (a cosmetic) are a band of cloth around each fist.
 - **Muscles (`Ragdoll.luau`, `Rig.luau`):** `Ragdoll.Setup` turns each of the 14 limb joints into a `BallSocketConstraint` plus an `AlignOrientation` (the muscle) and switches the limb Motor6Ds off; they stay only as a record of each joint's frames. The Humanoid does nothing: it is held in the `Physics` state with its other states disabled (`Rig.Unpower`), so it never walks, stands or turns the body. The HumanoidRootPart is a massless, non-colliding ghost welded to the pelvis (it only gives the camera and the network something to follow). Each frame the driver sets every muscle's target (`C0 × pose rotation`) and its strength:
-  - torque at full strength is a few times the gravity torque of everything hanging below the joint (measured from the body when it is built): 6× at the waist, neck and wrists, 7× shoulders, elbows and ankles, 9× hips and knees. So the physics shows: a weakened guard sags, punches whip, the body sways;
+  - torque at full strength is a few times the gravity torque of everything hanging below the joint (measured from the body when it is built): 6× at the waist and neck, 7× shoulders and elbows, 9× hips and knees. So the physics shows: a weakened guard sags, punches whip, the body sways;
   - responsiveness (muscle speed) 12 waist, 13 neck, 14–16 arms, 18–20 legs, × √strength, so weaker means laggier as well as softer;
   - `Config.MuscleStrength` and `Config.MuscleSpeed` scale all of them (1 = default; lower is floppier, higher looks more animated);
   - every muscle pushes back on what it hangs from (reaction torque): a punch twists the chest, a kick rocks the hips, the head rocks the torso;
@@ -65,7 +67,7 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
   - **Falling over:** the support factor fades the lift, drive and upright torque (and the muscles, down to 35%) once the capture point is more than 0.8–1.4 studs outside the feet (less margin when dazed) or the chest tips past 38° (gone at 66°). The body then falls under its own weight. The server sees a fall (torso tipped past ~63°, or pelvis below 42% of standing height, for 0.3 s) and makes it a real knockdown, credited to whoever hit the fighter in the last 4 s ("Fell over" otherwise). For 1 s after standing up, while held, and during a dodge or lunge, support can't drop below 90%.
 - **Consciousness (replaces the balance meter).** Hits drain consciousness: the full damage on the head, 35% on the torso, 15% on the limbs. Below 100 the fighter's strength falls (25% left at none, `Balance.Strength`): the muscles weaken, the lift sags, the upright torque softens, the fall margin shrinks, steps get slower and the body sways; below 45 the screen blurs and the HUD says *dazed*. It comes back at 12/s after 2 s without a hit. At 0 the fighter is **knocked out**: a limp knockdown with 1.2 s extra on the floor.
 - **Hit reactions:** a hit shoves the body (knockback on the root) and kicks the struck part itself (an impulse of 1.4 × the knockback, `Config.HitReact`), the chest (0.6×) and the head (0.5×): heads snap back, arms get knocked aside, the body rocks, and the muscles pull it all back.
-- **Collision:** every limb is a real collider in the `KD_Body` group, which touches the world, other fighters (`KD_Body`), limp bodies (`KD_Rag`) and hit queries (`KD_Hit`). **A fighter's own limbs collide with each other too**: arms can't pass through the head or the other arm, legs can't cross through each other, fists stop at the chest. Only jointed neighbours, forearms against the torso (they sit inside it in most guards) and pairs that already overlap at rest get `NoCollisionConstraint`s. Hits are still found by queries in the `KD_Hit` group.
+- **Collision:** every limb is a real collider in the `KD_Body` group, which touches the world, other fighters (`KD_Body`), limp bodies (`KD_Rag`) and hit queries (`KD_Hit`). **A fighter's own limbs collide with each other too**: arms can't pass through the head or the other arm, legs can't cross through each other, fists stop at the chest. Only jointed neighbours, forearms against the torso (they tuck into it in most guards) and pairs that already overlap at rest get `NoCollisionConstraint`s; the fist at the end of each forearm has its own invisible collider (`KD_Fist`), so a fist still can't go through your own chest. Hits are still found by queries in the `KD_Hit` group.
 - **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans into kicks, and the head counter-balances.
 - **Angle convention** (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
 - **Pose layers, in order:**
@@ -129,7 +131,7 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 
 - **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: damage = speed (capped 55) × part multiplier × 0.3 × 0.7, 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part on its own posed copy of the attacker (posed from the replicated aim).
 - **Damage = contact speed (studs/s) × body-part multiplier × 0.3**, only inside the move's active window; capped at 38 per hit; contacts under 6 studs/s are ignored.
-- Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms 0.5 · hands 0.45.
+- Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms (with the fist) 0.5. Strike speed is measured at the fist or the foot (the last 0.6 studs of the forearm or shin).
 - Fighters have **Consciousness 100**, not health. Hits drain it (head ×1.0, torso ×0.35, limbs ×0.15 of the damage); it comes back at 12/s after 2 s without a hit. Low consciousness weakens the body (see Balance). At 0 they are **knocked out**: the body goes limp and tumbles, then the player holds a direction to get up. Fighters are also knocked down when they **fall over** for real: a hard push, a sweep or a dazed stumble that the stepping legs can't catch.
 - Knockback: 1.1 studs/s per point of damage away from the attacker (×1.6 plus a pop-up on knockdown).
 - **Knockdowns score a point.** Get-up time comes from the style (1.5–2.2 s, −0.15 s per Quick Up point, minimum 0.8 s). On standing, consciousness = at least the get-up pool (60) and the fighter is invulnerable for 0.9 s (stops juggling).
@@ -139,7 +141,7 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 ### Guard, grabs and stamina
 
 - **Guard** raises the arms into the style's guard pose; hits on arms/hands lose 50–70% (style `guardReduction`). Guarding slows walking to 60% and cancels on attacking.
-- **Grabs** attach the grabber's right hand to the victim's upper torso with a ball socket (range = style grabRange + 1.5, must be in front, 15 stamina, 3 s cooldown). The grabber's client simulates both bodies so everyone sees the same throw. Hold time 2.6 s × grabStrength (+0.2 s per Iron Grip point). The victim breaks free by mashing 7 times or by hitting the grabbing arm. Attacking while holding = **throw** (22 × grabStrength damage, 55 studs/s launch). Grappler throws are called **Hip Throw**.
+- **Grabs** attach the grabber's right fist to the victim's upper torso with a ball socket (range = style grabRange + 1.5, must be in front, 15 stamina, 3 s cooldown). The grabber's client simulates both bodies so everyone sees the same throw. Hold time 2.6 s × grabStrength (+0.2 s per Iron Grip point). The victim breaks free by mashing 7 times or by hitting the grabbing arm. Attacking while holding = **throw** (22 × grabStrength damage, 55 studs/s launch). Grappler throws are called **Hip Throw**.
 - **Stamina 100**, regenerates 22/s after 0.6 s idle. Costs: moves `6 + 0.35 × power`, dodge 18, grab 15. Moves need at least half their cost. Below 25 stamina joints weaken (slower swings, easier to topple).
 - **Dodge:** 52 studs/s burst in the movement direction (backstep with no input), 0.6 s cooldown.
 
@@ -334,7 +336,7 @@ Build the feel first: each phase ends with a playtest gate.
 
 - **Physics feel varies with ping and frame rate.** Mitigation: tune joint smoothing in `Rig.luau`, the hit window slack and the speed cap after the 8-player test.
 - **Power budget tuning.** The cap (60) is set just above the strongest preset; watch the Community board for degenerate moves and tighten per-joint ranges first.
-- **Avatar variety.** Solved by design: every fighter uses the same body, so reach is equal; only the head, hats and colours come from the avatar.
+- **Avatar variety.** Solved by design: every fighter uses the same block body, so reach is equal; the head, hats, colours and classic clothes come from the avatar.
 - **Audio** (hit thuds, crowd, music) and **VFX polish** are not in the slice yet.
 - **Console** is supported in code but must be enabled in the experience settings after the content questionnaire.
 
@@ -342,7 +344,7 @@ Build the feel first: each phase ends with a playtest gate.
 
 | Area | State |
 |---|---|
-| Half Punch-style avatar bodies (classic blocky R15), procedural stance, walk, weighted turning, Half Sword-style mouse hands (IK), lock-on, run | Implemented |
+| Stretched R6 block bodies on R15 joints (no wrists or ankles) with the player's head, hats, colours and classic clothing, procedural stance, walk, weighted turning, Half Sword-style mouse hands (IK), lock-on, run | Implemented |
 | Active ragdoll: every limb simulated, driven by muscles (ball socket + AlignOrientation per joint), self-collision between a fighter's own limbs, hit reactions on the struck limb | Implemented, not yet playtested in Roblox |
 | Physical balance: lift force under the pelvis and chest, upright torque, capture-point stepping legs with leg IK, real falls that become knockdowns; consciousness (head hits) weakening the body | Implemented (build 13), not yet playtested in Roblox |
 | Half Punch-style limp knockdowns (slack muscles, joint limits, collisions, fling), collapse key (K) and hold-a-direction get-up (push-up / sit-up and rise, interruptible) | Implemented, not yet playtested in Roblox |

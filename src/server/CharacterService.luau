@@ -1,6 +1,6 @@
 --!strict
--- Spawns every player as their own avatar on the classic blocky R15 body (Body.luau): clothes,
--- face, hair, hats and colours carry over. The body is an active ragdoll (Ragdoll.luau): the
+-- Spawns every player on the stretched R6 block body (Body.luau) with their own avatar's head,
+-- face, hats, hair, colours and classic clothes. The body is an active ragdoll (Ragdoll.luau): the
 -- player's client simulates it and drives its muscles.
 
 local Players = game:GetService("Players")
@@ -47,17 +47,11 @@ function CharacterService.ApplyCosmetics(model: Model, player: Player)
 		return
 	end
 	local eq = d.cosmetics.equipped
-	-- wraps tint the hands
-	local wraps = eq.Wraps and Cosmetics.ById[eq.Wraps]
-	for _, name in { "LeftHand", "RightHand" } do
-		local hand = model:FindFirstChild(name)
-		if hand and hand:IsA("BasePart") then
-			if hand:GetAttribute("OriginalColor") == nil then
-				hand:SetAttribute("OriginalColor", hand.Color)
-			end
-			hand.Color = if wraps then wraps.color else hand:GetAttribute("OriginalColor") :: Color3
-			hand.Material = if wraps then Enum.Material.Fabric else Enum.Material.Plastic
-		end
+	-- wraps: a band of cloth around each fist
+	if model:GetAttribute("WrapsId") ~= (eq.Wraps or "") then
+		model:SetAttribute("WrapsId", eq.Wraps or "")
+		local wraps = eq.Wraps and Cosmetics.ById[eq.Wraps]
+		Body.SetWraps(model, if wraps then wraps.color else nil)
 	end
 	-- aura
 	local torso = model:FindFirstChild("UpperTorso")
@@ -105,13 +99,13 @@ buildPlayerModel = function(player: Player): Model
 		return model
 	end
 	local outfit = OUTFITS[(player.UserId % #OUTFITS) + 1]
-	return Body.Build({
-		name = player.Name,
-		skin = desc.LeftArmColor,
-		top = if desc.Shirt == 0 and desc.GraphicTShirt == 0 then desc.TorsoColor else outfit.top,
-		pants = if desc.Pants == 0 then desc.LeftLegColor else outfit.pants,
-		shoes = Color3.fromRGB(35, 35, 40),
-	})
+	local colors = Body.Colors(
+		desc.LeftArmColor,
+		if desc.Shirt == 0 and desc.GraphicTShirt == 0 then desc.TorsoColor else outfit.top,
+		if desc.Pants == 0 then desc.LeftLegColor else outfit.pants
+	)
+	colors.head = desc.HeadColor
+	return Body.Build({ name = player.Name, colors = colors })
 end
 
 local spawning: { [Player]: boolean } = {}
@@ -205,30 +199,10 @@ local function buildIconDummy()
 	end
 	local skin, top, pants = Color3.fromRGB(255, 214, 120), Color3.fromRGB(232, 72, 60), Color3.fromRGB(60, 96, 200)
 	local gloves = Color3.fromRGB(220, 40, 40)
-	local model = Body.FromDescription(Body.Plain(skin, top, pants), "KD_IconDummy")
-	if model then
-		-- big red boxing gloves
-		for _, side in { "Left", "Right" } do
-			local hand = model:FindFirstChild(`{side}Hand`)
-			local wrist = hand and hand:FindFirstChild(`{side}Wrist`)
-			if hand and hand:IsA("BasePart") and wrist and wrist:IsA("Motor6D") then
-				hand.Color = gloves
-				hand.Size *= 1.4
-				wrist.C1 = CFrame.new(wrist.C1.Position * 1.4) * wrist.C1.Rotation
-			end
-		end
-	else
-		model = Body.Build({
-			name = "KD_IconDummy",
-			skin = skin,
-			top = top,
-			pants = pants,
-			shoes = Color3.fromRGB(40, 40, 48),
-			hands = gloves,
-			handScale = 1.4,
-		})
-	end
-	local dummy = model :: Model
+	local colors = Body.Colors(skin, top, pants)
+	local dummy = Body.FromDescription(Body.Plain(skin, top, pants), "KD_IconDummy", colors)
+		or Body.Build({ name = "KD_IconDummy", colors = colors })
+	Body.SetWraps(dummy, gloves, 1.5) -- big red boxing gloves
 	dummy:PivotTo(CFrame.new(0, Body.RootHeight, 0))
 	for _, d in dummy:GetDescendants() do
 		if d:IsA("BasePart") then

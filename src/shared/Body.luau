@@ -1,13 +1,14 @@
 --!strict
--- Fighter bodies. Every fighter is the classic blocky Roblox figure on R15 joints: players keep
--- their own avatar's clothes, face, hair, hats and colours, but the body parts are forced to the
--- default blocky R15 body at classic proportions (no body packages, so no ridged hands or legs
--- and everyone has the same reach).
+-- Fighter bodies: a stretched-out R6 figure on R15 joints. Every fighter is built from plain
+-- blocks in R6's look (a 2-stud-wide torso, 1-stud-thick arms and legs, sharp edges) made taller
+-- (about 6.4 studs), split at every R15 joint except the wrists and ankles: head, chest, hips,
+-- upper and lower arms (the hand is the end of the forearm), upper and lower legs (the foot is the
+-- end of the shin). Players keep their own avatar's head, face, hats and hair, body colours and
+-- classic clothing (shirt, pants, T-shirt), painted onto the blocks the way R6 shows them.
 --
--- Roblox's Avatar Joint Upgrade gives avatar models AnimationConstraint joints; Motorize swaps
--- them for our own Motor6Ds, which Ragdoll.Setup then turns into ball sockets with muscles (an
--- active ragdoll: every limb is simulated, Rig.luau drives the muscles, Balance.luau keeps it on
--- its feet). Every limb collides with the world, other fighters and the fighter's own other limbs
+-- The joints are Motor6Ds that Ragdoll.Setup turns into ball sockets with muscles (an active
+-- ragdoll: every limb is simulated, Rig.luau drives the muscles, Balance.luau keeps it on its
+-- feet). Every limb collides with the world, other fighters and the fighter's own other limbs
 -- (KD_Body); the HumanoidRootPart is a weightless ghost riding the pelvis (KD_Ghost).
 
 local Players = game:GetService("Players")
@@ -19,71 +20,154 @@ Body.Group = "KD_Body" -- body parts: collide with the world, other fighters and
 Body.HitGroup = "KD_Hit" -- spatial queries that must find body parts use this group
 Body.RagGroup = "KD_Rag" -- (older builds' limp limbs; same rules as KD_Body)
 Body.ChipGroup = "KD_Chip" -- client-side hit debris: lands on the world, ignores fighters
-Body.GhostGroup = "KD_Ghost" -- collides with nothing (the HumanoidRootPart, accessory handles)
+Body.GhostGroup = "KD_Ghost" -- collides with nothing (the HumanoidRootPart, accessories, wraps)
 Body.ProbeGroup = "KD_Probe" -- queries that must see the world only (the balance's floor probe)
 
--- R15 joints: name, parent part, child part (the Motor6D lives in the child, as on R15)
+-- R15 joints without wrists and ankles: name, parent part, child part (the Motor6D lives in the
+-- child, as on R15)
 Body.Joints = {
 	{ "Root", "HumanoidRootPart", "LowerTorso" },
 	{ "Waist", "LowerTorso", "UpperTorso" },
 	{ "Neck", "UpperTorso", "Head" },
 	{ "RightShoulder", "UpperTorso", "RightUpperArm" },
 	{ "RightElbow", "RightUpperArm", "RightLowerArm" },
-	{ "RightWrist", "RightLowerArm", "RightHand" },
 	{ "LeftShoulder", "UpperTorso", "LeftUpperArm" },
 	{ "LeftElbow", "LeftUpperArm", "LeftLowerArm" },
-	{ "LeftWrist", "LeftLowerArm", "LeftHand" },
 	{ "RightHip", "LowerTorso", "RightUpperLeg" },
 	{ "RightKnee", "RightUpperLeg", "RightLowerLeg" },
-	{ "RightAnkle", "RightLowerLeg", "RightFoot" },
 	{ "LeftHip", "LowerTorso", "LeftUpperLeg" },
 	{ "LeftKnee", "LeftUpperLeg", "LeftLowerLeg" },
-	{ "LeftAnkle", "LeftLowerLeg", "LeftFoot" },
+}
+
+-- Proportions --------------------------------------------------------------------------------
+
+Body.RootHeight = 3 -- HumanoidRootPart centre above the ground (legs straight)
+Body.HipHeight = 2
+Body.Height = 6.4 -- soles to the top of the head, standing straight
+
+local TORSO_W, DEPTH = 2, 1 -- torso width, body depth
+local ARM, LEG = 1, 0.94 -- arm and leg thickness (a hair of space between the legs, so they don't rub)
+local UPPER_TORSO_H, LOWER_TORSO_H = 1.7, 0.7
+local UPPER_ARM_H, LOWER_ARM_H = 1.3, 1.3
+local UPPER_LEG_H, LOWER_LEG_H = 1.4, 1.4
+-- The shoulders turn about a point just inside the top of the arm and the hips about the top of
+-- the leg (as R15): that keeps a raised fist out of the chest and the legs out of each other.
+local SHOULDER_PIVOT = 0.15
+local HEAD = Vector3.new(1.2, 1.2, 1.2)
+local ROOT = Vector3.new(2, 2, 1)
+-- the pelvis centre above the soles with straight legs, and the HumanoidRootPart's offset from it
+local PELVIS_HEIGHT = UPPER_LEG_H + LOWER_LEG_H + LOWER_TORSO_H / 2
+local ROOT_TO_PELVIS = PELVIS_HEIGHT - Body.RootHeight
+
+Body.FistLength = 0.6 -- the striking end of a forearm (the fist) or a shin (the foot)
+Body.FistInset = 0.3 -- the fist's centre, this far up from the end of the forearm
+
+local SIZES: { [string]: Vector3 } = {
+	UpperTorso = Vector3.new(TORSO_W, UPPER_TORSO_H, DEPTH),
+	LowerTorso = Vector3.new(TORSO_W, LOWER_TORSO_H, DEPTH),
+	RightUpperArm = Vector3.new(ARM, UPPER_ARM_H, ARM),
+	RightLowerArm = Vector3.new(ARM, LOWER_ARM_H, ARM),
+	LeftUpperArm = Vector3.new(ARM, UPPER_ARM_H, ARM),
+	LeftLowerArm = Vector3.new(ARM, LOWER_ARM_H, ARM),
+	RightUpperLeg = Vector3.new(LEG, UPPER_LEG_H, DEPTH),
+	RightLowerLeg = Vector3.new(LEG, LOWER_LEG_H, DEPTH),
+	LeftUpperLeg = Vector3.new(LEG, UPPER_LEG_H, DEPTH),
+	LeftLowerLeg = Vector3.new(LEG, LOWER_LEG_H, DEPTH),
+}
+Body.Sizes = SIZES
+
+-- What strikes for each kind of attack (move `hand` / `striker`). Forearms and shins strike with
+-- their ends (Body.Tip).
+Body.Strikers = {
+	Left = { "LeftLowerArm" },
+	Right = { "RightLowerArm" },
+	Kick = { "RightLowerLeg" },
+	Head = { "Head" },
+	Torso = { "UpperTorso" },
+} :: { [string]: { string } }
+
+-- The striking end of a part, as a box: the fist of a forearm, the foot of a shin, otherwise the
+-- whole part.
+function Body.Tip(part: BasePart): (CFrame, Vector3)
+	local n = part.Name
+	if string.find(n, "LowerArm", 1, true) or string.find(n, "LowerLeg", 1, true) then
+		local s = part.Size
+		return part.CFrame * CFrame.new(0, -s.Y / 2 + Body.FistLength / 2, 0), Vector3.new(s.X, Body.FistLength, s.Z)
+	end
+	return part.CFrame, part.Size
+end
+
+-- Where the fist is on a forearm (part space).
+function Body.FistOffset(forearm: BasePart): CFrame
+	return CFrame.new(0, -forearm.Size.Y / 2 + Body.FistInset, 0)
+end
+
+-- Options ------------------------------------------------------------------------------------
+
+export type Colors = {
+	head: Color3,
+	upperTorso: Color3,
+	lowerTorso: Color3,
+	leftArm: Color3,
+	rightArm: Color3,
+	leftLeg: Color3,
+	rightLeg: Color3,
+}
+
+export type Clothing = {
+	shirt: string?, -- classic shirt template (image)
+	pants: string?, -- classic pants template (image)
+	graphic: string?, -- T-shirt image
 }
 
 export type Options = {
 	name: string,
-	skin: Color3,
-	top: Color3, -- shirt / tank top (UpperTorso)
-	pants: Color3, -- LowerTorso and legs
-	shoes: Color3,
-	hands: Color3?, -- defaults to skin (gloves for the icon dummy)
-	handScale: number?, -- bigger fists for the icon dummy
-	head: BasePart?, -- prepared head (e.g. the player's own, scaled); default is a block head
+	colors: Colors,
+	head: BasePart?, -- prepared head (the player's own); default is a classic head shape
 	face: string?, -- decal texture for the default head
+	clothing: Clothing?,
+	accessories: { Accessory }?,
 }
 
--- Fallback body built from plain parts (used only if the avatar body can't be created), in the
--- same classic blocky proportions: 5.2 studs tall, 2-stud torso, 1-stud-thick limbs.
-Body.RootHeight = 3 -- HumanoidRootPart centre above the ground when standing
-Body.HipHeight = 2
+-- Plain outfit colours: skin (head and arms), a top (chest) and trousers (hips and legs).
+function Body.Colors(skin: Color3, top: Color3, pants: Color3): Colors
+	return {
+		head = skin,
+		upperTorso = top,
+		lowerTorso = pants,
+		leftArm = skin,
+		rightArm = skin,
+		leftLeg = pants,
+		rightLeg = pants,
+	}
+end
 
-local ROOT = Vector3.new(2, 2, 1)
-local LOWER_TORSO = Vector3.new(2, 0.4, 1)
-local UPPER_TORSO = Vector3.new(2, 1.6, 1)
-local HEAD = Vector3.new(1.2, 1.2, 1.2)
-local UPPER_ARM = Vector3.new(1, 0.95, 1)
-local LOWER_ARM = Vector3.new(1, 0.75, 1)
-local HAND = Vector3.new(1, 0.3, 1)
-local UPPER_LEG = Vector3.new(1, 0.95, 1)
-local LOWER_LEG = Vector3.new(1, 0.8, 1)
-local FOOT = Vector3.new(1, 0.25, 1)
+-- Building -----------------------------------------------------------------------------------
 
-local HEAD_ATTACHMENTS = {
-	HatAttachment = function(size: Vector3)
-		return CFrame.new(0, size.Y / 2, 0)
-	end,
-	HairAttachment = function(size: Vector3)
-		return CFrame.new(0, size.Y / 2, 0)
-	end,
-	FaceFrontAttachment = function(size: Vector3)
-		return CFrame.new(0, 0, -size.Z / 2)
-	end,
-	FaceCenterAttachment = function(_size: Vector3)
-		return CFrame.identity
-	end,
+local HEAD_ATTACHMENTS: { [string]: CFrame } = {
+	HatAttachment = CFrame.new(0, HEAD.Y / 2, 0),
+	HairAttachment = CFrame.new(0, HEAD.Y / 2, 0),
+	FaceFrontAttachment = CFrame.new(0, 0, -HEAD.Z / 2),
+	FaceCenterAttachment = CFrame.identity,
 }
-Body.HeadAttachments = { "HatAttachment", "HairAttachment", "FaceFrontAttachment", "FaceCenterAttachment" }
+
+-- Accessory attachment points on the body (same names as R15, so avatar accessories fit).
+local BODY_ATTACHMENTS: { { any } } = {
+	{ "UpperTorso", "NeckAttachment", Vector3.new(0, UPPER_TORSO_H / 2, 0) },
+	{ "UpperTorso", "BodyFrontAttachment", Vector3.new(0, 0, -DEPTH / 2) },
+	{ "UpperTorso", "BodyBackAttachment", Vector3.new(0, 0, DEPTH / 2) },
+	{ "UpperTorso", "LeftCollarAttachment", Vector3.new(-TORSO_W / 2, UPPER_TORSO_H / 2, 0) },
+	{ "UpperTorso", "RightCollarAttachment", Vector3.new(TORSO_W / 2, UPPER_TORSO_H / 2, 0) },
+	{ "LowerTorso", "WaistCenterAttachment", Vector3.new(0, -LOWER_TORSO_H / 2 + 0.2, 0) },
+	{ "LowerTorso", "WaistFrontAttachment", Vector3.new(0, -LOWER_TORSO_H / 2 + 0.2, -DEPTH / 2) },
+	{ "LowerTorso", "WaistBackAttachment", Vector3.new(0, -LOWER_TORSO_H / 2 + 0.2, DEPTH / 2) },
+	{ "LeftUpperArm", "LeftShoulderAttachment", Vector3.new(0, UPPER_ARM_H / 2, 0) },
+	{ "RightUpperArm", "RightShoulderAttachment", Vector3.new(0, UPPER_ARM_H / 2, 0) },
+	{ "LeftLowerArm", "LeftGripAttachment", Vector3.new(0, -LOWER_ARM_H / 2, 0) },
+	{ "RightLowerArm", "RightGripAttachment", Vector3.new(0, -LOWER_ARM_H / 2, 0) },
+	{ "LeftLowerLeg", "LeftFootAttachment", Vector3.new(0, -LOWER_LEG_H / 2, 0) },
+	{ "RightLowerLeg", "RightFootAttachment", Vector3.new(0, -LOWER_LEG_H / 2, 0) },
+}
 
 local function part(model: Model, name: string, size: Vector3, color: Color3): Part
 	local p = Instance.new("Part")
@@ -114,67 +198,117 @@ local function v(x: number, y: number, z: number): CFrame
 	return CFrame.new(x, y, z)
 end
 
+-- The classic rounded head (an R6 head mesh on a head-sized part).
+local function classicHead(model: Model, color: Color3, face: string?): BasePart
+	local h = part(model, "Head", HEAD, color)
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Head
+	mesh.Scale = HEAD
+	mesh.Parent = h
+	local decal = Instance.new("Decal")
+	decal.Name = "face"
+	decal.Face = Enum.NormalId.Front
+	decal.Texture = face or "rbxasset://textures/face.png"
+	decal.Parent = h
+	for name, cf in HEAD_ATTACHMENTS do
+		local a = Instance.new("Attachment")
+		a.Name = name
+		a.CFrame = cf
+		a.Parent = h
+	end
+	return h
+end
+
+-- Fits an avatar accessory onto the body by its attachment (the same names as R15). Layered
+-- (3D) clothing can't fit blocks and is dropped, as are accessories with nowhere to go.
+local function attachAccessory(model: Model, acc: Accessory)
+	local handle = acc:FindFirstChild("Handle")
+	if not (handle and handle:IsA("BasePart")) or handle:FindFirstChildOfClass("WrapLayer") then
+		acc:Destroy()
+		return
+	end
+	for _, d in handle:GetChildren() do
+		if d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("RigidConstraint") then
+			d:Destroy()
+		end
+	end
+	for _, a in handle:GetChildren() do
+		if not a:IsA("Attachment") then
+			continue
+		end
+		for _, p in model:GetChildren() do
+			local target = if p:IsA("BasePart") then p:FindFirstChild(a.Name) else nil
+			if target and target:IsA("Attachment") then
+				local w = Instance.new("Weld")
+				w.Name = "AccessoryWeld"
+				w.Part0 = handle
+				w.Part1 = p :: BasePart
+				w.C0 = a.CFrame
+				w.C1 = target.CFrame
+				w.Parent = handle
+				handle.Anchored = false
+				handle.CFrame = (p :: BasePart).CFrame * target.CFrame * a.CFrame:Inverse()
+				acc.Parent = model
+				return
+			end
+		end
+	end
+	acc:Destroy()
+end
+
 function Body.Build(o: Options): Model
 	local model = Instance.new("Model")
 	model.Name = o.name
+	local c = o.colors
 
-	local root = part(model, "HumanoidRootPart", ROOT, o.top)
+	local root = part(model, "HumanoidRootPart", ROOT, c.upperTorso)
 	root.Transparency = 1
-	root.CanCollide = true
-	root.Massless = false
 	model.PrimaryPart = root
 
-	local lower = part(model, "LowerTorso", LOWER_TORSO, o.pants)
-	local upper = part(model, "UpperTorso", UPPER_TORSO, o.top)
+	local lower = part(model, "LowerTorso", SIZES.LowerTorso, c.lowerTorso)
+	local upper = part(model, "UpperTorso", SIZES.UpperTorso, c.upperTorso)
 
 	local head: BasePart
 	if o.head then
 		head = o.head
 		head.Name = "Head"
 		head.Anchored = false
-		head.CanCollide = false
-		head.CanTouch = false
-		head.Massless = true
 		head.Parent = model
 	else
-		local h = part(model, "Head", HEAD, o.skin)
-		local face = Instance.new("Decal")
-		face.Name = "face"
-		face.Face = Enum.NormalId.Front
-		face.Texture = o.face or "rbxasset://textures/face.png"
-		face.Parent = h
-		for _, name in Body.HeadAttachments do
-			local a = Instance.new("Attachment")
-			a.Name = name
-			a.CFrame = HEAD_ATTACHMENTS[name](HEAD)
-			a.Parent = h
-		end
-		head = h
+		head = classicHead(model, c.head, o.face)
 	end
+	-- the neck sits on the shoulders' top (an avatar head says where its neck is)
+	local neckAtt = head:FindFirstChild("NeckRigAttachment")
+	local neckC1 = if neckAtt and neckAtt:IsA("Attachment") then CFrame.new(neckAtt.Position) else v(0, -head.Size.Y / 2, 0)
 
-	local handScale = o.handScale or 1
-	local handSize = HAND * handScale
-	local handColor = o.hands or o.skin
 	for _, side in { "Right", "Left" } do
 		local sx = if side == "Right" then 1 else -1
-		-- arms hang beside the torso, top flush with the shoulders; pivot near the top
-		local ua = part(model, `{side}UpperArm`, UPPER_ARM, o.skin)
-		local la = part(model, `{side}LowerArm`, LOWER_ARM, o.skin)
-		local hand = part(model, `{side}Hand`, handSize, handColor)
-		motor(`{side}Shoulder`, upper, ua, v(1.5 * sx, 0.45, 0), v(0, 0.125, 0))
-		motor(`{side}Elbow`, ua, la, v(0, -0.475, 0), v(0, 0.375, 0))
-		motor(`{side}Wrist`, la, hand, v(0, -0.375, 0), v(0, handSize.Y / 2, 0))
-
-		local ul = part(model, `{side}UpperLeg`, UPPER_LEG, o.pants)
-		local ll = part(model, `{side}LowerLeg`, LOWER_LEG, o.pants)
-		local foot = part(model, `{side}Foot`, FOOT, o.shoes)
-		motor(`{side}Hip`, lower, ul, v(0.5 * sx, -0.2, 0), v(0, 0.475, 0))
-		motor(`{side}Knee`, ul, ll, v(0, -0.475, 0), v(0, 0.4, 0))
-		motor(`{side}Ankle`, ll, foot, v(0, -0.4, 0), v(0, 0.125, 0))
+		local armColor = if side == "Right" then c.rightArm else c.leftArm
+		local legColor = if side == "Right" then c.rightLeg else c.leftLeg
+		-- arms hang beside the chest, tops flush with the shoulders
+		local ua = part(model, `{side}UpperArm`, SIZES[`{side}UpperArm`], armColor)
+		local la = part(model, `{side}LowerArm`, SIZES[`{side}LowerArm`], armColor)
+		motor(`{side}Shoulder`, upper, ua, v((TORSO_W + ARM) / 2 * sx, UPPER_TORSO_H / 2 - SHOULDER_PIVOT, 0), v(0, UPPER_ARM_H / 2 - SHOULDER_PIVOT, 0))
+		motor(`{side}Elbow`, ua, la, v(0, -UPPER_ARM_H / 2, 0), v(0, LOWER_ARM_H / 2, 0))
+		-- legs under the hips, side by side
+		local ul = part(model, `{side}UpperLeg`, SIZES[`{side}UpperLeg`], legColor)
+		local ll = part(model, `{side}LowerLeg`, SIZES[`{side}LowerLeg`], legColor)
+		motor(`{side}Hip`, lower, ul, v(TORSO_W / 4 * sx, -LOWER_TORSO_H / 2, 0), v(0, UPPER_LEG_H / 2, 0))
+		motor(`{side}Knee`, ul, ll, v(0, -UPPER_LEG_H / 2, 0), v(0, LOWER_LEG_H / 2, 0))
 	end
-	motor("Root", root, lower, v(0, -0.8, 0), CFrame.identity)
-	motor("Waist", lower, upper, v(0, 0.2, 0), v(0, -0.8, 0))
-	motor("Neck", upper, head, v(0, 0.8, 0), v(0, -head.Size.Y / 2, 0))
+	motor("Root", root, lower, v(0, ROOT_TO_PELVIS, 0), CFrame.identity)
+	motor("Waist", lower, upper, v(0, LOWER_TORSO_H / 2, 0), v(0, -UPPER_TORSO_H / 2, 0))
+	motor("Neck", upper, head, v(0, UPPER_TORSO_H / 2, 0), neckC1)
+
+	for _, a in BODY_ATTACHMENTS do
+		local p = model:FindFirstChild(a[1])
+		if p then
+			local att = Instance.new("Attachment")
+			att.Name = a[2]
+			att.Position = a[3]
+			att.Parent = p
+		end
+	end
 
 	-- place every part at its rest position (Motor6Ds would do this once simulated, but
 	-- viewport copies and PivotTo need sensible CFrames straight away)
@@ -199,6 +333,14 @@ function Body.Build(o: Options): Model
 		end
 	end
 
+	if o.clothing then
+		Body.Dress(model, o.clothing)
+	end
+	local accessories: { Accessory } = o.accessories or {}
+	for _, acc in accessories do
+		attachAccessory(model, acc)
+	end
+
 	local humanoid = Instance.new("Humanoid")
 	humanoid.RigType = Enum.HumanoidRigType.R15
 	humanoid.HipHeight = Body.HipHeight
@@ -209,6 +351,178 @@ function Body.Build(o: Options): Model
 	Body.Prepare(model)
 	return model
 end
+
+-- Clothing -----------------------------------------------------------------------------------
+-- Classic clothing templates (585 x 559) painted onto the blocks the way R6 shows them: each face
+-- of the torso, arms and legs shows its square of the template, split between the two parts of
+-- a limb at the joint. Pants go on first, the shirt over them, a T-shirt on the chest last.
+
+local TEMPLATE = Vector2.new(585, 559)
+type Rect = { number } -- x, y, w, h in template pixels
+
+local TORSO_RECTS: { [string]: Rect } = {
+	Top = { 231, 8, 128, 64 },
+	Front = { 231, 74, 128, 128 },
+	Bottom = { 231, 204, 128, 64 },
+	Right = { 165, 74, 64, 128 },
+	Left = { 361, 74, 64, 128 },
+	Back = { 427, 74, 128, 128 },
+}
+local LIMB_RECTS: { [string]: { [string]: Rect } } = {
+	Right = {
+		Top = { 217, 289, 64, 64 },
+		Bottom = { 217, 485, 64, 64 },
+		Left = { 19, 355, 64, 128 },
+		Back = { 85, 355, 64, 128 },
+		Right = { 151, 355, 64, 128 },
+		Front = { 217, 355, 64, 128 },
+	},
+	Left = {
+		Top = { 308, 289, 64, 64 },
+		Bottom = { 308, 485, 64, 64 },
+		Front = { 308, 355, 64, 128 },
+		Left = { 374, 355, 64, 128 },
+		Back = { 440, 355, 64, 128 },
+		Right = { 506, 355, 64, 128 },
+	},
+}
+local SIDE_FACES = { "Front", "Back", "Left", "Right" }
+
+type Layer = { image: string, rects: { [string]: Rect }, sheet: Vector2 }
+
+local function faceGui(p: BasePart, face: string): SurfaceGui
+	local name = `KD_Cloth{face}`
+	local g = p:FindFirstChild(name)
+	if g and g:IsA("SurfaceGui") then
+		return g
+	end
+	local s = Instance.new("SurfaceGui")
+	s.Name = name
+	s.Face = (Enum.NormalId :: any)[face]
+	s.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	s.PixelsPerStud = 48
+	s.LightInfluence = 1
+	s.ClipsDescendants = true
+	s.Parent = p
+	return s
+end
+
+-- Shows rows v0..v1 (0 = top, 1 = bottom) of a rectangle of an image across the whole face.
+local function crop(g: SurfaceGui, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
+	local x, w, h = r[1], r[3], r[4] * (v1 - v0)
+	local top = r[2] + r[4] * v0
+	local img = Instance.new("ImageLabel")
+	img.Name = "Layer"
+	img.BackgroundTransparency = 1
+	img.BorderSizePixel = 0
+	img.Image = image
+	img.Size = UDim2.fromScale(sheet.X / w, sheet.Y / h)
+	img.Position = UDim2.fromScale(-x / w, -top / h)
+	img.ZIndex = z
+	img.Parent = g
+end
+
+-- Paints one body region (torso, an arm or a leg) split over its two parts: the upper part shows
+-- the top `split` of each side and the region's top, the lower part the rest and its bottom.
+local function paintRegion(upperPart: BasePart?, lowerPart: BasePart?, split: number, layers: { Layer }, showTop: boolean, showBottom: boolean)
+	for z, layer in layers do
+		for _, face in SIDE_FACES do
+			local r = layer.rects[face]
+			if r then
+				if upperPart then
+					crop(faceGui(upperPart, face), layer.image, layer.sheet, r, 0, split, z)
+				end
+				if lowerPart then
+					crop(faceGui(lowerPart, face), layer.image, layer.sheet, r, split, 1, z)
+				end
+			end
+		end
+		if showTop and upperPart and layer.rects.Top then
+			crop(faceGui(upperPart, "Top"), layer.image, layer.sheet, layer.rects.Top, 0, 1, z)
+		end
+		if showBottom and lowerPart and layer.rects.Bottom then
+			crop(faceGui(lowerPart, "Bottom"), layer.image, layer.sheet, layer.rects.Bottom, 0, 1, z)
+		end
+	end
+end
+
+local function child(model: Model, name: string): BasePart?
+	local p = model:FindFirstChild(name)
+	return if p and p:IsA("BasePart") then p else nil
+end
+
+-- Paints classic clothing onto a body built by Body.Build.
+function Body.Dress(model: Model, clothing: Clothing)
+	local upper, lower = child(model, "UpperTorso"), child(model, "LowerTorso")
+	local torsoSplit = if upper and lower then upper.Size.Y / (upper.Size.Y + lower.Size.Y) else 0.7
+	local torso: { Layer } = {}
+	if clothing.pants and clothing.pants ~= "" then
+		table.insert(torso, { image = clothing.pants, rects = TORSO_RECTS, sheet = TEMPLATE })
+	end
+	if clothing.shirt and clothing.shirt ~= "" then
+		table.insert(torso, { image = clothing.shirt, rects = TORSO_RECTS, sheet = TEMPLATE })
+	end
+	if clothing.graphic and clothing.graphic ~= "" then
+		-- a T-shirt covers the chest's front, like R6
+		table.insert(torso, { image = clothing.graphic, rects = { Front = { 0, 0, 1, 1 } }, sheet = Vector2.new(1, 1) })
+	end
+	if #torso > 0 then
+		paintRegion(upper, lower, torsoSplit, torso, true, false)
+	end
+	for _, side in { "Right", "Left" } do
+		if clothing.shirt and clothing.shirt ~= "" then
+			local ua, la = child(model, `{side}UpperArm`), child(model, `{side}LowerArm`)
+			local split = if ua and la then ua.Size.Y / (ua.Size.Y + la.Size.Y) else 0.5
+			paintRegion(ua, la, split, { { image = clothing.shirt, rects = LIMB_RECTS[side], sheet = TEMPLATE } }, true, true)
+		end
+		if clothing.pants and clothing.pants ~= "" then
+			local ul, ll = child(model, `{side}UpperLeg`), child(model, `{side}LowerLeg`)
+			local split = if ul and ll then ul.Size.Y / (ul.Size.Y + ll.Size.Y) else 0.5
+			paintRegion(ul, ll, split, { { image = clothing.pants, rects = LIMB_RECTS[side], sheet = TEMPLATE } }, false, true)
+		end
+	end
+end
+
+-- Hand wraps (a cosmetic) and the icon dummy's boxing gloves: a band around each fist. `color`
+-- nil takes them off.
+function Body.SetWraps(model: Model, color: Color3?, scale: number?)
+	for _, side in { "Left", "Right" } do
+		local arm = child(model, `{side}LowerArm`)
+		if not arm then
+			continue
+		end
+		local old = arm:FindFirstChild("KD_Wrap")
+		if old then
+			old:Destroy()
+		end
+		if not color then
+			continue
+		end
+		local k = scale or 1
+		local grow = 0.08 + (k - 1) * 0.8
+		local band = Instance.new("Part")
+		band.Name = "KD_Wrap"
+		band.Size = Vector3.new(arm.Size.X + grow, Body.FistLength * k, arm.Size.Z + grow)
+		band.Color = color
+		band.Material = Enum.Material.Fabric
+		band.CanCollide = false
+		band.CanQuery = false
+		band.CanTouch = false
+		band.Massless = true
+		band.CollisionGroup = Body.GhostGroup
+		local offset = CFrame.new(0, -arm.Size.Y / 2 + band.Size.Y / 2 - 0.02 - (k - 1) * 0.3, 0)
+		band.CFrame = arm.CFrame * offset
+		local w = Instance.new("Weld")
+		w.Name = "KD_WrapWeld"
+		w.Part0 = arm
+		w.Part1 = band
+		w.C0 = offset
+		w.Parent = band
+		band.Parent = arm
+	end
+end
+
+-- Collisions ---------------------------------------------------------------------------------
 
 -- Server only. Body parts collide with the world, with other fighters and with their own other
 -- limbs (Ragdoll.Setup adds NoCollisionConstraints between joint neighbours). Queries in KD_Hit
@@ -260,7 +574,7 @@ function Body.Prepare(model: Model)
 				d.Massless = true
 				d.CollisionGroup = Body.Group
 				if d.Parent ~= model then
-					d.CanQuery = false -- accessory handles: never hit targets, never collide
+					d.CanQuery = false -- accessory handles, wraps: never hit targets, never collide
 					d.CollisionGroup = Body.GhostGroup
 				end
 			end
@@ -268,47 +582,10 @@ function Body.Prepare(model: Model)
 	end
 end
 
--- Replaces the avatar's joints (AnimationConstraints from the Avatar Joint Upgrade, or old
--- Motor6Ds) with fresh Motor6Ds built from the R15 rig attachments. Returns how many it made.
-function Body.Motorize(model: Model): number
-	local made = 0
-	for _, j in Body.Joints do
-		local name, p0Name, p1Name = j[1], j[2], j[3]
-		local p0 = model:FindFirstChild(p0Name)
-		local p1 = model:FindFirstChild(p1Name)
-		if not (p0 and p0:IsA("BasePart") and p1 and p1:IsA("BasePart")) then
-			continue
-		end
-		local a0 = p0:FindFirstChild(`{name}RigAttachment`)
-		local a1 = p1:FindFirstChild(`{name}RigAttachment`)
-		local c0, c1
-		if a0 and a0:IsA("Attachment") and a1 and a1:IsA("Attachment") then
-			c0, c1 = a0.CFrame, a1.CFrame
-		else
-			-- no rig attachments: keep the offset the parts already have
-			c0, c1 = p0.CFrame:ToObjectSpace(p1.CFrame), CFrame.identity
-		end
-		for _, d in p1:GetChildren() do
-			if d.Name == name and (d:IsA("JointInstance") or d:IsA("Constraint")) then
-				d:Destroy()
-			end
-		end
-		motor(name, p0, p1, c0, c1)
-		made += 1
-	end
-	-- anything left over from the physics joint rig (ball sockets, stray animation constraints)
-	for _, d in model:GetDescendants() do
-		if d:IsA("AnimationConstraint") or d:IsA("BallSocketConstraint") or d:IsA("HingeConstraint") then
-			if not d:FindFirstAncestorOfClass("Accessory") then
-				d:Destroy()
-			end
-		end
-	end
-	return made
-end
+-- Avatars ------------------------------------------------------------------------------------
 
--- Forces the classic blocky body on a description: default R15 body parts and head, classic
--- proportions at standard size. Clothing, face, accessories and colours are kept.
+-- Forces the classic head and standard scale on a description (the body itself is always our
+-- block body). Clothing, face, accessories and colours are kept.
 function Body.Classic(desc: HumanoidDescription)
 	desc.Head = 0
 	desc.Torso = 0
@@ -332,36 +609,66 @@ function Body.Classic(desc: HumanoidDescription)
 	end
 end
 
--- Builds a fighter from a HumanoidDescription (forced to the classic body). Returns nil if
--- Roblox can't build it right now; callers fall back to Body.Build.
-function Body.FromDescription(desc: HumanoidDescription, name: string): Model?
+-- Builds a fighter from a HumanoidDescription: Roblox builds the avatar, and its head (with face,
+-- hats and hair), accessories, body colours and classic clothing go onto our block body.
+-- `colors` overrides the description's body colours (bots). Returns nil if Roblox can't build
+-- the avatar right now; callers fall back to Body.Build.
+function Body.FromDescription(desc: HumanoidDescription, name: string, colors: Colors?): Model?
 	Body.Classic(desc)
 	local ok, result = pcall(function()
 		return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
 	end)
 	if not ok or not result then
-		warn("[Knuckledust] couldn't build avatar body:", result)
+		warn("[Knuckledust] couldn't build avatar:", result)
 		return nil
 	end
-	local model = result :: Model
-	model.Name = name
-	for _, d in model:GetDescendants() do
-		if d:IsA("BaseScript") or d:IsA("Animator") then
-			d:Destroy() -- Animate would play animation tracks over our transforms
+	local avatar = result :: Model
+	local head = avatar:FindFirstChild("Head")
+	if not (head and head:IsA("BasePart")) then
+		avatar:Destroy()
+		return nil
+	end
+	local function template(class: string, prop: string): string?
+		local c = avatar:FindFirstChildOfClass(class)
+		local value = c and (c :: any)[prop]
+		return if type(value) == "string" and value ~= "" then value else nil
+	end
+	local clothing: Clothing = {
+		shirt = template("Shirt", "ShirtTemplate"),
+		pants = template("Pants", "PantsTemplate"),
+		graphic = template("ShirtGraphic", "Graphic"),
+	}
+	local accessories: { Accessory } = {}
+	for _, c in avatar:GetChildren() do
+		if c:IsA("Accessory") then
+			c.Parent = nil
+			table.insert(accessories, c)
 		end
 	end
-	if Body.Motorize(model) < #Body.Joints then
-		warn("[Knuckledust] avatar body is missing joints; using the block body")
-		model:Destroy()
-		return nil
+	head.Parent = nil
+	for _, d in head:GetDescendants() do
+		-- joints and rig pieces that tied it to the avatar's torso
+		if d:IsA("JointInstance") or d:IsA("Constraint") or d:IsA("WrapTarget") or d:IsA("Script") or d:IsA("LocalScript") then
+			d:Destroy()
+		end
 	end
-	local humanoid = model:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		humanoid.AutomaticScalingEnabled = false
-		humanoid.RequiresNeck = false
-		humanoid.BreakJointsOnDeath = false
-	end
-	Body.Prepare(model)
+	head.Color = if colors then colors.head else desc.HeadColor
+	local model = Body.Build({
+		name = name,
+		colors = colors or {
+			head = desc.HeadColor,
+			upperTorso = desc.TorsoColor,
+			lowerTorso = desc.TorsoColor,
+			leftArm = desc.LeftArmColor,
+			rightArm = desc.RightArmColor,
+			leftLeg = desc.LeftLegColor,
+			rightLeg = desc.RightLegColor,
+		},
+		head = head,
+		clothing = clothing,
+		accessories = accessories,
+	})
+	avatar:Destroy()
 	return model
 end
 

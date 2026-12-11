@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 13 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 14 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -109,22 +109,16 @@ Config.PartMultipliers = {
 	RightUpperLeg = 0.8,
 	LeftLowerLeg = 0.9,
 	RightLowerLeg = 0.9,
-	LeftFoot = 0.9,
-	RightFoot = 0.9,
 	LeftUpperArm = 0.55,
 	RightUpperArm = 0.55,
-	LeftLowerArm = 0.5,
+	LeftLowerArm = 0.5, -- (forearm and fist: there is no separate hand)
 	RightLowerArm = 0.5,
-	LeftHand = 0.45,
-	RightHand = 0.45,
 } :: { [string]: number }
 Config.ArmParts = {
 	LeftUpperArm = true,
 	RightUpperArm = true,
 	LeftLowerArm = true,
 	RightLowerArm = true,
-	LeftHand = true,
-	RightHand = true,
 } :: { [string]: boolean }
 Config.KnockbackPerDamage = 1.1 -- studs/s of knockback per point of damage
 

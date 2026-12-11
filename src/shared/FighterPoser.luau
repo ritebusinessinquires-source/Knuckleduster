@@ -40,16 +40,17 @@ export type State = {
 }
 
 -- Classic blocky R15 measurements, used until a rig reports its own.
+-- (the block body's measurements, as Rig.DefaultInfo)
 FighterPoser.DefaultBody = {
-	lieDrop = 1.65,
-	shoulders = { Right = Vector3.new(1.5, 0.65, 0), Left = Vector3.new(-1.5, 0.65, 0) },
-	l1 = 0.6,
-	l2 = 0.9,
-	hips = { Right = Vector3.new(0.5, -0.2, 0), Left = Vector3.new(-0.5, -0.2, 0) },
-	thigh = 0.95,
-	shin = 0.8,
-	ankleDrop = 0.25,
-	standHeight = 2.2,
+	lieDrop = 2.65,
+	shoulders = { Right = Vector3.new(1.5, 2.05, 0), Left = Vector3.new(-1.5, 2.05, 0) },
+	l1 = 1.15,
+	l2 = 1.0,
+	hips = { Right = Vector3.new(0.5, -0.35, 0), Left = Vector3.new(-0.5, -0.35, 0) },
+	thigh = 1.4,
+	shin = 1.4,
+	ankleDrop = 0.05,
+	standHeight = 3.2,
 } :: BodyInfo
 
 function FighterPoser.NewState(style: Style, body: BodyInfo?): State

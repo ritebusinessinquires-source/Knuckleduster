@@ -9,11 +9,11 @@ export type BodyInfo = {
 	lieDrop: number, -- how far the pelvis drops from standing to lying on its back on the floor
 	shoulders: { [string]: Vector3 }, -- "Left"/"Right" shoulder pivots in HumanoidRootPart space
 	l1: number, -- shoulder to elbow
-	l2: number, -- elbow to the centre of the hand
+	l2: number, -- elbow to the fist (the end of the forearm)
 	hips: { [string]: Vector3 }, -- "Left"/"Right" hip pivots in LowerTorso space
 	thigh: number, -- hip to knee
-	shin: number, -- knee to ankle
-	ankleDrop: number, -- ankle pivot to the sole of the foot
+	shin: number, -- knee to the sole (no ankle: the foot is the end of the shin)
+	ankleDrop: number, -- how far above the floor the stepping legs aim the sole
 	standHeight: number, -- pelvis (LowerTorso centre) above the floor, legs straight
 }
 

@@ -194,7 +194,7 @@ function CameraController.Start()
 			end
 		end
 		local rot = CFrame.Angles(0, math.rad(yaw), 0) * CFrame.Angles(math.rad(pitch), 0, 0)
-		local pivot = focus.Position + Vector3.new(0, 2.2, 0)
+		local pivot = focus.Position + Vector3.new(0, 2.8, 0) -- (about the head of the 6.4-stud body)
 		local shoulder = rot * Vector3.new(1.8, 0.6, 0)
 		local desired = pivot + shoulder + rot * Vector3.new(0, 0, distance)
 		local char = player.Character

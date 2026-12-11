@@ -178,17 +178,17 @@ local function clampExtra(v: Vector3): Vector3
 	)
 end
 
--- Classic blocky R15 measurements, used for anything a rig doesn't report.
+-- The block body's measurements (Body.luau), used for anything a rig doesn't report.
 Rig.DefaultInfo = {
-	lieDrop = 1.65,
-	shoulders = { Right = Vector3.new(1.5, 0.65, 0), Left = Vector3.new(-1.5, 0.65, 0) },
-	l1 = 0.6,
-	l2 = 0.9,
-	hips = { Right = Vector3.new(0.5, -0.2, 0), Left = Vector3.new(-0.5, -0.2, 0) },
-	thigh = 0.95,
-	shin = 0.8,
-	ankleDrop = 0.25,
-	standHeight = 2.2,
+	lieDrop = 2.65,
+	shoulders = { Right = Vector3.new(1.5, 2.05, 0), Left = Vector3.new(-1.5, 2.05, 0) },
+	l1 = 1.15,
+	l2 = 1.0,
+	hips = { Right = Vector3.new(0.5, -0.35, 0), Left = Vector3.new(-0.5, -0.35, 0) },
+	thigh = 1.4,
+	shin = 1.4,
+	ankleDrop = 0.05,
+	standHeight = 3.2,
 } :: BodyInfo
 
 -- Reads the measurements procedural animation and balance need from the rig's joints at rest.
@@ -211,18 +211,18 @@ function Rig.Measure(character: Model, _humanoid: Humanoid?): BodyInfo
 	if not (lower and lower:IsA("BasePart") and rootJ) then
 		return info
 	end
-	-- legs: hip pivots, bone lengths, and how tall the pelvis stands on straight legs
+	-- legs: hip pivots, bone lengths (the shin runs from the knee to the sole: no ankle), and how
+	-- tall the pelvis stands on straight legs
 	for _, side in { "Right", "Left" } do
 		local hip = childMotor(character, `{side}UpperLeg`, `{side}Hip`)
 		local knee = childMotor(character, `{side}LowerLeg`, `{side}Knee`)
-		local ankle = childMotor(character, `{side}Foot`, `{side}Ankle`)
-		local foot = character:FindFirstChild(`{side}Foot`)
-		if hip and knee and ankle and foot and foot:IsA("BasePart") then
+		local shin = character:FindFirstChild(`{side}LowerLeg`)
+		if hip and knee and shin and shin:IsA("BasePart") then
 			info.hips[side] = hip.C0.Position
 			if side == "Right" then
 				info.thigh = math.max(0.3, (knee.C0.Position - hip.C1.Position).Magnitude)
-				info.shin = math.max(0.3, (ankle.C0.Position - knee.C1.Position).Magnitude)
-				info.ankleDrop = math.max(0.05, ankle.C1.Position.Y + foot.Size.Y / 2)
+				info.shin = math.max(0.3, (Vector3.new(0, -shin.Size.Y / 2, 0) - knee.C1.Position).Magnitude)
+				info.ankleDrop = d.ankleDrop
 				info.standHeight = -hip.C0.Position.Y + info.thigh + info.shin + info.ankleDrop
 			end
 		end
@@ -237,12 +237,13 @@ function Rig.Measure(character: Model, _humanoid: Humanoid?): BodyInfo
 	for _, side in { "Right", "Left" } do
 		local sh = childMotor(character, `{side}UpperArm`, `{side}Shoulder`)
 		local el = childMotor(character, `{side}LowerArm`, `{side}Elbow`)
-		local wr = childMotor(character, `{side}Hand`, `{side}Wrist`)
-		if sh and el and wr then
+		local forearm = character:FindFirstChild(`{side}LowerArm`)
+		if sh and el and forearm and forearm:IsA("BasePart") then
 			info.shoulders[side] = (upperCf * sh.C0).Position
 			if side == "Right" then
 				info.l1 = math.max(0.2, (el.C0.Position - sh.C1.Position).Magnitude)
-				info.l2 = math.max(0.2, (wr.C0.Position - el.C1.Position).Magnitude + wr.C1.Position.Magnitude)
+				-- elbow to the fist (the end of the forearm: no wrist)
+				info.l2 = math.max(0.2, (Body.FistOffset(forearm).Position - el.C1.Position).Magnitude)
 			end
 		end
 	end
@@ -343,13 +344,14 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 	-- Speed of a part from its movement since the last call (works the same for parts this
 	-- machine simulates and parts whose positions arrive over the network).
 	local tracked: { [BasePart]: { pos: Vector3, t: number } } = {}
+	-- how fast a part's striking end (Body.Tip: the fist, the foot) is moving
 	function driver.PartSpeed(_self: Driver, part: BasePart): number
 		local t = os.clock()
-		local pos = part.Position
+		local pos = (Body.Tip(part)).Position
 		local prev = tracked[part]
 		tracked[part] = { pos = pos, t = t }
 		if not prev or t - prev.t <= 1e-4 or t - prev.t > 0.2 then
-			return part.AssemblyLinearVelocity.Magnitude
+			return part:GetVelocityAtPosition(pos).Magnitude
 		end
 		return (pos - prev.pos).Magnitude / (t - prev.t)
 	end

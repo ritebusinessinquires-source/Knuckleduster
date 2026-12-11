@@ -16,6 +16,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Balance = require(Shared.Balance)
+local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
@@ -430,14 +431,6 @@ end
 
 -- Hit detection ---------------------------------------------------------------------------
 
-local STRIKERS = {
-	Left = { "LeftHand", "LeftLowerArm" },
-	Right = { "RightHand", "RightLowerArm" },
-	Kick = { "RightFoot", "RightLowerLeg" },
-	Head = { "Head" },
-	Torso = { "UpperTorso" },
-}
-
 local overlap = OverlapParams.new()
 overlap.FilterType = Enum.RaycastFilterType.Exclude
 overlap.CollisionGroup = "KD_Hit" -- body parts sit in KD_Body, which only KD_Hit queries see
@@ -448,7 +441,7 @@ local function detectHits(cur: Current, live: boolean)
 		return
 	end
 	overlap.FilterDescendantsInstances = { char }
-	local names = STRIKERS[cur.move.striker or cur.move.hand]
+	local names = Body.Strikers[cur.move.striker or cur.move.hand] or Body.Strikers.Right
 	for _, name in names do
 		local striker = char:FindFirstChild(name)
 		if not striker or not striker:IsA("BasePart") then
@@ -461,10 +454,11 @@ local function detectHits(cur: Current, live: boolean)
 		end
 		local touched: { [Model]: BasePart } = {}
 		local bestDist: { [Model]: number } = {}
+		local tip = (Body.Tip(striker)).Position -- (the fist or foot: the part it lands on is the one nearest it)
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
 			if m and m:GetAttribute("KD_Fighter") and not cur.hits[m] and Config.PartMultipliers[p.Name] then
-				local d = (p.Position - striker.Position).Magnitude
+				local d = (p.Position - tip).Magnitude
 				if not bestDist[m] or d < bestDist[m] then
 					touched[m] = p
 					bestDist[m] = d
@@ -478,7 +472,7 @@ local function detectHits(cur: Current, live: boolean)
 	end
 end
 
-local HAND_PARTS = { Left = { "LeftHand", "LeftLowerArm" }, Right = { "RightHand", "RightLowerArm" } }
+local HAND_PARTS = { Left = Body.Strikers.Left, Right = Body.Strikers.Right }
 
 local function detectHandHits(hand: string)
 	local d = driver

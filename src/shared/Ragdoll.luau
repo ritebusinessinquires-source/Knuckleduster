@@ -12,7 +12,8 @@
 --
 -- A fighter's limbs collide with the world, with other fighters and with each other: a fist
 -- stops on its own chest, the legs can't scissor through each other. Only joint neighbours (and
--- the forearms against the torso, which a tight guard tucks into the chest) don't collide.
+-- the forearms against the torso, which a tight guard tucks into the chest) don't collide; the
+-- fist at the end of each forearm has its own collider, so it can't go through the body.
 --
 -- Knocked down, the muscles go slack (a few percent, so elbows and knees don't fold backwards),
 -- the joint limits switch on and the balance lets go: the fighter tumbles limp. Getting up
@@ -29,6 +30,8 @@ local Config = require(script.Parent.Config)
 
 local Ragdoll = {}
 
+Ragdoll.FistName = "KD_Fist" -- the fist collider on each forearm
+
 -- per joint: cone and twist limit while limp (degrees); muscle strength at strength 1 as a
 -- multiple of the gravity torque of everything below the joint; muscle speed (responsiveness)
 local JOINTS: { { any } } = {
@@ -36,15 +39,13 @@ local JOINTS: { { any } } = {
 	{ "Waist", 35, 30, 6, 12 },
 	{ "Shoulder", 115, 70, 7, 15 },
 	{ "Elbow", 100, 10, 7, 16 },
-	{ "Wrist", 35, 15, 6, 14 },
 	{ "Hip", 85, 25, 9, 20 },
 	{ "Knee", 100, 8, 9, 20 },
-	{ "Ankle", 25, 8, 7, 18 },
 }
 local MIN_TORQUE = 150
 local DENSITY = 0.7
 local FRICTION = 0.4
-local FOOT_FRICTION = 0.9
+local FOOT_FRICTION = 0.9 -- shins: their bottoms are the soles
 local LIMP_TORQUE = 0.03 -- fraction of a muscle left while knocked down (well under gravity)
 local LIMP_RESPONSIVENESS = 6
 -- the pose a slack muscle drifts toward (keeps joints bending the natural way)
@@ -202,7 +203,7 @@ function Ragdoll.Setup(model: Model)
 				c.CanCollide = false
 				c.CollisionGroup = Body.GhostGroup
 			else
-				local foot = string.find(c.Name, "Foot", 1, true) ~= nil
+				local foot = string.find(c.Name, "LowerLeg", 1, true) ~= nil
 				c.CustomPhysicalProperties = PhysicalProperties.new(DENSITY, if foot then FOOT_FRICTION else FRICTION, 0.05, if foot then 2 else 1, 1)
 				c.Massless = false
 				c.CanCollide = true
@@ -324,6 +325,42 @@ function Ragdoll.Setup(model: Model)
 			end
 			if touching then
 				noCollide(a, b)
+			end
+		end
+	end
+	-- fists: an invisible collider welded over the end of each forearm (the forearm itself may
+	-- tuck into the chest in a guard, the fist can't go through the body)
+	for _, side in { "Left", "Right" } do
+		local arm = model:FindFirstChild(`{side}LowerArm`)
+		local upperArm = model:FindFirstChild(`{side}UpperArm`)
+		if not (arm and arm:IsA("BasePart")) then
+			continue
+		end
+		local offset = CFrame.new(0, -arm.Size.Y / 2 + Body.FistLength / 2, 0)
+		local fist = Instance.new("Part")
+		fist.Name = Ragdoll.FistName
+		fist.Size = Vector3.new(arm.Size.X, Body.FistLength, arm.Size.Z)
+		fist.Transparency = 1
+		fist.CanCollide = true
+		fist.CanQuery = false
+		fist.CanTouch = false
+		fist.Massless = true
+		fist.CollisionGroup = Body.Group
+		fist.CFrame = arm.CFrame * offset
+		local weld = Instance.new("Weld")
+		weld.Name = "KD_FistWeld"
+		weld.Part0 = arm
+		weld.Part1 = fist
+		weld.C0 = offset
+		weld.Parent = fist
+		fist.Parent = arm
+		if upperArm and upperArm:IsA("BasePart") then
+			noCollide(fist, upperArm) -- (its forearm's joint neighbour)
+		end
+		local restFist = (rest[arm] or arm.CFrame) * offset
+		for _, limb in limbs do
+			if limb ~= arm and limb ~= upperArm and rest[limb] and overlap(restFist, fist.Size, rest[limb], limb.Size) > 0.02 then
+				noCollide(fist, limb)
 			end
 		end
 	end

@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Balance = require(Shared.Balance)
+local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
@@ -638,7 +639,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	damage = math.clamp(damage, 0, Config.MaxHitDamage)
 	-- hitting the arm that holds you breaks the grab
 	local grabber = victim.grab
-	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Right") and (string.find(part.Name, "Arm") or string.find(part.Name, "Hand")) then
+	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Right") and string.find(part.Name, "Arm") then
 		CombatService.ReleaseGrab(victim, false)
 	end
 	local dir = victim.root.Position - attacker.root.Position
@@ -703,7 +704,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	end
 	-- the hand must be near the part as the server sees them (the server poses its own copy from the aim)
 	local near = false
-	for _, name in { `{hand}Hand`, `{hand}LowerArm` } do
+	for _, name in Body.Strikers[hand] do
 		local s = attacker.model:FindFirstChild(name)
 		if s and s:IsA("BasePart") then
 			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + victim.root.AssemblyLinearVelocity.Magnitude * 0.12
@@ -719,14 +720,6 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	hits[victim.model] = t + Config.HandHitCooldown - 0.1
 	return victim, part
 end
-
-local STRIKER_PARTS = {
-	Left = { "LeftHand", "LeftLowerArm" },
-	Right = { "RightHand", "RightLowerArm" },
-	Kick = { "RightFoot", "RightLowerLeg" },
-	Head = { "Head" },
-	Torso = { "UpperTorso" },
-}
 
 local function speedCap(cur: any): number
 	return math.min(Config.MaxContactSpeed, cur.stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + math.abs(cur.move.lunge or 0))
@@ -782,7 +775,7 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 	end
 	-- the striking limb must actually be near the claimed part (as the server sees both)
 	local near = false
-	for _, name in STRIKER_PARTS[cur.move.striker or cur.move.hand] do
+	for _, name in Body.Strikers[cur.move.striker or cur.move.hand] or Body.Strikers.Right do
 		local s = attacker.model:FindFirstChild(name)
 		if s and s:IsA("BasePart") then
 			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + victim.root.AssemblyLinearVelocity.Magnitude * 0.12
@@ -823,7 +816,7 @@ function CombatService.TryGrab(f: Fighter, target: Fighter): (boolean, string?)
 	if flat.Magnitude > 0.5 and f.root.CFrame.LookVector:Dot(flat.Unit) < 0.1 then
 		return false, "facing"
 	end
-	local hand = f.model:FindFirstChild("RightHand") :: BasePart?
+	local hand = f.model:FindFirstChild("RightLowerArm") :: BasePart? -- (the fist is its end)
 	local torso = target.model:FindFirstChild("UpperTorso") :: BasePart?
 	if not hand or not torso then
 		return false, "parts"
@@ -831,7 +824,8 @@ function CombatService.TryGrab(f: Fighter, target: Fighter): (boolean, string?)
 	f.stamina -= Config.GrabStamina
 	f.lastStaminaUse = t
 	f.grabCooldownUntil = t + Config.GrabCooldown
-	local local0 = torso.CFrame:PointToObjectSpace(hand.Position)
+	local fistCf = Body.FistOffset(hand)
+	local local0 = torso.CFrame:PointToObjectSpace((hand.CFrame * fistCf).Position)
 	local half = torso.Size / 2
 	local a1 = Instance.new("Attachment")
 	a1.Name = "KD_GrabPoint"
@@ -839,6 +833,7 @@ function CombatService.TryGrab(f: Fighter, target: Fighter): (boolean, string?)
 	a1.Parent = torso
 	local a0 = Instance.new("Attachment")
 	a0.Name = "KD_GrabHand"
+	a0.CFrame = fistCf
 	a0.Parent = hand
 	local socket = Instance.new("BallSocketConstraint")
 	socket.Name = "KD_Grab"

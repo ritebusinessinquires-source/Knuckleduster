@@ -11,6 +11,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local JointLimits = require(Shared.JointLimits)
 local MoveMath = require(Shared.MoveMath)
@@ -74,16 +75,12 @@ local viewDist = 10
 local JOINT_FOR_PART: { [string]: string } = {
 	RightUpperArm = "RightShoulder",
 	RightLowerArm = "RightElbow",
-	RightHand = "RightElbow",
 	LeftUpperArm = "LeftShoulder",
 	LeftLowerArm = "LeftElbow",
-	LeftHand = "LeftElbow",
 	RightUpperLeg = "RightHip",
 	RightLowerLeg = "RightKnee",
-	RightFoot = "RightKnee",
 	LeftUpperLeg = "LeftHip",
 	LeftLowerLeg = "LeftKnee",
-	LeftFoot = "LeftKnee",
 }
 
 local JOINT_NAMES: { [string]: string } = {
@@ -97,7 +94,7 @@ local JOINT_NAMES: { [string]: string } = {
 	LeftKnee = "L Knee",
 }
 
-local STRIKER_PART = { Left = "LeftHand", Right = "RightHand", Kick = "RightFoot", Head = "Head", Torso = "UpperTorso" }
+local STRIKER_PART = { Left = "LeftLowerArm", Right = "RightLowerArm", Kick = "RightLowerLeg", Head = "Head", Torso = "UpperTorso" }
 
 local fkRig: PoseFK.Rig? = nil
 
@@ -129,7 +126,7 @@ end
 
 local function applyPose(pose: Pose)
 	if fkRig then
-		PoseFK.Apply(fkRig, pose, CFrame.new(0, 3, 0))
+		PoseFK.Apply(fkRig, pose, CFrame.new(0, Body.RootHeight, 0))
 	end
 end
 
@@ -229,7 +226,7 @@ local function rebuildTrail()
 		return
 	end
 	local move = toMove()
-	local strikerName = STRIKER_PART[draft.striker or draft.hand] or "RightHand"
+	local strikerName = STRIKER_PART[draft.striker or draft.hand] or "RightLowerArm"
 	local part = dummy:FindFirstChild(strikerName)
 	if not part or not part:IsA("BasePart") then
 		return
@@ -241,7 +238,7 @@ local function rebuildTrail()
 	while t <= dur + 1e-6 do
 		local pose, _, live = MoveRunner.Sample(move, t)
 		applyPose(pose)
-		local pos = part.Position
+		local pos = (Body.Tip(part)).Position -- (the fist or the foot)
 		if prev then
 			local speed = (pos - prev).Magnitude / step
 			local a = math.clamp(speed / 80, 0, 1)
@@ -737,6 +734,10 @@ local function pick(pos: Vector2): string?
 	local result = world:Raycast(cam.CFrame.Position, worldDir * 60)
 	if result and result.Instance then
 		local name = result.Instance.Name
+		local parent = result.Instance.Parent
+		if not JOINT_FOR_PART[name] and parent then
+			name = parent.Name -- (a fist collider or wrap on a forearm)
+		end
 		if JOINT_FOR_PART[name] then
 			return JOINT_FOR_PART[name]
 		end
@@ -1022,7 +1023,7 @@ function Editor.Start()
 			k.pose[selJoint] = JointLimits.Clamp(selJoint, v + Vector3.new(padStick1.Y * rate, padStick2.X * rate, padStick1.X * rate * side))
 			changed()
 		end
-		local focus = Vector3.new(0, 2.6, 0)
+		local focus = Vector3.new(0, Body.Height / 2, 0)
 		cam.CFrame = CFrame.lookAt(focus + CFrame.Angles(0, math.rad(viewYaw), 0) * Vector3.new(0, 1.2, viewDist), focus)
 		if refreshPending and os.clock() - lastRefresh > 0.1 then
 			refreshNow()

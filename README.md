@@ -1,6 +1,7 @@
 # Knuckledust
 
-A physics-driven bare-knuckle brawler for Roblox: avatar fighters that are active ragdolls (every limb simulated and
+A physics-driven bare-knuckle brawler for Roblox: stretched-out R6 block fighters on R15 joints (wearing the player's
+own head, hats, colours and classic clothes) that are active ragdolls (every limb simulated and
 driven by muscles toward procedural poses, limbs colliding with each other) kept on their feet only by physics (a lift
 force under the hips and chest, an upright torque and legs that step to catch the centre of mass, so they really fall
 over), with Half Sword-style mouse hands, consciousness that head hits knock out of you, Half Punch-style limp

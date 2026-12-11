@@ -6,6 +6,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Body = require(Shared.Body)
 local Icons = require(Shared.Icons)
 local PoseFK = require(Shared.PoseFK)
 
@@ -14,7 +15,7 @@ local IconRenderer = {}
 local scenes: { [string]: Model } = {}
 local template: Model? = nil
 
-local ROOT_Y = 3
+local ROOT_Y = Body.RootHeight
 local SILHOUETTE_POSE = {
 	RightShoulder = Vector3.new(8, 0, 6),
 	RightElbow = Vector3.new(10),
@@ -52,7 +53,7 @@ local function makeSilhouette(rig: PoseFK.Rig)
 			d.Color = Color3.new(0, 0, 0)
 			d.Material = Enum.Material.SmoothPlastic
 			d.Transparency = if d.Name == "HumanoidRootPart" then 1 else 0.45
-		elseif d:IsA("Decal") or d:IsA("Accessory") or d:IsA("Clothing") then
+		elseif d:IsA("Decal") or d:IsA("Accessory") or d:IsA("Clothing") or d:IsA("SurfaceGui") then
 			d:Destroy()
 		end
 	end
@@ -108,9 +109,10 @@ local function buildScene(id: string): Model?
 	if icon.hit and icon.striker then
 		local part = rig.model:FindFirstChild(icon.striker)
 		if part and part:IsA("BasePart") then
-			local toward = Vector3.new(0, ROOT_Y, -dist) - part.Position
+			local tip = (Body.Tip(part)).Position -- (the fist or the foot)
+			local toward = Vector3.new(0, ROOT_Y, -dist) - tip
 			toward = if toward.Magnitude > 0.01 then toward.Unit else Vector3.new(0, 0, -1)
-			burst(scene, part.Position + toward * 0.45, toward)
+			burst(scene, tip + toward * 0.45, toward)
 		end
 	end
 	local floor = Instance.new("Part")
@@ -172,8 +174,8 @@ function IconRenderer.Set(vp: ViewportFrame, iconId: string?)
 	copy.Name = "Scene"
 	copy.Parent = vp
 	local dist = (scene:GetAttribute("Dist") or 3) :: number
-	local center = Vector3.new(0, 2.6, -dist / 2)
-	local camPos = center + Vector3.new(8.5, 1.4, 1.5 - dist * 0.15)
+	local center = Vector3.new(0, Body.Height / 2, -dist / 2)
+	local camPos = center + Vector3.new(10.5, 1.7, 1.8 - dist * 0.15)
 	;(cam :: Camera).CFrame = CFrame.lookAt(camPos, center)
 end
 

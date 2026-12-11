@@ -59,8 +59,8 @@ local function makeModel(name: string, dummy: boolean): Model
 	local skin = if dummy then tan else pal[1]
 	local top = if dummy then Color3.fromRGB(128, 34, 40) else pal[2]
 	local pants = if dummy then Color3.fromRGB(52, 42, 46) else pal[3]
-	return Body.FromDescription(Body.Plain(skin, top, pants), name)
-		or Body.Build({ name = name, skin = skin, top = top, pants = pants, shoes = Color3.fromRGB(35, 35, 40) })
+	local colors = Body.Colors(skin, top, pants)
+	return Body.FromDescription(Body.Plain(skin, top, pants), name, colors) or Body.Build({ name = name, colors = colors })
 end
 
 local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, styleId: string?, parent: Instance): Bot?
@@ -130,21 +130,13 @@ local function overlapParams(exclude: Model): OverlapParams
 	return p
 end
 
-local STRIKERS = {
-	Left = { "LeftHand", "LeftLowerArm" },
-	Right = { "RightHand", "RightLowerArm" },
-	Kick = { "RightFoot", "RightLowerLeg" },
-	Head = { "Head" },
-	Torso = { "UpperTorso" },
-}
-
 local function detectHits(bot: Bot, live: boolean)
 	local f = bot.fighter
 	local cur = f.current
 	if not cur then
 		return
 	end
-	local names = STRIKERS[cur.move.striker or cur.move.hand]
+	local names = Body.Strikers[cur.move.striker or cur.move.hand] or Body.Strikers.Right
 	local params = overlapParams(bot.model)
 	for _, name in names do
 		local striker = bot.model:FindFirstChild(name)
