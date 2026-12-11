@@ -25,6 +25,7 @@ local EVENTS = {
 	"VoteMap", -- C->S map name
 	"Notify", -- S->C text
 	"Training", -- C->S boolean (enter / leave training)
+	"Hand", -- C->S hand ("Left"/"Right"), held boolean
 }
 
 local FUNCTIONS = {

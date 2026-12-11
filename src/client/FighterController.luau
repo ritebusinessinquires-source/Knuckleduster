@@ -36,6 +36,7 @@ local GrabRemote = Remotes.Event("Grab")
 local GrabBreakRemote = Remotes.Event("GrabBreak")
 local ThrowRemote = Remotes.Event("Throw")
 local DodgeRemote = Remotes.Event("Dodge")
+local HandRemote = Remotes.Event("Hand")
 
 type Current = { binding: string, move: Move, stats: MoveMath.Stats, start: number, lunged: boolean, hits: { [Model]: boolean } }
 
@@ -54,6 +55,10 @@ local ragdolled = false
 local lastDodge = 0
 local testMove: Move? = nil
 local nextMaintain = 0
+-- mouse-held hands: hand -> press time
+local handsHeld: { [string]: number } = {}
+local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
+local TAP_TIME = 0.2
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
 
 local messageEvent = Instance.new("BindableEvent")
@@ -187,6 +192,40 @@ function FighterController.Use(binding: string)
 	startNow(binding, move)
 end
 
+-- Hold a mouse button to take direct control of that hand: it reaches where you aim and
+-- follows the camera, so swinging the mouse swings the fist. A quick tap throws the class's
+-- basic strike for that hand instead.
+function FighterController.SetHand(hand: string, on: boolean)
+	if on then
+		if handsHeld[hand] or not canAct() then
+			return
+		end
+		handsHeld[hand] = os.clock()
+		table.clear(handHits[hand])
+		HandRemote:FireServer(hand, true)
+	else
+		local pressed = handsHeld[hand]
+		if not pressed then
+			return
+		end
+		handsHeld[hand] = nil
+		HandRemote:FireServer(hand, false)
+		if os.clock() - pressed < TAP_TIME then
+			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
+		end
+	end
+end
+
+-- Posable joints found on your character (8 when the rig is healthy), nil before spawn.
+function FighterController.RigJoints(): number?
+	local d = driver
+	return if d then d:JointCount() else nil
+end
+
+function FighterController.HandHeld(hand: string): boolean
+	return handsHeld[hand] ~= nil
+end
+
 function FighterController.SetGuard(on: boolean)
 	if on and not canAct() then
 		return
@@ -299,6 +338,35 @@ local function detectHits(cur: Current, live: boolean)
 	end
 end
 
+local HAND_PARTS = { Left = { "LeftHand", "LeftLowerArm" }, Right = { "RightHand", "RightLowerArm" } }
+
+local function detectHandHits(hand: string)
+	local d = driver
+	if not char or not d then
+		return
+	end
+	overlap.FilterDescendantsInstances = { char }
+	local t = os.clock()
+	local hits = handHits[hand]
+	for _, name in HAND_PARTS[hand] do
+		local striker = char:FindFirstChild(name)
+		if not striker or not striker:IsA("BasePart") then
+			continue
+		end
+		local speed = d:PartSpeed(striker)
+		if speed < Config.HandMinSpeed then
+			continue
+		end
+		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.5, 0.5, 0.5), overlap) do
+			local m = p:FindFirstAncestorOfClass("Model")
+			if m and m:GetAttribute("KD_Fighter") and Config.PartMultipliers[p.Name] and t >= (hits[m] or 0) then
+				hits[m] = t + Config.HandHitCooldown
+				HitClaimRemote:FireServer(m, p.Name, speed, `Hold{hand}`)
+			end
+		end
+	end
+end
+
 -- Ragdoll ---------------------------------------------------------------------------------
 
 local function setRagdoll(on: boolean)
@@ -315,6 +383,7 @@ local function setRagdoll(on: boolean)
 	end
 	current = nil
 	queued = nil
+	table.clear(handsHeld)
 	if on then
 		h:ChangeState(Enum.HumanoidStateType.Physics)
 	else
@@ -423,6 +492,20 @@ local function step(dt: number)
 	else
 		poser.move = nil
 	end
+	local torso = c:FindFirstChild("UpperTorso")
+	if next(handsHeld) and torso and torso:IsA("BasePart") and attr("Grabbed") ~= true then
+		local aim = Workspace.CurrentCamera.CFrame.LookVector
+		local localAim = torso.CFrame:VectorToObjectSpace(aim)
+		local hands = {}
+		for hand in handsHeld do
+			-- angle each hand slightly toward the centre line so both fists meet in front
+			local inward = if hand == "Left" then 0.18 else -0.18
+			hands[hand] = (localAim + Vector3.new(inward, 0, 0)).Unit
+		end
+		poser.hands = hands
+	else
+		poser.hands = nil
+	end
 	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
 	live = isLive
 	d:SetPose(pose)
@@ -437,6 +520,11 @@ local function step(dt: number)
 	d:SetStrength(math.max(0.05, mult))
 	if cur and current == cur then
 		detectHits(cur, live)
+	end
+	for hand in handsHeld do
+		if not (cur and cur.move.hand == hand) then
+			detectHandHits(hand)
+		end
 	end
 	-- movement speed: slower while guarding or swinging
 	local speed = style.stats.walkSpeed

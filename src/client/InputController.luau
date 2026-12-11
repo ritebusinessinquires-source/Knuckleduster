@@ -1,6 +1,7 @@
 --!strict
 -- Maps PC, controller and touch input to fighter actions.
--- PC: LMB basic combo, RMB heavy basic, E/R/T/C hotbar, Q kick (stomp on a downed foe),
+-- PC: hold LMB / RMB to steer your left / right hand with the mouse (tap = basic strike),
+-- E/R/T/C hotbar, Q kick (stomp on a downed foe),
 -- F guard, G grab, Space dodge, B taunt, M menu.
 
 local Players = game:GetService("Players")
@@ -187,11 +188,13 @@ function InputController.Start()
 			return
 		end
 		local t = input.UserInputType
-		if t == Enum.UserInputType.MouseButton1 and not processed and not State.UIOpen then
-			basic()
-			return
-		elseif t == Enum.UserInputType.MouseButton2 and not processed and not State.UIOpen then
-			use("Basic2")
+		if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2) and not processed and not State.UIOpen then
+			if grabbed() then
+				FighterController.Mash()
+			else
+				-- hold = steer that hand with the mouse; tap = the class's basic strike
+				FighterController.SetHand(if t == Enum.UserInputType.MouseButton1 then "Left" else "Right", true)
+			end
 			return
 		end
 		if processed or State.UIOpen then
@@ -219,6 +222,11 @@ function InputController.Start()
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			FighterController.SetHand("Left", false)
+		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+			FighterController.SetHand("Right", false)
+		end
 		local key = input.KeyCode
 		if key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
 			FighterController.SetGuard(false)

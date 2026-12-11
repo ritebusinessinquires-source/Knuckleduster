@@ -24,6 +24,14 @@ function PoseFK.Prepare(model: Model): Rig?
 	for _, d in model:GetDescendants() do
 		if d:IsA("JointInstance") and d.Part0 and d.Part1 then
 			table.insert(recs, { part0 = d.Part0 :: BasePart, part1 = d.Part1 :: BasePart, c0 = d.C0, c1 = d.C1, name = d.Name })
+		elseif d:IsA("AnimationConstraint") then
+			-- Avatar Joint Upgrade rigs: Attachment0 = parent side, Attachment1 = child side
+			local a0, a1 = d.Attachment0, d.Attachment1
+			local p0 = a0 and a0.Parent
+			local p1 = a1 and a1.Parent
+			if a0 and a1 and p0 and p1 and p0:IsA("BasePart") and p1:IsA("BasePart") then
+				table.insert(recs, { part0 = p0, part1 = p1, c0 = a0.CFrame, c1 = a1.CFrame, name = d.Name })
+			end
 		elseif d:IsA("WeldConstraint") and d.Part0 and d.Part1 then
 			local p0, p1 = d.Part0 :: BasePart, d.Part1 :: BasePart
 			table.insert(recs, { part0 = p0, part1 = p1, c0 = p0.CFrame:ToObjectSpace(p1.CFrame), c1 = CFrame.identity, name = "Weld" })

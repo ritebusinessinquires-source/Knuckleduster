@@ -63,6 +63,7 @@ export type Fighter = {
 	lastPosTime: number,
 	strikes: { number },
 	ownershipRevokedUntil: number,
+	holds: { [string]: { [Model]: number } }, -- mouse-held hands -> victim -> next allowed hit
 	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
 	sentBalance: number,
 	sentStamina: number,
@@ -228,6 +229,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		lastPosTime = t,
 		strikes = {},
 		ownershipRevokedUntil = 0,
+		holds = {},
 		lastAttacker = nil,
 		sentBalance = -1,
 		sentStamina = -1,
@@ -415,6 +417,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	victim.balance = 0
 	victim.guarding = false
 	victim.current = nil
+	victim.holds = {}
 	publishMove(victim, nil)
 	setAttr(victim, "Guarding", false)
 	setAttr(victim, "Downed", true)
@@ -508,6 +511,72 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
 	end
 	return damage
+end
+
+-- A hit from a mouse-held hand (no move running). Damage follows the swing speed.
+function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, hand: string): number
+	local mult = Config.PartMultipliers[part.Name] or 0.8
+	local damage = speed * mult * Config.DamageScale * Config.HandDamageScale
+	if victim.guarding and Config.ArmParts[part.Name] then
+		damage *= 1 - styleOf(victim).stats.guardReduction
+	end
+	damage = math.clamp(damage, 0, Config.MaxHitDamage)
+	attacker.stamina = math.max(0, attacker.stamina - Config.HandStamina)
+	attacker.lastStaminaUse = now()
+	local dir = victim.root.Position - attacker.root.Position
+	dir = Vector3.new(dir.X, 0, dir.Z)
+	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
+	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
+	CombatService.ApplyDamage(victim, damage, attacker, info, dir * damage * Config.KnockbackPerDamage)
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
+	if attacker.player then
+		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
+	end
+	syncAttributes(attacker)
+	return damage
+end
+
+local function validateHandClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, hand: string): (Fighter?, BasePart?)
+	local hits = attacker.holds[hand]
+	if not hits or attacker.downed or attacker.grab or attacker.grabbedBy then
+		return nil, nil
+	end
+	if typeof(victimModel) ~= "Instance" or type(partName) ~= "string" or type(speed) ~= "number" or speed ~= speed then
+		return nil, nil
+	end
+	local victim = fighters[victimModel]
+	local t = now()
+	if not victim or victim == attacker or t < victim.invulnUntil or t < (hits[victim.model] or 0) then
+		return nil, nil
+	end
+	if speed < Config.HandMinSpeed or attacker.stamina < Config.HandStamina then
+		return nil, nil
+	end
+	local part = victim.model:FindFirstChild(partName)
+	if not part or not part:IsA("BasePart") or Config.PartMultipliers[partName] == nil then
+		return nil, nil
+	end
+	local reach = Config.BaseReach + styleOf(attacker).stats.reach + victim.root.AssemblyLinearVelocity.Magnitude * 0.15
+	if (part.Position - attacker.root.Position).Magnitude > reach then
+		return nil, nil
+	end
+	-- the hand must be near the part as the server sees them (arms are physical and replicate)
+	local near = false
+	for _, name in { `{hand}Hand`, `{hand}LowerArm` } do
+		local s = attacker.model:FindFirstChild(name)
+		if s and s:IsA("BasePart") then
+			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + victim.root.AssemblyLinearVelocity.Magnitude * 0.12
+			if (s.Position - part.Position).Magnitude <= slack then
+				near = true
+				break
+			end
+		end
+	end
+	if not near then
+		return nil, nil
+	end
+	hits[victim.model] = t + Config.HandHitCooldown - 0.1
+	return victim, part
 end
 
 local STRIKER_PARTS = {
@@ -898,7 +967,8 @@ posePlayers = function(dt: number)
 			state.move = nil
 		end
 		local pose = FighterPoser.Compute(state, step)
-		sp.driver:SetStrength(4) -- no smoothing lag on the server's copy
+		-- no smoothing lag on the server's copy; don't touch arm strength (the owner sets it)
+		sp.driver.strength = 2
 		sp.driver:SetPose(pose)
 	end
 end
@@ -936,9 +1006,32 @@ function CombatService.Start()
 		if not f then
 			return
 		end
+		local hand = if binding == "HoldLeft" then "Left" elseif binding == "HoldRight" then "Right" else nil
+		if hand then
+			local hv, hp = validateHandClaim(f, victimModel, partName, speed, hand)
+			if hv and hp then
+				CombatService.ApplyHandHit(f, hv, hp, math.min(speed, Config.HandSpeedCap), hand)
+			end
+			return
+		end
 		local victim, part = validateClaim(f, victimModel, partName, speed, binding)
 		if victim and part then
 			CombatService.ApplyHit(f, victim, part, math.min(speed, speedCap(f.current)))
+		end
+	end)
+
+	Remotes.Event("Hand").OnServerEvent:Connect(function(player, hand, on)
+		if (hand ~= "Left" and hand ~= "Right") or type(on) ~= "boolean" or not RateLimiter.Allow(player, "Hand", 20, 20) then
+			return
+		end
+		local f = byPlayer[player]
+		if not f then
+			return
+		end
+		if on and not f.downed and not f.grabbedBy then
+			f.holds[hand] = f.holds[hand] or {}
+		else
+			f.holds[hand] = nil
 		end
 	end)
 

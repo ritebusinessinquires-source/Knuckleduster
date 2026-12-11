@@ -22,6 +22,11 @@ Config.GroundHitBalanceDrain = 12 -- balance removed from the get-up pool per gr
 -- Damage --------------------------------------------------------------------
 Config.DamageScale = 0.3 -- damage = contact speed * part multiplier * scale
 Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
+Config.HandMinSpeed = 12 -- held (mouse-controlled) hands must be swung to hit
+Config.HandSpeedCap = 55 -- most a held-hand hit can count for
+Config.HandHitCooldown = 0.45 -- per victim, per hand
+Config.HandDamageScale = 0.7 -- held-hand hits vs. move hits at the same speed
+Config.HandStamina = 4
 Config.MaxHitDamage = 38
 Config.PartMultipliers = {
 	Head = 1.6,

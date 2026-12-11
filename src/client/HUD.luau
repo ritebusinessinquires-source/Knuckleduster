@@ -392,11 +392,22 @@ function HUD.Start()
 		end
 	end
 	local nextHotbar = 0
+	-- shows only if the character's posable joints weren't found (helps bug reports)
+	local rigWarning = UI.label("", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 16, 1, -70),
+		Size = UDim2.fromOffset(420, 18),
+		TextSize = 13,
+		TextColor3 = T.Bad,
+		Parent = gui,
+	})
 	RunService.RenderStepped:Connect(function()
 		local t = os.clock()
 		if t >= nextHotbar then
 			nextHotbar = t + 0.5
 			refreshHotbar()
+			local n = FighterController.RigJoints()
+			rigWarning.Text = if n and n < 8 then `Rig problem: only {n}/8 posable joints found` else ""
 		end
 		for _, ui in slotUis do
 			local left, total = FighterController.CooldownLeft(ui.moveId)

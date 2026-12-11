@@ -76,5 +76,5 @@ TextChatService.OnIncomingMessage = function(message: TextChatMessage)
 end
 
 task.delay(3, function()
-	HUD.Toast("Click punch · E R T C class moves · Q kick · F guard · G grab · Space dodge · M menu", Color3.fromRGB(255, 196, 92))
+	HUD.Toast("Hold LMB / RMB to swing your left / right fist · E R T C class moves · Q kick · F guard · G grab · Space dodge · M menu", Color3.fromRGB(255, 196, 92))
 end)

@@ -44,10 +44,13 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 ### Active ragdoll
 
 - Standard R15 rig built from the player's own avatar (`CreateHumanoidModelFromDescription`), so avatars and clothing carry over and joints map one-to-one to the editor.
-- **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. While standing they are driven by writing `Motor6D.Transform` every physics step (the same mechanism Roblox animations use), smoothed toward the target pose; lower stiffness makes limbs lag. Root, waist, neck, wrists and ankles stay rigid so the Humanoid keeps the fighter upright and grounded.
-- Transforms don't replicate, so **every machine poses every fighter**: your client poses you (predicted), each client poses everyone else from replicated attributes (Style, Guarding, Downed, root velocity, and `KD_Move`/`KD_MoveT` = the current move and its server start time), and the server poses its own copies so hit validation sees the same limbs.
-- **Knockdown = real ragdoll:** the server's `Downed` attribute disables the posable motors and enables pre-built `BallSocketConstraint`s (with angle limits) on every machine; limbs collide while down. Getting up re-enables the motors.
-- Humanoid automatic scaling and the Animator are removed so nothing rebuilds or overrides the joints.
+- **Joint types:** characters built from a HumanoidDescription use Roblox's Avatar Joint Upgrade rig (`AnimationConstraint` joints instead of `Motor6D`). The rig code handles both; it finds each joint by name and class.
+- **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. Each is driven through its `Transform`.
+  - **Arms are physical (active ragdoll):** shoulder/elbow AnimationConstraints run with `IsKinematic = false`, so arms chase the pose with limited torque (AngularStrength 0.32, MaxTorque 2.5e5 × stiffness), swing with momentum and lag when tired or just hit. Their parts replicate from the physics owner like any physics object.
+  - **Legs are kinematic** (exact walk cycle and kicks) so the Humanoid walks reliably; other machines pose them from replicated state.
+- Every machine poses the fighters it sees from replicated attributes (Style, Guarding, Downed, root velocity, `KD_Move`/`KD_MoveT` = current move and server start time); the server poses its own copies for hit validation.
+- **Knockdown = full ragdoll:** the server's `Downed` attribute switches the posable joints off and turns on pre-built `BallSocketConstraint`s (angle-limited); limbs collide while down. Getting up switches the joints back on.
+- Humanoid automatic scaling and the Animator are removed so nothing rebuilds or overrides the joints. If fewer than 8 posable joints are found, the HUD shows a red "Rig problem" line.
 - Angle convention (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
 - Joint stiffness = `keyframe stiffness × style jointStrength` (how fast limbs chase the pose); drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
 - Legs run a procedural walk cycle scaled by speed; arms hold the style stance (or guard pose).
@@ -59,8 +62,8 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 |---|---|---|---|
 | Move | WASD | Left stick | Thumbstick |
 | Camera | Mouse (locked) | Right stick | Drag empty screen |
-| Basic attack (combo alternates the class's two basics) | LMB | RT | Punch |
-| Heavy basic (second basic) | RMB | LT | — |
+| **Steer left / right hand** (hold; the fist reaches where you aim and follows the mouse, so swinging the mouse swings the punch) | **Hold LMB / RMB** | — | — |
+| Basic strike (left / right) | Tap LMB / RMB | RT (combo) / LT | Punch |
 | **Hotbar moves 1–4** | **E / R / T / C** (1–4 also work) | X / Y / D-pad left / D-pad right | Tap the hotbar icons |
 | Kick (becomes **Stomp** next to a downed fighter) | Q | B | Kick |
 | Block / guard | F (hold) | LB | Guard (hold) |
@@ -77,6 +80,7 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 
 ### Hits and damage
 
+- **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: damage = speed (capped 55) × part multiplier × 0.3 × 0.7, 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part (arms replicate physically).
 - **Damage = contact speed (studs/s) × body-part multiplier × 0.3**, only inside the move's active window; capped at 38 per hit; contacts under 6 studs/s are ignored.
 - Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms 0.5 · hands 0.45.
 - Fighters have **Balance 100**, not health. Hits drain it; it regenerates 6/s after 2.5 s without being hit. At 0 they are **knocked down** and ragdoll fully.

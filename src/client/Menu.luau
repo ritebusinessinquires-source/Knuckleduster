@@ -116,8 +116,8 @@ renderers.Styles = function(frame)
 end
 
 local BINDING_LABELS = {
-	Basic1 = "Click",
-	Basic2 = "Right click",
+	Basic1 = "Tap LMB",
+	Basic2 = "Tap RMB",
 	Kick = "Q",
 	Stomp = "Q on a downed foe",
 	Slot1 = "E",
