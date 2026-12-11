@@ -74,7 +74,7 @@ Config.GrabBreakPresses = 7
 Config.ThrowDamage = 22
 Config.ThrowSpeed = 55
 
--- Active ragdoll joints -----------------------------------------------------
+-- Procedural joint smoothing ---------------------------------------------------
 Config.HitLooseTime = 0.35 -- joint strength dip after being hit
 Config.HitLooseFactor = 0.25
 

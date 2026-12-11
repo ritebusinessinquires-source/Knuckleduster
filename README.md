@@ -1,7 +1,7 @@
 # Knuckledust
 
-A physics-driven bare-knuckle brawler for Roblox: active-ragdoll fighters, four preset styles,
-and a keyframe move editor whose moves fight on exactly the same physics as the presets.
+A physics-driven bare-knuckle brawler for Roblox: procedurally animated block fighters, four preset
+styles, and a keyframe move editor whose moves fight on exactly the same physics as the presets.
 
 - Design: [docs/GDD.md](docs/GDD.md)
 - Experience: universe `10784154856`, start place `115902839804555`
@@ -12,7 +12,7 @@ and a keyframe move editor whose moves fight on exactly the same physics as the 
 |---|---|---|
 | `src/shared` | `ReplicatedStorage.Shared` | Move format, MoveRunner, MoveMath, validator, joint limits, styles, cosmetics, rig, remotes |
 | `src/server` | `ServerScriptService.Server` | Combat authority, profiles, moves/share codes, rounds, bots, shop, map builder |
-| `src/client` | `StarterPlayerScripts.Client` | Ragdoll driver, input, camera, HUD, menu, move editor |
+| `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input, camera, HUD, menu, move editor |
 | `tests` | — | Runs the pure shared modules under plain Luau |
 
 ## Build

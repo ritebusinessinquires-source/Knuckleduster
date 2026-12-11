@@ -29,6 +29,9 @@ type Move = Types.Move
 
 local CombatService = {}
 
+-- A mouse-held hand: where it aims (UpperTorso space) and per-victim hit cooldowns.
+export type Hold = { aim: Vector3, hits: { [Model]: number } }
+
 export type MoveInfo = { name: string, code: string?, presetId: string?, author: number }
 
 export type Fighter = {
@@ -63,7 +66,7 @@ export type Fighter = {
 	lastPosTime: number,
 	strikes: { number },
 	ownershipRevokedUntil: number,
-	holds: { [string]: { [Model]: number } }, -- mouse-held hands -> victim -> next allowed hit
+	holds: { [string]: Hold }, -- mouse-held hands
 	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
 	sentBalance: number,
 	sentStamina: number,
@@ -418,6 +421,8 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	victim.guarding = false
 	victim.current = nil
 	victim.holds = {}
+	victim.model:SetAttribute("KD_AimLeft", nil)
+	victim.model:SetAttribute("KD_AimRight", nil)
 	publishMove(victim, nil)
 	setAttr(victim, "Guarding", false)
 	setAttr(victim, "Downed", true)
@@ -537,8 +542,8 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 end
 
 local function validateHandClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, hand: string): (Fighter?, BasePart?)
-	local hits = attacker.holds[hand]
-	if not hits or attacker.downed or attacker.grab or attacker.grabbedBy then
+	local hold = attacker.holds[hand]
+	if not hold or attacker.downed or attacker.grab or attacker.grabbedBy then
 		return nil, nil
 	end
 	if typeof(victimModel) ~= "Instance" or type(partName) ~= "string" or type(speed) ~= "number" or speed ~= speed then
@@ -546,6 +551,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	end
 	local victim = fighters[victimModel]
 	local t = now()
+	local hits = hold.hits
 	if not victim or victim == attacker or t < victim.invulnUntil or t < (hits[victim.model] or 0) then
 		return nil, nil
 	end
@@ -560,7 +566,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	if (part.Position - attacker.root.Position).Magnitude > reach then
 		return nil, nil
 	end
-	-- the hand must be near the part as the server sees them (arms are physical and replicate)
+	-- the hand must be near the part as the server sees them (the server poses its own copy from the aim)
 	local near = false
 	for _, name in { `{hand}Hand`, `{hand}LowerArm` } do
 		local s = attacker.model:FindFirstChild(name)
@@ -950,11 +956,8 @@ posePlayers = function(dt: number)
 			sp = { driver = driver, state = FighterPoser.NewState(styleOf(f)) }
 			serverPoses[model] = sp
 		end
-		sp.driver:SetRagdoll(f.downed)
-		if f.downed then
-			continue
-		end
 		local state = sp.state
+		state.downed = f.downed
 		state.style = styleOf(f)
 		state.guarding = f.guarding
 		local v = f.root.AssemblyLinearVelocity
@@ -966,10 +969,15 @@ posePlayers = function(dt: number)
 		else
 			state.move = nil
 		end
-		local pose = FighterPoser.Compute(state, step)
-		-- no smoothing lag on the server's copy; don't touch arm strength (the owner sets it)
-		sp.driver.strength = 2
-		sp.driver:SetPose(pose)
+		local hands: { [string]: Vector3 }? = nil
+		for hand, hold in f.holds do
+			hands = hands or {}
+			;(hands :: any)[hand] = hold.aim
+		end
+		state.hands = hands
+		local pose, _, _, body = FighterPoser.Compute(state, step)
+		sp.driver:SetStrength(3) -- no smoothing lag on the server's copy
+		sp.driver:SetPose(pose, body)
 	end
 end
 
@@ -1020,18 +1028,31 @@ function CombatService.Start()
 		end
 	end)
 
-	Remotes.Event("Hand").OnServerEvent:Connect(function(player, hand, on)
-		if (hand ~= "Left" and hand ~= "Right") or type(on) ~= "boolean" or not RateLimiter.Allow(player, "Hand", 20, 20) then
+	-- hand, held, aim (unit vector in HumanoidRootPart space; sent ~12x a second while held)
+	Remotes.Event("Hand").OnServerEvent:Connect(function(player, hand, on, aim)
+		if (hand ~= "Left" and hand ~= "Right") or type(on) ~= "boolean" or not RateLimiter.Allow(player, "Hand", 40, 40) then
 			return
 		end
 		local f = byPlayer[player]
 		if not f then
 			return
 		end
+		local attrName = `KD_Aim{hand}`
 		if on and not f.downed and not f.grabbedBy then
-			f.holds[hand] = f.holds[hand] or {}
+			local dir = Vector3.new(0, 0, -1)
+			if typeof(aim) == "Vector3" and aim.X == aim.X and aim.Y == aim.Y and aim.Z == aim.Z and aim.Magnitude > 0.1 and aim.Magnitude < 2 then
+				dir = aim.Unit
+			end
+			local hold = f.holds[hand]
+			if hold then
+				hold.aim = dir
+			else
+				f.holds[hand] = { aim = dir, hits = {} }
+			end
+			f.model:SetAttribute(attrName, dir)
 		else
 			f.holds[hand] = nil
+			f.model:SetAttribute(attrName, nil)
 		end
 	end)
 

@@ -1,7 +1,8 @@
 --!strict
 -- Animates every fighter except your own (other players, bots, dummies). Joint transforms
 -- don't replicate, so each client poses everyone from replicated state: Style, Guarding,
--- Downed, root velocity and the current move (KD_Move / KD_MoveT set by the server).
+-- Downed, root velocity, held-hand aims (KD_AimLeft / KD_AimRight) and the current move
+-- (KD_Move / KD_MoveT set by the server).
 
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
@@ -82,16 +83,12 @@ local function step(dt: number)
 			entry.nextMaintain = t + 1
 			entry.driver:Maintain()
 		end
-		local downed = model:GetAttribute("Downed") == true
-		entry.driver:SetRagdoll(downed)
-		if downed then
-			continue
-		end
 		local root = model:FindFirstChild("HumanoidRootPart")
 		if not root or not root:IsA("BasePart") then
 			continue
 		end
 		local state = entry.state
+		state.downed = model:GetAttribute("Downed") == true
 		state.style = styleFor(model)
 		state.guarding = model:GetAttribute("Guarding") == true
 		local v = root.AssemblyLinearVelocity
@@ -107,9 +104,23 @@ local function step(dt: number)
 				state.moveTime = mt
 			end
 		end
-		local pose, strength = FighterPoser.Compute(state, dt)
+		local aimL = model:GetAttribute("KD_AimLeft")
+		local aimR = model:GetAttribute("KD_AimRight")
+		if typeof(aimL) == "Vector3" or typeof(aimR) == "Vector3" then
+			local hands = {}
+			if typeof(aimL) == "Vector3" then
+				hands.Left = aimL
+			end
+			if typeof(aimR) == "Vector3" then
+				hands.Right = aimR
+			end
+			state.hands = hands
+		else
+			state.hands = nil
+		end
+		local pose, strength, _, body = FighterPoser.Compute(state, dt)
 		entry.driver:SetStrength(math.max(0.5, strength * state.style.stats.jointStrength))
-		entry.driver:SetPose(pose)
+		entry.driver:SetPose(pose, body)
 	end
 	-- keep the decode cache small
 	local n = 0

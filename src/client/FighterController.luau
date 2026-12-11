@@ -1,7 +1,7 @@
 --!strict
--- Drives the local player's active ragdoll: style stance, walk cycle, predicted moves, lunges,
--- hit reporting (claims only; the server decides damage), knockback, knockdown ragdoll and
--- get-up, guard, grabs and dodges.
+-- Drives the local player's procedurally animated fighter: style stance, walk cycle, predicted
+-- moves, lunges, mouse-held hands, hit reporting (claims only; the server decides damage),
+-- knockback, knockdowns and get-ups, guard, grabs and dodges.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -51,7 +51,7 @@ local queued: { binding: string, at: number }? = nil
 local cooldowns: { [string]: number } = {}
 local guardHeld = false
 local looseUntil = 0
-local ragdolled = false
+local downed = false
 local lastDodge = 0
 local testMove: Move? = nil
 local nextMaintain = 0
@@ -59,6 +59,7 @@ local nextMaintain = 0
 local handsHeld: { [string]: number } = {}
 local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
 local TAP_TIME = 0.2
+local nextHandSend = 0
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
 
 local messageEvent = Instance.new("BindableEvent")
@@ -119,7 +120,7 @@ function FighterController.Resolve(binding: string): Move?
 end
 
 local function canAct(): boolean
-	return char ~= nil and not ragdolled and attr("Grabbed") ~= true and not State.InEditor
+	return char ~= nil and not downed and attr("Grabbed") ~= true and not State.InEditor
 end
 
 local function startNow(binding: string, move: Move): boolean
@@ -367,32 +368,27 @@ local function detectHandHits(hand: string)
 	end
 end
 
--- Ragdoll ---------------------------------------------------------------------------------
+-- Knockdown ------------------------------------------------------------------------------
 
-local function setRagdoll(on: boolean)
-	if ragdolled == on or not driver or not humanoid or not root then
+-- The fall, lying and get-up are animated by FighterPoser; here we just stop acting.
+local function setDowned(on: boolean)
+	if downed == on then
 		return
 	end
-	ragdolled = on
-	local d = driver :: Rig.Driver
-	local h = humanoid :: Humanoid
-	local r = root :: BasePart
-	d:SetRagdoll(on)
+	downed = on
+	poser.downed = on
 	if facing then
 		facing.Enabled = not on
 	end
 	current = nil
 	queued = nil
+	for hand in handsHeld do
+		HandRemote:FireServer(hand, false)
+	end
 	table.clear(handsHeld)
-	if on then
-		h:ChangeState(Enum.HumanoidStateType.Physics)
-	else
-		local pos = r.Position
-		local yawCf = CameraController.Facing()
-		r.CFrame = CFrame.new(pos + Vector3.new(0, 2.5, 0)) * yawCf
-		r.AssemblyLinearVelocity = Vector3.zero
-		r.AssemblyAngularVelocity = Vector3.zero
-		h:ChangeState(Enum.HumanoidStateType.GettingUp)
+	if guardHeld then
+		guardHeld = false
+		GuardRemote:FireServer(false)
 	end
 end
 
@@ -403,7 +399,7 @@ local function onCharacter(model: Model)
 	driver = nil
 	current = nil
 	queued = nil
-	ragdolled = false
+	downed = false
 	guardHeld = false
 	local d = Rig.Driver(model, 15)
 	if not d or player.Character ~= model then
@@ -426,11 +422,12 @@ local function onCharacter(model: Model)
 	align.Responsiveness = 40
 	align.Parent = r
 	char, driver, humanoid, root, facing = model, d, h, r, align
+	poser = FighterPoser.NewState(Styles.ById[(model:GetAttribute("Style") or Styles.Default) :: string] or Styles.ById[Styles.Default])
 	model:GetAttributeChangedSignal("Downed"):Connect(function()
-		setRagdoll(model:GetAttribute("Downed") == true)
+		setDowned(model:GetAttribute("Downed") == true)
 	end)
 	if model:GetAttribute("Downed") then
-		setRagdoll(true)
+		setDowned(true)
 	end
 end
 
@@ -442,13 +439,19 @@ local function step(dt: number)
 	if not d or not c or not h or not r or not c.Parent then
 		return
 	end
-	if ragdolled then
-		return
-	end
 	local t = os.clock()
 	if t >= nextMaintain then
 		nextMaintain = t + 0.5
 		d:Maintain()
+	end
+	if downed then
+		poser.move = nil
+		poser.hands = nil
+		local pose, _, _, body = FighterPoser.Compute(poser, dt)
+		d:SetStrength(1)
+		d:SetPose(pose, body)
+		h.WalkSpeed = 0
+		return
 	end
 	local styleId = (c:GetAttribute("Style") or Styles.Default) :: string
 	local style = Styles.ById[styleId] or Styles.ById[Styles.Default]
@@ -492,23 +495,31 @@ local function step(dt: number)
 	else
 		poser.move = nil
 	end
-	local torso = c:FindFirstChild("UpperTorso")
-	if next(handsHeld) and torso and torso:IsA("BasePart") and attr("Grabbed") ~= true then
+	if next(handsHeld) and attr("Grabbed") ~= true then
+		-- aim in the body's upright frame (the torso doesn't twist while hands are held)
 		local aim = Workspace.CurrentCamera.CFrame.LookVector
-		local localAim = torso.CFrame:VectorToObjectSpace(aim)
+		local localAim = r.CFrame:VectorToObjectSpace(aim)
 		local hands = {}
+		local send = t >= nextHandSend
+		if send then
+			nextHandSend = t + 1 / 12
+		end
 		for hand in handsHeld do
 			-- angle each hand slightly toward the centre line so both fists meet in front
 			local inward = if hand == "Left" then 0.18 else -0.18
-			hands[hand] = (localAim + Vector3.new(inward, 0, 0)).Unit
+			local dir = (localAim + Vector3.new(inward, 0, 0)).Unit
+			hands[hand] = dir
+			if send then
+				HandRemote:FireServer(hand, true, dir) -- so the server and other players see the arm
+			end
 		end
 		poser.hands = hands
 	else
 		poser.hands = nil
 	end
-	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
+	local pose, strength, isLive, body = FighterPoser.Compute(poser, dt)
 	live = isLive
-	d:SetPose(pose)
+	d:SetPose(pose, body)
 	local stamina = (c:GetAttribute("Stamina") or Config.MaxStamina) :: number
 	local mult = strength * style.stats.jointStrength
 	if stamina < Config.LowStaminaThreshold then
@@ -567,11 +578,7 @@ function FighterController.Start()
 		if typeof(velocity) ~= "Vector3" or not r then
 			return
 		end
-		if ragdolled then
-			r.AssemblyLinearVelocity += velocity
-		else
-			Impulse.Apply(r, velocity, 0.2)
-		end
+		Impulse.Apply(r, velocity, 0.2)
 		if type(loosen) == "number" and loosen > 0 then
 			looseUntil = os.clock() + Config.HitLooseTime * math.clamp(loosen * 1.5, 0.3, 1.5)
 		end

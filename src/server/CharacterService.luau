@@ -1,12 +1,13 @@
 --!strict
--- Spawns every player as an R15 active-ragdoll fighter built from their own avatar, so avatars
--- and clothing carry over and the joints map one-to-one to the move editor.
+-- Spawns every player as a procedural block fighter (Body.luau: smooth parts, R15 joints, our
+-- own Motor6Ds). The player's own head, hats and body colours carry over from their avatar.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Body = require(Shared.Body)
 local Cosmetics = require(Shared.Cosmetics)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -16,6 +17,8 @@ local MoveService = require(script.Parent.MoveService)
 local ProfileService = require(script.Parent.ProfileService)
 
 local CharacterService = {}
+
+local buildPlayerModel: (Player) -> Model
 
 -- Set by RoundService: where should this player appear right now?
 CharacterService.SpawnProvider = function(_player: Player): CFrame
@@ -81,6 +84,87 @@ function CharacterService.ApplyCosmetics(model: Model, player: Player)
 	model:SetAttribute("VIP", MoveService.OwnsPass(player, "VIP"))
 end
 
+-- Outfit colours for players whose avatar wears clothing (clothing textures can't be shown
+-- on the block body); picked per user so it stays the same between spawns.
+local OUTFITS = {
+	{ top = Color3.fromRGB(196, 40, 28), pants = Color3.fromRGB(27, 42, 53) },
+	{ top = Color3.fromRGB(13, 105, 172), pants = Color3.fromRGB(40, 40, 40) },
+	{ top = Color3.fromRGB(245, 245, 245), pants = Color3.fromRGB(13, 60, 120) },
+	{ top = Color3.fromRGB(75, 151, 75), pants = Color3.fromRGB(99, 95, 98) },
+	{ top = Color3.fromRGB(245, 205, 48), pants = Color3.fromRGB(27, 42, 53) },
+	{ top = Color3.fromRGB(30, 30, 30), pants = Color3.fromRGB(110, 70, 40) },
+	{ top = Color3.fromRGB(170, 85, 200), pants = Color3.fromRGB(40, 40, 60) },
+	{ top = Color3.fromRGB(255, 140, 50), pants = Color3.fromRGB(50, 50, 50) },
+}
+
+-- The player's own head (scaled to body proportions) and head accessories (hats, hair, face),
+-- taken from a throwaway avatar model. Returns nils if anything goes wrong.
+local function harvestHead(desc: HumanoidDescription): (BasePart?, { Accessory })
+	local head: BasePart? = nil
+	local accessories: { Accessory } = {}
+	local ok, err = pcall(function()
+		local temp = Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
+		local h = temp:FindFirstChild("Head")
+		if h and h:IsA("BasePart") then
+			for _, d in h:GetDescendants() do
+				if d:IsA("JointInstance") or d:IsA("Constraint") or d:IsA("WeldConstraint") or d:IsA("BaseScript") then
+					d:Destroy()
+				end
+			end
+			h.Parent = nil
+			head = h
+		end
+		local hum = temp:FindFirstChildOfClass("Humanoid")
+		if hum and head then
+			for _, acc in hum:GetAccessories() do
+				local handle = acc:FindFirstChild("Handle")
+				local att = handle and handle:FindFirstChildOfClass("Attachment")
+				if handle and att and table.find(Body.HeadAttachments, att.Name) and not handle:FindFirstChildOfClass("WrapLayer") then
+					for _, d in handle:GetDescendants() do
+						if d:IsA("JointInstance") or d:IsA("WeldConstraint") then
+							d:Destroy()
+						end
+					end
+					acc.Parent = nil
+					table.insert(accessories, acc)
+				end
+			end
+		end
+		temp:Destroy()
+	end)
+	if not ok then
+		warn("[Knuckledust] couldn't use avatar head:", err)
+		return nil, {}
+	end
+	return head, accessories
+end
+
+buildPlayerModel = function(player: Player): Model
+	local desc = getDescription(player.UserId)
+	local outfit = OUTFITS[(player.UserId % #OUTFITS) + 1]
+	local head, accessories = harvestHead(desc)
+	local scale = 1
+	if head then
+		scale = Body.FitHead(head)
+	end
+	local model = Body.Build({
+		name = player.Name,
+		skin = desc.LeftArmColor,
+		top = if desc.Shirt == 0 and desc.GraphicTShirt == 0 then desc.TorsoColor else outfit.top,
+		pants = if desc.Pants == 0 then desc.LeftLegColor else outfit.pants,
+		shoes = Color3.fromRGB(35, 35, 40),
+		head = head,
+	})
+	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
+	for _, acc in accessories do
+		Body.ScaleAccessory(acc, scale)
+		pcall(function()
+			humanoid:AddAccessory(acc)
+		end)
+	end
+	return model
+end
+
 local spawning: { [Player]: boolean } = {}
 
 local spawnInner: (Player) -> ()
@@ -104,12 +188,7 @@ spawnInner = function(player: Player)
 		CombatService.Unregister(old)
 		old:Destroy()
 	end
-	local model = Players:CreateHumanoidModelFromDescription(getDescription(player.UserId), Enum.HumanoidRigType.R15)
-	model.Name = player.Name
-	local animate = model:FindFirstChild("Animate")
-	if animate then
-		animate:Destroy()
-	end
+	local model = buildPlayerModel(player)
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.DisplayName = player.DisplayName
 	humanoid.UseJumpPower = true
@@ -175,42 +254,25 @@ local function buildIconDummy()
 	if ReplicatedStorage:FindFirstChild("KD_IconDummy") then
 		return
 	end
-	local desc = Instance.new("HumanoidDescription")
-	desc.HeadColor = Color3.fromRGB(255, 214, 120)
-	desc.TorsoColor = Color3.fromRGB(232, 72, 60)
-	desc.LeftArmColor = Color3.fromRGB(255, 214, 120)
-	desc.RightArmColor = Color3.fromRGB(255, 214, 120)
-	desc.LeftLegColor = Color3.fromRGB(60, 96, 200)
-	desc.RightLegColor = Color3.fromRGB(60, 96, 200)
-	local ok, model = pcall(function()
-		return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
-	end)
-	if not ok or not model then
-		warn("[Knuckledust] icon dummy failed", model)
-		return
-	end
+	local model = Body.Build({
+		name = "KD_IconDummy",
+		skin = Color3.fromRGB(255, 214, 120),
+		top = Color3.fromRGB(232, 72, 60),
+		pants = Color3.fromRGB(60, 96, 200),
+		shoes = Color3.fromRGB(40, 40, 48),
+		hands = Color3.fromRGB(220, 40, 40), -- big red boxing gloves
+		handScale = 1.5,
+	})
 	for _, d in model:GetDescendants() do
-		if d:IsA("BaseScript") then
-			d:Destroy()
-		elseif d:IsA("BasePart") then
+		if d:IsA("BasePart") then
 			d.Anchored = true
 			d.CanCollide = false
-			if d.Name == "HumanoidRootPart" then
-				d.Transparency = 1
-			elseif d.Name == "LeftHand" or d.Name == "RightHand" then
-				-- big red boxing gloves
-				d.Color = Color3.fromRGB(220, 40, 40)
-				d.Size *= 1.6
-			end
 		end
 	end
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	if humanoid then
 		humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-		humanoid.AutomaticScalingEnabled = false
 	end
-	model.Name = "KD_IconDummy"
-	model:PivotTo(CFrame.new(0, 3, 0))
 	model.Parent = ReplicatedStorage
 end
 

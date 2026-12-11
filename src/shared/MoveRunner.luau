@@ -1,5 +1,5 @@
 --!strict
--- Samples a Move at a time t. Used by the client ragdoll driver, the server bots, the move
+-- Samples a Move at a time t. Used by the procedural fighter driver, the server bots, the move
 -- editor preview and the server validators, so every move plays the same way everywhere.
 
 local Types = require(script.Parent.Types)

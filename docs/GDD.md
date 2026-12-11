@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 10, 2026 · v1.0 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v1.1 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -11,14 +11,14 @@ A physics-driven bare-knuckle brawler on Roblox where every punch is simulated, 
 | Working title | Knuckledust |
 | Genre | Physics fighting / arena brawler |
 | Platform | Roblox on PC, mobile and console, all supported at launch |
-| Art style | Smooth cartoon look on R15 characters with human proportions |
+| Art style | Smooth, clean block fighters in human proportions (custom body with R15 joints, no avatar meshes); every motion procedural |
 | Team | Solo developer |
 | Audience | Roblox players 10+ who like Battlegrounds and fighting games, plus creative players who enjoy building and sharing |
 | Session | 3 to 10 minute drop-in rounds |
 | Inspirations | Half Punch (ragdoll brawling on Roblox), Half Sword (physics melee), Gladio Mori (custom move editor) |
 | Universe / place | 10784154856 / 115902839804555 |
 
-**The hook:** other ragdoll brawlers let you swing freely; this one lets you author the swing. A move made in the editor fights on exactly the same physics as the built-in styles, so a clever creator can out-design the presets.
+**The hook:** other brawlers give you fixed swings; this one lets you author the swing. A move made in the editor fights on exactly the same physics as the built-in styles, so a clever creator can out-design the presets.
 
 ## Design pillars
 
@@ -27,7 +27,7 @@ Every feature should serve at least one of these four; anything that serves none
 - **Physics is the damage.** Knockdowns come from mass, speed and where you land the hit, not from health bars and canned animations.
 - **Moves are data.** Preset styles and player-made moves use one format and one runtime, so the editor is a first-class feature, not a side mode.
 - **Easy to throw, hard to master.** A new player lands a hit in their first 10 seconds; a veteran wins through spacing, timing and move design.
-- **Funny on the way to good.** Flailing, stumbling and ragdoll wipeouts are part of the fun and the clips people share.
+- **Funny on the way to good.** Flailing, stumbling and big knockdown wipeouts are part of the fun and the clips people share.
 
 ## Core gameplay loop
 
@@ -41,20 +41,33 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 
 ## Combat system
 
-### Active ragdoll
+### Procedural fighters (no ragdoll)
 
-- Standard R15 rig built from the player's own avatar (`CreateHumanoidModelFromDescription`), so avatars and clothing carry over and joints map one-to-one to the editor.
-- **Joint types:** characters built from a HumanoidDescription use Roblox's Avatar Joint Upgrade rig (`AnimationConstraint` joints instead of `Motor6D`). The rig code handles both; it finds each joint by name and class.
-- **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. Each is driven through its `Transform`.
-  - **Arms are physical (active ragdoll):** shoulder/elbow AnimationConstraints run with `IsKinematic = false`, so arms chase the pose with limited torque (AngularStrength 0.32, MaxTorque 2.5e5 × stiffness), swing with momentum and lag when tired or just hit. Their parts replicate from the physics owner like any physics object.
-  - **Legs are kinematic** (exact walk cycle and kicks) so the Humanoid walks reliably; other machines pose them from replicated state.
-- Every machine poses the fighters it sees from replicated attributes (Style, Guarding, Downed, root velocity, `KD_Move`/`KD_MoveT` = current move and server start time); the server poses its own copies for hit validation.
-- **Knockdown = full ragdoll:** the server's `Downed` attribute switches the posable joints off and turns on pre-built `BallSocketConstraint`s (angle-limited); limbs collide while down. Getting up switches the joints back on.
-- Humanoid automatic scaling and the Animator are removed so nothing rebuilds or overrides the joints. If fewer than 8 posable joints are found, the HUD shows a red "Rig problem" line.
-- Angle convention (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
-- Joint stiffness = `keyframe stiffness × style jointStrength` (how fast limbs chase the pose); drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
-- Legs run a procedural walk cycle scaled by speed; arms hold the style stance (or guard pose).
-- Knockdown: ragdoll as above, Humanoid enters `Physics`; get-up restores everything and stands the fighter upright.
+Every movement is procedural: stance, walk cycle, moves, held hands, knockdown falls and get-ups are computed each frame and written to `Motor6D.Transform`. Nothing is driven by physics joints or keyframed animation assets, and nothing goes limp.
+
+- **Body:** every fighter uses one custom body built in code (`Body.luau`) from smooth plain blocks in human proportions: 5.4 studs tall, legs half the height, arms to mid-thigh, head about 1/6.5 of the body. It has no avatar meshes, so no ridged hands or legs, and it looks like a clean R6-style block figure.
+  - **R15 layout and joints:** UpperTorso, LowerTorso, Head, upper/lower arms, hands, upper/lower legs and feet, joined by our own `Motor6D`s (Root, Waist, Neck, Shoulders, Elbows, Wrists, Hips, Knees, Ankles). Because the rig isn't built from a HumanoidDescription, Roblox's Avatar Joint Upgrade never swaps these for AnimationConstraints.
+  - **Avatar identity carries over:** the player's own head (with face) and their hats/hair are fitted to the body; skin, shirt and pants colours come from the avatar's body colours or a default outfit.
+  - **Collision:** only the HumanoidRootPart collides. Limbs are visual, massless and queryable, and hits are detected against them.
+- **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans into kicks, and the head counter-balances.
+- **Angle convention** (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
+- **Pose layers, in order:**
+  1. style stance (or guard pose);
+  2. leg walk cycle scaled by speed, with arm counter-swing and body bob;
+  3. breathing;
+  4. held hands (inverse kinematics aims the arm along the mouse direction);
+  5. the current move;
+  6. knockdown blend.
+- **Smoothing:** each joint eases toward its target (`1 − e^(−30 × strength × dt)`). Strength = keyframe stiffness × style jointStrength, so heavy styles wind up visibly; it dips to 25% for 0.35 s after a heavy hit (the body staggers) and to 65% when stamina is below 25.
+- **Knockdown:** a procedural fall. Over 0.32 s the body tips back onto the ground (Root joint transform) with arms flung out. It stays down until get-up, then rises over 0.5 s. Ground hits land on the lying body.
+- **Replication:** `Transform` doesn't replicate, so every machine poses every fighter it sees from replicated attributes:
+  - Style, Guarding and Downed;
+  - root velocity;
+  - `KD_Move` / `KD_MoveT`: the current move and its server start time;
+  - `KD_AimLeft` / `KD_AimRight`: held-hand aim.
+
+  The owning client poses its own fighter for zero-latency controls, other clients run `FighterAnimator`, and the server poses players at 30 Hz (and bots every frame) so hit checks see the same limbs.
+- Humanoid automatic scaling and the Animator are removed so nothing overrides the joints. If fewer than 8 posable joints are found, the HUD shows a red "Rig problem" line.
 
 ### Controls (shipped defaults)
 
@@ -80,10 +93,10 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 
 ### Hits and damage
 
-- **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: damage = speed (capped 55) × part multiplier × 0.3 × 0.7, 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part (arms replicate physically).
+- **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: damage = speed (capped 55) × part multiplier × 0.3 × 0.7, 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part on its own posed copy of the attacker (posed from the replicated aim).
 - **Damage = contact speed (studs/s) × body-part multiplier × 0.3**, only inside the move's active window; capped at 38 per hit; contacts under 6 studs/s are ignored.
 - Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms 0.5 · hands 0.45.
-- Fighters have **Balance 100**, not health. Hits drain it; it regenerates 6/s after 2.5 s without being hit. At 0 they are **knocked down** and ragdoll fully.
+- Fighters have **Balance 100**, not health. Hits drain it; it regenerates 6/s after 2.5 s without being hit. At 0 they are **knocked down**: a procedural fall onto their back, then a get-up.
 - Knockback: 1.1 studs/s per point of damage away from the attacker (×1.6 plus a pop-up on knockdown).
 - **Knockdowns score a point.** Get-up time comes from the style (1.5–2.2 s, −0.15 s per Quick Up point, minimum 0.8 s). On standing, balance = the get-up pool (60) and the fighter is invulnerable for 0.9 s (stops juggling).
 - **Ground hits** (kicks and stomps on downed players, every mode) drain 12 from the get-up pool (minimum 10) and push the get-up back 0.45 s, never past 6 s total.
@@ -231,8 +244,9 @@ Each client simulates its own fighter for responsive controls; the server is the
 
 ```
 Shared (ReplicatedStorage.Shared): Types, Config, JointLimits, MoveRunner, MoveMath,
-        MoveValidator, MoveCodec, Styles, Cosmetics, FighterPoser, Rig, Remotes
-Client: FighterController (ragdoll driver, hit reporter) · InputController · CameraController
+        MoveValidator, MoveCodec, Styles, Cosmetics, Icons, Body, FighterPoser, Rig, PoseFK, Remotes
+Client: FighterController (procedural driver, hit reporter) · FighterAnimator (poses other fighters)
+        InputController · CameraController
         HUD · Menu · Editor
 Server: CombatService (move starts, hit validator, balance, grabs, falls, physics guard)
         MoveService (move validator, library, share codes, board) · ProfileService (DataStore)
@@ -243,7 +257,7 @@ Server: CombatService (move starts, hit validator, balance, grabs, falls, physic
 
 - Each player owns the physics of their own character parts, so punches feel instant.
 - The client tells the server when it starts a move (`MoveStart` with a binding, never a move) and reports hits as claims (victim, part, contact speed, binding). The server applies balance damage only after validation.
-- Opponents' ragdolls replicate through Roblox physics; during grabs the grabber owns both bodies so both players see the same throw.
+- Opponents' root positions replicate through Roblox physics and their limbs are posed locally from replicated attributes; during grabs the grabber owns both bodies so both players see the same throw.
 - State the UI needs (Balance, Stamina, Downed, Guarding, Grabbed, Grabbing, Style) replicates as model attributes.
 
 ### Anti-exploit checks
@@ -265,7 +279,7 @@ Server: CombatService (move starts, hit validator, balance, grabs, falls, physic
 
 Build the feel first: each phase ends with a playtest gate.
 
-1. **Ragdoll prototype.** Active ragdoll holds a guard, walks, stays upright, recovers from shoves. *Gate: it feels good to just move around.* — built
+1. **Movement prototype.** The procedural body holds a guard, walks, staggers from hits, falls and gets up. *Gate: it feels good to just move around.* — built
 2. **One move, one hit.** Moves from data; contact detection; balance damage; knockdown and get-up. *Gate: landing a punch feels satisfying.* — built
 3. **Styles and netcode.** Brawler and Boxer; server hit validation; 8-player test. *Gate: fights feel fair at ~150 ms ping.* — built, needs the 8-player test
 4. **Move editor v1.** Pose, timeline, preview, save to DataStore, validation, equip to slots. *Gate: a new tester builds a working move in under 5 minutes.* — built
@@ -286,7 +300,7 @@ Build the feel first: each phase ends with a playtest gate.
 
 - **Physics feel varies with ping and frame rate.** Mitigation: tune joint smoothing in `Rig.luau`, the hit window slack and the speed cap after the 8-player test.
 - **Power budget tuning.** The cap (60) is set just above the strongest preset; watch the Community board for degenerate moves and tighten per-joint ranges first.
-- **Avatar variety.** Very large or tiny avatars change reach; consider normalising body scale in fights if it shows up in data.
+- **Avatar variety.** Solved by design: every fighter uses the same body, so reach is equal; only the head, hats and colours come from the avatar.
 - **Audio** (hit thuds, crowd, music) and **VFX polish** are not in the slice yet.
 - **Console** is supported in code but must be enabled in the experience settings after the content questionnaire.
 
@@ -294,7 +308,7 @@ Build the feel first: each phase ends with a playtest gate.
 
 | Area | State |
 |---|---|
-| Active ragdoll, stance, walk cycle, knockdown/get-up | Implemented |
+| Procedural block body (R15 joints), stance, walk cycle, held-hand aiming, knockdown fall/get-up | Implemented |
 | Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |

@@ -3,12 +3,12 @@
 -- bot in the gym and arena bots that fill in when fewer than two people are fighting. Bots use
 -- the same rig, styles, moves and CombatService rules as players.
 
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveRunner = require(Shared.MoveRunner)
@@ -51,22 +51,15 @@ local PALETTES = {
 }
 
 local function makeModel(name: string, dummy: boolean): Model
-	local desc = Instance.new("HumanoidDescription")
 	local pal = PALETTES[math.random(1, #PALETTES)]
-	local skin = if dummy then Color3.fromRGB(200, 160, 110) else pal[1]
-	desc.HeadColor = skin
-	desc.LeftArmColor = skin
-	desc.RightArmColor = skin
-	desc.TorsoColor = if dummy then Color3.fromRGB(150, 110, 70) else pal[2]
-	desc.LeftLegColor = if dummy then Color3.fromRGB(150, 110, 70) else pal[3]
-	desc.RightLegColor = if dummy then Color3.fromRGB(150, 110, 70) else pal[3]
-	local model = Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
-	model.Name = name
-	local animate = model:FindFirstChild("Animate")
-	if animate then
-		animate:Destroy()
-	end
-	return model
+	local sack = Color3.fromRGB(150, 110, 70)
+	return Body.Build({
+		name = name,
+		skin = if dummy then Color3.fromRGB(200, 160, 110) else pal[1],
+		top = if dummy then sack else pal[2],
+		pants = if dummy then sack else pal[3],
+		shoes = if dummy then sack else Color3.fromRGB(35, 35, 40),
+	})
 end
 
 local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, styleId: string?, parent: Instance): Bot?
@@ -278,23 +271,17 @@ local function step(dt: number)
 			bot.model:Destroy()
 			continue
 		end
-		-- ragdoll state follows the server's Downed flag
+		-- knockdowns are animated by the poser (fall, lie, get up); bots just stop acting
+		local state = bot.poser
+		state.downed = f.downed
 		if f.downed ~= bot.ragdolled then
 			bot.ragdolled = f.downed
-			bot.driver:SetRagdoll(f.downed)
 			bot.facing.Enabled = not f.downed
-			if f.downed then
-				f.humanoid:ChangeState(Enum.HumanoidStateType.Physics)
-			else
-				local pos = f.root.Position
-				local look = f.root.CFrame.LookVector
-				local flat = Vector3.new(look.X, 0, look.Z)
-				flat = if flat.Magnitude > 0.1 then flat.Unit else Vector3.zAxis
-				bot.model:PivotTo(CFrame.lookAt(pos + Vector3.new(0, 2.5, 0), pos + Vector3.new(0, 2.5, 0) + flat))
-				f.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end
+			f.humanoid.WalkSpeed = if f.downed or bot.kind == "Dummy" then 0 else (Styles.ById[f.styleId] or Styles.ById[Styles.Default]).stats.walkSpeed
 		end
 		if f.downed then
+			local pose, _, _, body = FighterPoser.Compute(state, dt)
+			bot.driver:SetPose(pose, body)
 			continue
 		end
 		if bot.kind == "Dummy" and (f.root.Position - bot.home.Position).Magnitude > 6 then
@@ -303,7 +290,6 @@ local function step(dt: number)
 		end
 		-- pose
 		local cur = f.current
-		local state = bot.poser
 		state.style = Styles.ById[f.styleId] or state.style
 		state.guarding = f.guarding
 		state.speed = Vector3.new(f.root.AssemblyLinearVelocity.X, 0, f.root.AssemblyLinearVelocity.Z).Magnitude
@@ -319,10 +305,10 @@ local function step(dt: number)
 		else
 			state.move = nil
 		end
-		local pose, strength, live = FighterPoser.Compute(state, dt)
+		local pose, strength, live, body = FighterPoser.Compute(state, dt)
 		local stamina = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
 		bot.driver:SetStrength(strength * stamina * (Styles.ById[f.styleId].stats.jointStrength))
-		bot.driver:SetPose(pose)
+		bot.driver:SetPose(pose, body)
 		if state.move then
 			detectHits(bot, live)
 		end
