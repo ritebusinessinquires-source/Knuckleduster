@@ -216,7 +216,7 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 				nextSend = t + 1 / SERVER_RATE
 			end
 			if send then
-				local torque, responsiveness = Ragdoll.Tone(self.strength)
+				local torqueMult, speedMult = Ragdoll.Tone(self.strength)
 				for name, j in self.joints do
 					local mu = j.muscle
 					if not mu then
@@ -235,12 +235,13 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 						j.sent = target
 						mu.target.CFrame = j.motor.C0 * CFrame.fromEulerAnglesXYZ(math.rad(target.X), math.rad(target.Y), math.rad(target.Z))
 					end
-					local want = mu.base * torque
+					local want = mu.base * torqueMult
 					local align = mu.align
 					if math.abs(align.MaxTorque - want) > want * 0.03 then
 						align.MaxTorque = want
 					end
-					if math.abs(align.Responsiveness - responsiveness) > 1 then
+					local responsiveness = math.clamp(mu.speed * speedMult, 5, 200)
+					if math.abs(align.Responsiveness - responsiveness) > 0.5 then
 						align.Responsiveness = responsiveness
 					end
 				end

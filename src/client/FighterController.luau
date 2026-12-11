@@ -72,7 +72,7 @@ local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
 local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
 local TAP_TIME = 0.22
-local HIT_REACT = 0.9 -- how hard a struck limb snaps away, relative to the body's knockback
+local HIT_REACT = Config.HitReact
 local nextHandSend = 0
 local running = false
 local bodyYaw: number? = nil -- where the body faces (degrees); follows the camera at a turn rate

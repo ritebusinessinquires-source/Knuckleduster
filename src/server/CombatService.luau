@@ -427,8 +427,7 @@ end
 
 -- Damage ----------------------------------------------------------------------------------
 
--- How hard the struck limb snaps away, relative to the body's knockback
-local HIT_REACT = 0.9
+local HIT_REACT = Config.HitReact
 
 -- Knockback goes to whoever simulates the body: the player's client, or here for bots (and
 -- players whose body the server holds). The struck part snaps away from the hit and the

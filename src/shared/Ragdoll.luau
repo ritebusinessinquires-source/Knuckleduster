@@ -2,8 +2,13 @@
 -- Active ragdoll (Half Punch style). Every fighter is a physics body all the time: each limb is
 -- its own physical part hanging from a BallSocketConstraint, and a "muscle" (AlignOrientation)
 -- pulls it toward the angle the animator wants. Stance, walk cycle, punches, guards and get-ups
--- are only targets: the limbs get there with mass, momentum and lag, wobble when hit and swing
+-- are only targets: the limbs get there with weight, momentum and lag, wobble when hit and swing
 -- through. Muscle strength follows the style, the move's keyframe stiffness, stamina and hits.
+--
+-- Each muscle is only a few times stronger than the weight it holds up (Config.MuscleStrength),
+-- and not instant (Config.MuscleSpeed), so the physics shows: a weakened guard sags, a punch
+-- whips, the chest twists with the arm that throws it and the upper body sways at the waist.
+-- Standing fighters' bodies collide with each other (not with their own parts or the world).
 --
 -- Knocked down, the muscles go slack (a few percent, so elbows and knees don't fold backwards),
 -- the joint limits switch on and the limbs collide with the world and other bodies: the fighter
@@ -17,26 +22,28 @@
 -- also sets the limp / standing muscle tone itself, so a body is right whoever simulates it.
 
 local Body = require(script.Parent.Body)
+local Config = require(script.Parent.Config)
 
 local Ragdoll = {}
 
 Ragdoll.Group = Body.RagGroup
 
--- per joint: cone limit and twist limit while limp (degrees), muscle torque at strength 1
+-- per joint: cone and twist limit while limp (degrees); muscle strength at strength 1 as a
+-- multiple of the gravity torque of everything below the joint; muscle speed (responsiveness)
 local JOINTS: { { any } } = {
-	{ "Neck", 45, 40, 4000 },
-	{ "Waist", 35, 30, 30000 },
-	{ "Shoulder", 115, 70, 9000 },
-	{ "Elbow", 100, 10, 4500 },
-	{ "Wrist", 35, 15, 1500 },
-	{ "Hip", 85, 25, 14000 },
-	{ "Knee", 100, 8, 9000 },
-	{ "Ankle", 25, 8, 2500 },
+	{ "Neck", 45, 40, 6, 13 },
+	{ "Waist", 35, 30, 5, 11 },
+	{ "Shoulder", 115, 70, 7, 15 },
+	{ "Elbow", 100, 10, 7, 16 },
+	{ "Wrist", 35, 15, 6, 14 },
+	{ "Hip", 85, 25, 8, 18 },
+	{ "Knee", 100, 8, 8, 18 },
+	{ "Ankle", 25, 8, 6, 16 },
 }
+local MIN_TORQUE = 150
 local LIMB_DENSITY = 0.35 -- light limbs: the Humanoid carries the body without sagging
 local ROOT_DENSITY = 6
-local RESPONSIVENESS = 32 -- muscle speed at strength 1 (higher = snappier, less lag)
-local LIMP_TORQUE = 0.012 -- fraction of a muscle left while knocked down (well under gravity)
+local LIMP_TORQUE = 0.03 -- fraction of a muscle left while knocked down (well under gravity)
 local LIMP_RESPONSIVENESS = 6
 -- the pose a slack muscle drifts toward (keeps joints bending the natural way)
 local LIMP_POSE: { [string]: Vector3 } = {
@@ -53,15 +60,16 @@ export type Muscle = {
 	target: Attachment, -- on the parent part: CFrame = C0 * target rotation
 	socket: BallSocketConstraint?,
 	base: number, -- torque at strength 1
+	speed: number, -- responsiveness at strength 1
 }
 
-local function jointInfo(name: string): (number, number, number)
+local function jointInfo(name: string): (number, number, number, number)
 	for _, j in JOINTS do
 		if string.find(name, j[1], 1, true) then
-			return j[2], j[3], j[4]
+			return j[2], j[3], j[4], j[5]
 		end
 	end
-	return 45, 20, 3000
+	return 45, 20, 6, 14
 end
 
 -- A rotation whose X axis (the socket's primary axis) points along `dir`.
@@ -77,10 +85,11 @@ local function isLimbMotor(d: Instance): boolean
 	return d:IsA("Motor6D") and d.Name ~= "Root" and d.Part0 ~= nil and d.Part1 ~= nil and not d:FindFirstAncestorOfClass("Accessory")
 end
 
-local function noCollide(a: Instance?, b: Instance?)
-	if a and b and a:IsA("BasePart") and b:IsA("BasePart") then
+-- `standing`: only while standing (a limp body may land on itself)
+local function noCollide(a: Instance?, b: Instance?, standing: boolean?)
+	if a and b and a ~= b and a:IsA("BasePart") and b:IsA("BasePart") then
 		local n = Instance.new("NoCollisionConstraint")
-		n.Name = "KD_RagNC"
+		n.Name = if standing then "KD_RagNCStand" else "KD_RagNC"
 		n.Part0 = a
 		n.Part1 = b
 		n.Parent = a
@@ -91,19 +100,86 @@ local function euler(v: Vector3): CFrame
 	return CFrame.fromEulerAnglesXYZ(math.rad(v.X), math.rad(v.Y), math.rad(v.Z))
 end
 
--- Server, once per body (after its Motor6Ds exist): turns every limb joint into a ball socket
--- with a muscle, switches the limb Motor6Ds off and gives the parts their weights.
+local function setParts(model: Model, limp: boolean)
+	for _, c in model:GetChildren() do
+		if not c:IsA("BasePart") then
+			continue
+		end
+		if c.Name == "HumanoidRootPart" then
+			c.CollisionGroup = if limp then Body.GhostGroup else "Default"
+			c.CanCollide = not limp
+			c.Massless = limp -- limp: the root just rides the pelvis
+		else
+			-- standing: other fighters' bodies only; limp: the world too
+			c.CollisionGroup = if limp then Ragdoll.Group else Body.Group
+			c.CanCollide = true
+			c.Massless = false
+		end
+	end
+	-- a limp body may land on itself; a standing one never touches itself
+	for _, d in model:GetDescendants() do
+		if d:IsA("NoCollisionConstraint") and d.Name == "KD_RagNCStand" then
+			d.Enabled = not limp
+		end
+	end
+end
+
+-- Server, once per body (after its Motor6Ds exist and the body stands at rest): turns every limb
+-- joint into a ball socket with a muscle, switches the limb Motor6Ds off and gives the parts
+-- their weights.
 function Ragdoll.Setup(model: Model)
 	if model:GetAttribute("KD_RagReady") then
 		return
 	end
-	for _, d in model:GetDescendants() do
-		if not isLimbMotor(d) then
-			continue
+	-- weights first: each muscle's strength follows the weight it carries
+	local limbs: { BasePart } = {}
+	for _, c in model:GetChildren() do
+		if c:IsA("BasePart") then
+			if c.Name == "HumanoidRootPart" then
+				c.CustomPhysicalProperties = PhysicalProperties.new(ROOT_DENSITY, 0.3, 0)
+			else
+				c.CustomPhysicalProperties = PhysicalProperties.new(LIMB_DENSITY, 0.6, 0.1)
+				c.Massless = false
+				table.insert(limbs, c)
+			end
 		end
-		local m = d :: Motor6D
+	end
+	local motors: { Motor6D } = {}
+	local below: { [BasePart]: { BasePart } } = {}
+	for _, d in model:GetDescendants() do
+		if isLimbMotor(d) then
+			local m = d :: Motor6D
+			table.insert(motors, m)
+			local p0 = m.Part0 :: BasePart
+			below[p0] = below[p0] or {}
+			table.insert(below[p0], m.Part1 :: BasePart)
+		end
+	end
+	local function gather(p: BasePart, out: { BasePart }, depth: number)
+		table.insert(out, p)
+		local kids = below[p]
+		if kids and depth < 8 then
+			for _, c in kids do
+				gather(c, out, depth + 1)
+			end
+		end
+	end
+	local gravity = workspace.Gravity
+	for _, m in motors do
 		local p0, p1 = m.Part0 :: BasePart, m.Part1 :: BasePart
-		local cone, twist, torque = jointInfo(m.Name)
+		local cone, twist, strength, speed = jointInfo(m.Name)
+		-- gravity torque of everything hanging below this joint, held out sideways
+		local parts = {}
+		gather(p1, parts, 0)
+		local mass, moment = 0, Vector3.zero
+		for _, p in parts do
+			local pm = p:GetMass()
+			mass += pm
+			moment += p.Position * pm
+		end
+		local jointPos = (p0.CFrame * m.C0).Position
+		local lever = if mass > 0 then math.max(0.4, (moment / mass - jointPos).Magnitude) else 1
+		local torque = math.max(MIN_TORQUE, strength * mass * gravity * lever)
 		-- the socket: its axis runs from the joint toward the child part, so the (limp) cone
 		-- limit is "how far the limb swings" and the twist limit "how far it rolls"
 		local away = -m.C1.Position
@@ -146,40 +222,55 @@ function Ragdoll.Setup(model: Model)
 		align.Attachment0 = own
 		align.Attachment1 = target
 		align.RigidityEnabled = false
-		align.ReactionTorqueEnabled = false
-		align.MaxTorque = torque
-		align.Responsiveness = RESPONSIVENESS
+		-- a limb pushes back on what it hangs from (a punch twists the chest, the head rocks the
+		-- torso); joints on the pelvis don't, so the Humanoid isn't fought
+		align.ReactionTorqueEnabled = p0.Name ~= "LowerTorso"
+		align.MaxTorque = torque * Config.MuscleStrength
+		align.Responsiveness = math.clamp(speed * Config.MuscleSpeed, 5, 200)
 		align:SetAttribute("Base", torque)
+		align:SetAttribute("Speed", speed)
 		align.Parent = p1
 		noCollide(p0, p1)
 		m.Enabled = false -- kept only for its C0 / C1 (editor pedestal, measurements)
 	end
-	-- arms rest against the torso, legs against each other
+	-- a limp body: arms rest against the torso, legs against each other
 	local function get(name: string): Instance?
 		return model:FindFirstChild(name)
 	end
+	local limp: { [Instance]: { [Instance]: boolean } } = {}
+	local function limpPair(a: Instance?, b: Instance?)
+		if a and b then
+			limp[a] = limp[a] or {}
+			limp[a][b] = true
+			noCollide(a, b)
+		end
+	end
+	for _, m in motors do
+		limp[m.Part0 :: BasePart] = limp[m.Part0 :: BasePart] or {}
+		limp[m.Part0 :: BasePart][m.Part1 :: BasePart] = true
+	end
 	for _, side in { "Left", "Right" } do
 		for _, limb in { "UpperArm", "LowerArm", "Hand" } do
-			noCollide(get("UpperTorso"), get(side .. limb))
-			noCollide(get("LowerTorso"), get(side .. limb))
+			limpPair(get("UpperTorso"), get(side .. limb))
+			limpPair(get("LowerTorso"), get(side .. limb))
 		end
-		noCollide(get("Head"), get(side .. "UpperArm"))
+		limpPair(get("Head"), get(side .. "UpperArm"))
 	end
 	for _, a in { "UpperLeg", "LowerLeg", "Foot" } do
 		for _, b in { "UpperLeg", "LowerLeg", "Foot" } do
-			noCollide(get("Left" .. a), get("Right" .. b))
+			limpPair(get("Left" .. a), get("Right" .. b))
 		end
 	end
-	for _, c in model:GetChildren() do
-		if c:IsA("BasePart") then
-			if c.Name == "HumanoidRootPart" then
-				c.CustomPhysicalProperties = PhysicalProperties.new(ROOT_DENSITY, 0.3, 0)
-			else
-				c.CustomPhysicalProperties = PhysicalProperties.new(LIMB_DENSITY, 0.6, 0)
-				c.Massless = false
+	-- standing: none of a fighter's own parts touch each other (they still hit other fighters)
+	for i = 1, #limbs do
+		for j = i + 1, #limbs do
+			local a, b = limbs[i], limbs[j]
+			if not ((limp[a] and limp[a][b]) or (limp[b] and limp[b][a])) then
+				noCollide(a, b, true)
 			end
 		end
 	end
+	setParts(model, false)
 	model:SetAttribute("KD_RagReady", true)
 end
 
@@ -196,34 +287,19 @@ function Ragdoll.Muscles(model: Model): { [string]: Muscle }
 		local socket = p1:FindFirstChild(`KD_Rag{m.Name}`)
 		if align and align:IsA("AlignOrientation") and align.Attachment1 then
 			local base = align:GetAttribute("Base")
+			local speed = align:GetAttribute("Speed")
 			out[m.Name] = {
 				name = m.Name,
 				motor = m,
 				align = align,
 				target = align.Attachment1 :: Attachment,
 				socket = if socket and socket:IsA("BallSocketConstraint") then socket else nil,
-				base = if type(base) == "number" then base else 3000,
+				base = if type(base) == "number" then base else 1000,
+				speed = if type(speed) == "number" then speed else 14,
 			}
 		end
 	end
 	return out
-end
-
-local function setParts(model: Model, limp: boolean)
-	for _, c in model:GetChildren() do
-		if not c:IsA("BasePart") then
-			continue
-		end
-		if c.Name == "HumanoidRootPart" then
-			c.CollisionGroup = if limp then Body.Group else "Default"
-			c.CanCollide = not limp
-			c.Massless = limp -- limp: the root just rides the pelvis
-		else
-			c.CollisionGroup = if limp then Ragdoll.Group else Body.Group
-			c.CanCollide = limp
-			c.Massless = false
-		end
-	end
 end
 
 local function setLimits(model: Model, on: boolean)
@@ -263,8 +339,8 @@ function Ragdoll.Release(model: Model, rootFrame: CFrame?, simulated: boolean)
 	setParts(model, false)
 	if simulated then
 		for _, mu in Ragdoll.Muscles(model) do
-			mu.align.MaxTorque = mu.base
-			mu.align.Responsiveness = RESPONSIVENESS
+			mu.align.MaxTorque = mu.base * Config.MuscleStrength
+			mu.align.Responsiveness = math.clamp(mu.speed * Config.MuscleSpeed, 5, 200)
 		end
 	end
 	if rootFrame then
@@ -280,10 +356,11 @@ function Ragdoll.Release(model: Model, rootFrame: CFrame?, simulated: boolean)
 	end
 end
 
--- Muscle settings for a strength multiplier (1 = the style's normal; low = loose and laggy).
+-- Muscle multipliers for a strength (1 = the style's normal; low = weak and laggy): torque and
+-- responsiveness, applied to each muscle's own base values.
 function Ragdoll.Tone(strength: number): (number, number)
 	local s = math.clamp(strength, 0.05, 3)
-	return s, math.clamp(RESPONSIVENESS * math.sqrt(s), 8, 120)
+	return s * Config.MuscleStrength, math.sqrt(s) * Config.MuscleSpeed
 end
 
 function Ragdoll.IsLimp(model: Model): boolean
@@ -309,15 +386,19 @@ function Ragdoll.Fling(model: Model, velocity: Vector3)
 	end
 end
 
--- A struck limb or head snaps away from the hit (the muscles pull it back). Call on the machine
--- that simulates the fighter.
+-- A struck limb or head snaps away from the hit, the upper body rocks with it, and the muscles
+-- pull everything back. Call on the machine that simulates the fighter.
 function Ragdoll.HitReact(model: Model, partName: string, velocity: Vector3)
 	local part = model:FindFirstChild(partName)
 	if part and part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" and velocity.Magnitude == velocity.Magnitude then
-		part:ApplyImpulse(velocity * part.AssemblyMass)
+		part:ApplyImpulse(velocity * part:GetMass())
 		local upper = model:FindFirstChild("UpperTorso")
 		if upper and upper:IsA("BasePart") and upper ~= part then
-			upper:ApplyImpulse(velocity * upper.AssemblyMass * 0.35) -- the whole upper body rocks
+			upper:ApplyImpulse(velocity * upper:GetMass() * 0.6)
+		end
+		local head = model:FindFirstChild("Head")
+		if head and head:IsA("BasePart") and head ~= part then
+			head:ApplyImpulse(velocity * head:GetMass() * 0.5) -- the head whips with the body
 		end
 	end
 end

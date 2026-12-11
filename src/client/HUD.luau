@@ -559,9 +559,9 @@ function HUD.Start()
 	-- build number (servers keep running the version they started with)
 	UI.label(`build {Config.BuildNumber}`, {
 		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -8, 1, -4),
-		Size = UDim2.fromOffset(120, 14),
-		TextSize = 11,
+		Position = UDim2.new(1, -24, 1, -6),
+		Size = UDim2.fromOffset(120, 16),
+		TextSize = 13,
 		TextColor3 = T.Sub,
 		TextTransparency = 0.35,
 		TextXAlignment = Enum.TextXAlignment.Right,

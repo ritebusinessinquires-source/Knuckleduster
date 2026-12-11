@@ -16,10 +16,11 @@ local RunService = game:GetService("RunService")
 
 local Body = {}
 
-Body.Group = "KD_Body" -- body parts: no collisions with the world or each other
+Body.Group = "KD_Body" -- standing limbs: collide with other fighters' bodies, not the world
 Body.HitGroup = "KD_Hit" -- spatial queries that must find body parts use this group
-Body.RagGroup = "KD_Rag" -- limbs of a knocked-down (ragdolled) body: collide with the world and each other
+Body.RagGroup = "KD_Rag" -- limbs of a knocked-down (limp) body: collide with the world and each other
 Body.ChipGroup = "KD_Chip" -- client-side hit debris: lands on the world, ignores fighters
+Body.GhostGroup = "KD_Ghost" -- collides with nothing (a limp body's HumanoidRootPart)
 
 -- R15 joints: name, parent part, child part (the Motor6D lives in the child, as on R15)
 Body.Joints = {
@@ -209,8 +210,9 @@ function Body.Build(o: Options): Model
 	return model
 end
 
--- Server only: body parts don't collide with the world or each other (the HumanoidRootPart
--- does all the colliding), but queries in KD_Hit still find them.
+-- Server only. Standing limbs don't touch the world (the HumanoidRootPart does the walking) but
+-- do bump into other fighters and shove limp bodies; a fighter's own parts are kept apart by
+-- NoCollisionConstraints (Ragdoll.Setup). Queries in KD_Hit find every body part.
 local groupsReady = false
 function Body.SetupCollisionGroups()
 	if groupsReady or not RunService:IsServer() then
@@ -218,22 +220,25 @@ function Body.SetupCollisionGroups()
 	end
 	groupsReady = true
 	local PhysicsService = game:GetService("PhysicsService")
-	for _, g in { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup } do
+	local all = { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup, Body.GhostGroup }
+	for _, g in all do
 		if not PhysicsService:IsCollisionGroupRegistered(g) then
 			PhysicsService:RegisterCollisionGroup(g)
 		end
 	end
 	PhysicsService:CollisionGroupSetCollidable(Body.Group, "Default", false)
-	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.Group, false)
+	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.Group, true) -- fighters bump into each other
 	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.HitGroup, true)
-	-- ragdolls land on the floor and props, pile on each other and get shoved by walkers
+	-- limp bodies land on the floor and props, pile on each other and get shoved by walkers
 	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, "Default", true)
 	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.RagGroup, true)
-	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.Group, false)
+	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.Group, true)
 	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.HitGroup, true)
-	for _, g in { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup } do
+	for _, g in all do
 		PhysicsService:CollisionGroupSetCollidable(Body.ChipGroup, g, false)
+		PhysicsService:CollisionGroupSetCollidable(Body.GhostGroup, g, false)
 	end
+	PhysicsService:CollisionGroupSetCollidable(Body.GhostGroup, "Default", false)
 end
 
 -- Collision and mass setup shared by every fighter body. The Humanoid forces CanCollide on
@@ -254,7 +259,8 @@ function Body.Prepare(model: Model)
 				d.Massless = true
 				d.CollisionGroup = Body.Group
 				if d.Parent ~= model then
-					d.CanQuery = false -- accessory handles: never hit targets
+					d.CanQuery = false -- accessory handles: never hit targets, never collide
+					d.CollisionGroup = Body.GhostGroup
 				end
 			end
 		end
