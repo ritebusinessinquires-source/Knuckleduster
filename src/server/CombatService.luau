@@ -3,6 +3,7 @@
 -- knockdowns, fall damage and the physics sanity checks. Clients simulate their own fighters;
 -- nothing they send changes balance or score without passing the checks in this file.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -10,10 +11,13 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
+local FighterPoser = require(Shared.FighterPoser)
 local Impulse = require(Shared.Impulse)
 local MoveMath = require(Shared.MoveMath)
+local MoveCodec = require(Shared.MoveCodec)
 local MoveRunner = require(Shared.MoveRunner)
 local Remotes = require(Shared.Remotes)
+local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
@@ -79,6 +83,29 @@ local KillFeedRemote: RemoteEvent
 local function now(): number
 	return os.clock()
 end
+
+-- Tells every machine which move a fighter is doing so it can animate it (Motor6D
+-- transforms are local). Presets and taunts go by id; custom moves as JSON.
+local function publishMove(f: Fighter, move: Move?, start: number?)
+	if not move or not start then
+		f.model:SetAttribute("KD_MoveT", 0)
+		return
+	end
+	local key
+	if Styles.FindMove(move.id) == move then
+		key = "p:" .. move.id
+	elseif Cosmetics.Taunts[move.id] == move then
+		key = "t:" .. move.id
+	else
+		key = "j:" .. HttpService:JSONEncode(MoveCodec.Encode(move))
+	end
+	if f.model:GetAttribute("KD_Move") ~= key then
+		f.model:SetAttribute("KD_Move", key)
+	end
+	f.model:SetAttribute("KD_MoveT", workspace:GetServerTimeNow() - (now() - start))
+end
+
+local posePlayers: (number) -> ()
 
 local function statsFor(move: Move): MoveMath.Stats
 	local s = statsCache[move]
@@ -277,6 +304,7 @@ function CombatService.Reset(f: Fighter)
 	f.stamina = Config.MaxStamina
 	f.cooldowns = {}
 	f.current = nil
+	publishMove(f, nil)
 	if f.downed then
 		f.downed = false
 		setAttr(f, "Downed", false)
@@ -355,6 +383,7 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 	local start = t - math.clamp(latency or 0, 0, 0.2)
 	f.current = { binding = binding, move = move, stats = stats, start = start, hits = {} }
 	f.cooldowns[move.id] = start + stats.duration + move.cooldown
+	publishMove(f, move, start)
 	if move.lunge and move.lunge ~= 0 then
 		f.allowFastUntil = t + stats.duration + 0.5
 	end
@@ -386,6 +415,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	victim.balance = 0
 	victim.guarding = false
 	victim.current = nil
+	publishMove(victim, nil)
 	setAttr(victim, "Guarding", false)
 	setAttr(victim, "Downed", true)
 	if victim.grab then
@@ -819,6 +849,60 @@ end
 
 -- Remotes ---------------------------------------------------------------------------------
 
+-- Server copies of player fighters are posed too (transforms don't replicate), so the
+-- striker-near-victim check in validateClaim sees the same limbs the attacker saw.
+type ServerPose = { driver: Rig.Driver, state: FighterPoser.State }
+local serverPoses: { [Model]: ServerPose } = {}
+local poseAccum = 0
+
+posePlayers = function(dt: number)
+	poseAccum += dt
+	if poseAccum < 1 / 30 then
+		return
+	end
+	local step = poseAccum
+	poseAccum = 0
+	local t = now()
+	for model in serverPoses do
+		if not fighters[model] then
+			serverPoses[model] = nil
+		end
+	end
+	for model, f in fighters do
+		if not f.player or not model.Parent then
+			continue
+		end
+		local sp = serverPoses[model]
+		if not sp then
+			local driver = Rig.TryDriver(model)
+			if not driver then
+				continue
+			end
+			sp = { driver = driver, state = FighterPoser.NewState(styleOf(f)) }
+			serverPoses[model] = sp
+		end
+		sp.driver:SetRagdoll(f.downed)
+		if f.downed then
+			continue
+		end
+		local state = sp.state
+		state.style = styleOf(f)
+		state.guarding = f.guarding
+		local v = f.root.AssemblyLinearVelocity
+		state.speed = Vector3.new(v.X, 0, v.Z).Magnitude
+		local cur = f.current
+		if cur and t - cur.start <= cur.stats.duration then
+			state.move = cur.move
+			state.moveTime = t - cur.start
+		else
+			state.move = nil
+		end
+		local pose = FighterPoser.Compute(state, step)
+		sp.driver:SetStrength(4) -- no smoothing lag on the server's copy
+		sp.driver:SetPose(pose)
+	end
+end
+
 function CombatService.Start()
 	EffectRemote = Remotes.Event("Effect")
 	KnockbackRemote = Remotes.Event("Knockback")
@@ -920,6 +1004,7 @@ function CombatService.Start()
 	end)
 
 	RunService.Heartbeat:Connect(upkeep)
+	RunService.PreSimulation:Connect(posePlayers)
 end
 
 return CombatService

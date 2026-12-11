@@ -263,8 +263,9 @@ local STRIKERS = {
 local overlap = OverlapParams.new()
 overlap.FilterType = Enum.RaycastFilterType.Exclude
 
-local function detectHits(cur: Current)
-	if not char then
+local function detectHits(cur: Current, live: boolean)
+	local d = driver
+	if not char or not d then
 		return
 	end
 	overlap.FilterDescendantsInstances = { char }
@@ -274,8 +275,9 @@ local function detectHits(cur: Current)
 		if not striker or not striker:IsA("BasePart") then
 			continue
 		end
-		local speed = striker.AssemblyLinearVelocity.Magnitude
-		if speed < Config.MinContactSpeed then
+		-- tracked every frame of the move so the speed is known when it goes live
+		local speed = d:PartSpeed(striker)
+		if not live or speed < Config.MinContactSpeed then
 			continue
 		end
 		local touched: { [Model]: BasePart } = {}
@@ -433,8 +435,8 @@ local function step(dt: number)
 		mult *= Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (1 - (looseUntil - t) / Config.HitLooseTime)
 	end
 	d:SetStrength(math.max(0.05, mult))
-	if live and cur then
-		detectHits(cur)
+	if cur and current == cur then
+		detectHits(cur, live)
 	end
 	-- movement speed: slower while guarding or swinging
 	local speed = style.stats.walkSpeed

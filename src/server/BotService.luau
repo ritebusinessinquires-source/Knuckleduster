@@ -160,7 +160,7 @@ local STRIKERS = {
 	Torso = { "UpperTorso" },
 }
 
-local function detectHits(bot: Bot)
+local function detectHits(bot: Bot, live: boolean)
 	local f = bot.fighter
 	local cur = f.current
 	if not cur then
@@ -173,8 +173,9 @@ local function detectHits(bot: Bot)
 		if not striker or not striker:IsA("BasePart") then
 			continue
 		end
-		local speed = striker.AssemblyLinearVelocity.Magnitude
-		if speed < Config.MinContactSpeed then
+		-- track every frame of the move so the speed is known when it goes live
+		local speed = bot.driver:PartSpeed(striker)
+		if not live or speed < Config.MinContactSpeed then
 			continue
 		end
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), params) do
@@ -319,15 +320,11 @@ local function step(dt: number)
 			state.move = nil
 		end
 		local pose, strength, live = FighterPoser.Compute(state, dt)
-		bot.poseAccum = (bot.poseAccum or 0) + dt
-		if bot.poseAccum >= 1 / 30 or live then
-			bot.poseAccum = 0
-			bot.driver:SetPose(pose)
-		end
 		local stamina = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
 		bot.driver:SetStrength(strength * stamina * (Styles.ById[f.styleId].stats.jointStrength))
-		if live then
-			detectHits(bot)
+		bot.driver:SetPose(pose)
+		if state.move then
+			detectHits(bot, live)
 		end
 		if t - bot.lastDecision > bot.thinkEvery then
 			bot.lastDecision = t
@@ -406,7 +403,7 @@ function BotService.Start(dummySpots: { CFrame }, sparSpot: CFrame)
 		busy = false
 	end
 	keepTraining()
-	RunService.Heartbeat:Connect(step)
+	RunService.PreSimulation:Connect(step)
 	task.spawn(function()
 		while true do
 			task.wait(5)

@@ -44,12 +44,14 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 ### Active ragdoll
 
 - Standard R15 rig built from the player's own avatar (`CreateHumanoidModelFromDescription`), so avatars and clothing carry over and joints map one-to-one to the editor.
-- **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. Each is a `BallSocketConstraint` plus an `AlignOrientation` (TwoAttachment) pulling the child limb toward `C0 × pose`. Root, waist, neck, wrists and ankles stay rigid so the Humanoid acts as the balance controller.
-- The replaced Motor6Ds stay disabled: automatic scaling is turned off on the Humanoid (it would rebuild the rig with live motors and freeze every limb in its rest pose), the server snaps any re-enabled motor back off, and the physics owner re-checks its local copies twice a second.
+- **Posable joints:** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. While standing they are driven by writing `Motor6D.Transform` every physics step (the same mechanism Roblox animations use), smoothed toward the target pose; lower stiffness makes limbs lag. Root, waist, neck, wrists and ankles stay rigid so the Humanoid keeps the fighter upright and grounded.
+- Transforms don't replicate, so **every machine poses every fighter**: your client poses you (predicted), each client poses everyone else from replicated attributes (Style, Guarding, Downed, root velocity, and `KD_Move`/`KD_MoveT` = the current move and its server start time), and the server poses its own copies so hit validation sees the same limbs.
+- **Knockdown = real ragdoll:** the server's `Downed` attribute disables the posable motors and enables pre-built `BallSocketConstraint`s (with angle limits) on every machine; limbs collide while down. Getting up re-enables the motors.
+- Humanoid automatic scaling and the Animator are removed so nothing rebuilds or overrides the joints.
 - Angle convention (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
-- Joint torque = `60000 × keyframe stiffness × style jointStrength`, responsiveness 110; drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
+- Joint stiffness = `keyframe stiffness × style jointStrength` (how fast limbs chase the pose); drops to 25% for 0.35 s after a heavy hit (limbs go loose, body staggers) and to 65% when stamina is below 25.
 - Legs run a procedural walk cycle scaled by speed; arms hold the style stance (or guard pose).
-- Knockdown: joints go limp (2% torque), limbs collide, Humanoid enters `Physics`; get-up restores everything and stands the fighter upright.
+- Knockdown: ragdoll as above, Humanoid enters `Physics`; get-up restores everything and stands the fighter upright.
 
 ### Controls (shipped defaults)
 
@@ -278,7 +280,7 @@ Build the feel first: each phase ends with a playtest gate.
 
 ## Risks and open questions
 
-- **Physics feel varies with ping and frame rate.** Mitigation: tune joint torque/responsiveness in `Config`, the hit window slack and the speed cap after the 8-player test.
+- **Physics feel varies with ping and frame rate.** Mitigation: tune joint smoothing in `Rig.luau`, the hit window slack and the speed cap after the 8-player test.
 - **Power budget tuning.** The cap (60) is set just above the strongest preset; watch the Community board for degenerate moves and tighten per-joint ranges first.
 - **Avatar variety.** Very large or tiny avatars change reach; consider normalising body scale in fights if it shows up in data.
 - **Audio** (hit thuds, crowd, music) and **VFX polish** are not in the slice yet.
