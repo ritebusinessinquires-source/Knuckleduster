@@ -204,7 +204,7 @@ function InputController.Start()
 			return
 		end
 		local t = input.UserInputType
-		if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2) and not processed and not State.UIOpen then
+		if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2) and not processed and not State.UIOpen and not State.MouseFree then
 			if grabbed() then
 				FighterController.Mash()
 			else

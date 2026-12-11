@@ -1,0 +1,325 @@
+--!strict
+-- Admin physics tuning menu (F2 or the "Tuning" button; admins only, see server/AdminService).
+-- Every slider changes the physics for everyone in the server at once; you can keep walking and
+-- fighting with the keys while it is open (the mouse works the panel). The box at the bottom
+-- lists every value that differs from the defaults, ready to copy and send back.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Remotes = require(Shared.Remotes)
+local Tuning = require(Shared.Tuning)
+
+local State = require(script.Parent.State)
+local UI = require(script.Parent.UI)
+
+local T = UI.Theme
+local player = Players.LocalPlayer
+
+local AdminPanel = {}
+
+local SEND_INTERVAL = 0.08 -- s between updates sent while dragging
+
+type Row = { knob: Tuning.Knob, show: (number) -> (), fromX: (number) -> number }
+
+local gui: ScreenGui
+local panel: Frame
+local toggleButton: TextButton
+local copyBox: TextBox
+local rows: { [string]: Row } = {}
+local open = false
+local dragging: Row? = nil
+local queued: { [string]: number } = {}
+local lastSend = 0
+
+local function decimals(step: number): number
+	return math.max(0, math.ceil(-math.log10(step) - 1e-9))
+end
+
+local function fmt(k: Tuning.Knob, v: number): string
+	return string.format(`%.{decimals(k.step)}f`, v)
+end
+
+local function flush()
+	for id, v in queued do
+		Remotes.Event("Tune"):FireServer(id, v)
+	end
+	table.clear(queued)
+	lastSend = os.clock()
+end
+
+-- Feel it at once on this machine (your own body), and tell the server (everyone else).
+local function change(k: Tuning.Knob, v: number)
+	v = math.clamp(v, k.min, k.max)
+	Tuning.Touch(k.id)
+	Tuning.Apply(k.id, v)
+	queued[k.id] = v
+	if os.clock() - lastSend >= SEND_INTERVAL and not dragging then
+		flush()
+	end
+end
+
+local function reset(k: Tuning.Knob)
+	Tuning.Touch(k.id)
+	Tuning.Apply(k.id, Tuning.Default(k.id))
+	queued[k.id] = nil
+	Remotes.Event("Tune"):FireServer(k.id, nil)
+end
+
+local function refreshCopy()
+	if copyBox then
+		copyBox.Text = Tuning.Diff()
+	end
+end
+
+local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
+	local f = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 46), LayoutOrder = order, Parent = parent })
+	local label = UI.label(k.label, { Size = UDim2.new(1, -112, 0, 18), TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd, Parent = f })
+	local box = UI.new("TextBox", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -32, 0, 0),
+		Size = UDim2.fromOffset(72, 20),
+		BackgroundColor3 = T.Bg,
+		BorderSizePixel = 0,
+		ClearTextOnFocus = false,
+		Font = T.Bold,
+		TextSize = 13,
+		TextColor3 = T.Text,
+		Text = "",
+		Parent = f,
+	}, { UI.corner(5) :: Instance })
+	UI.button("↺", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(26, 20),
+		TextSize = 14,
+		Parent = f,
+	}, function()
+		reset(k)
+	end)
+	-- the bar, inside a taller invisible strip that takes the clicks
+	local hit = UI.new("Frame", {
+		Position = UDim2.new(0, 0, 0, 22),
+		Size = UDim2.new(1, 0, 0, 22),
+		BackgroundTransparency = 1,
+		Active = true,
+		Parent = f,
+	})
+	local track = UI.new("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 7, 0.5, 0),
+		Size = UDim2.new(1, -14, 0, 8),
+		BackgroundColor3 = T.Panel2,
+		BorderSizePixel = 0,
+		Parent = hit,
+	}, { UI.corner(4) :: Instance })
+	local fill = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = T.Accent, BorderSizePixel = 0, Parent = track }, { UI.corner(4) :: Instance })
+	local span = k.max - k.min
+	-- a tick where the default sits
+	UI.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(math.clamp((Tuning.Default(k.id) - k.min) / span, 0, 1), 0.5),
+		Size = UDim2.new(0, 2, 1, 8),
+		BackgroundColor3 = T.Sub,
+		BorderSizePixel = 0,
+		ZIndex = 2,
+		Parent = track,
+	})
+	local dot = UI.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0, 0.5),
+		Size = UDim2.fromOffset(14, 14),
+		BackgroundColor3 = T.Accent2,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+		Parent = track,
+	}, { UI.corner(7) :: Instance })
+
+	local row: Row
+	local function show(v: number)
+		local a = math.clamp((v - k.min) / span, 0, 1)
+		fill.Size = UDim2.fromScale(a, 1)
+		dot.Position = UDim2.fromScale(a, 0.5)
+		if not box:IsFocused() then
+			box.Text = fmt(k, v)
+		end
+		local color = if Tuning.IsDefault(k.id) then T.Text else T.Accent2
+		box.TextColor3 = color
+		label.TextColor3 = color
+	end
+	local function fromX(x: number): number
+		local a = math.clamp((x - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+		local v = k.min + a * span
+		v = math.floor(v / k.step + 0.5) * k.step
+		return tonumber(string.format(`%.{decimals(k.step) + 1}f`, math.clamp(v, k.min, k.max))) :: number
+	end
+	hit.InputBegan:Connect(function(input: InputObject)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+			dragging = row
+			change(k, fromX(input.Position.X))
+		end
+	end)
+	box.FocusLost:Connect(function()
+		local v = tonumber(box.Text)
+		if v then
+			change(k, v)
+			flush()
+		end
+		show(Tuning.Get(k.id))
+	end)
+	row = { knob = k, show = show, fromX = fromX }
+	show(Tuning.Get(k.id))
+	return row
+end
+
+local function build()
+	gui = UI.new("ScreenGui", { Name = "KD_Admin", ResetOnSpawn = false, DisplayOrder = 40, Enabled = true, Parent = player:WaitForChild("PlayerGui") })
+	toggleButton = UI.button("Tuning [F2]", {
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -24, 1, -28),
+		Size = UDim2.fromOffset(110, 26),
+		TextSize = 13,
+		Visible = false,
+		Parent = gui,
+	}, function()
+		AdminPanel.Toggle()
+	end)
+
+	panel = UI.panel({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -16, 0.5, 0),
+		Size = UDim2.new(0, 400, 0.86, 0),
+		Visible = false,
+		Active = true,
+		Parent = gui,
+	})
+	UI.pad(12).Parent = panel
+	UI.label("Physics tuning", { Font = T.Title, TextSize = 20, Size = UDim2.new(1, -40, 0, 24), Parent = panel })
+	UI.button("✕", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(28, 24), Parent = panel }, function()
+		AdminPanel.Toggle(false)
+	end)
+	UI.label("Changes apply to everyone in this server right away; keep walking and fighting with the keys. Nothing is saved: copy the box at the bottom and send it. Orange = changed; the grey tick is the default.", {
+		Position = UDim2.fromOffset(0, 26),
+		Size = UDim2.new(1, 0, 0, 44),
+		TextSize = 12,
+		TextColor3 = T.Sub,
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Parent = panel,
+	})
+
+	local FOOT = 178
+	local list = UI.scroll({ Position = UDim2.fromOffset(0, 74), Size = UDim2.new(1, 0, 1, -74 - FOOT), Parent = panel })
+	UI.list(Enum.FillDirection.Vertical, 2).Parent = list
+	local order, section = 0, ""
+	for _, k in Tuning.Knobs do
+		if k.section ~= section then
+			section = k.section
+			order += 1
+			UI.label(section, { Font = T.Bold, TextSize = 15, TextColor3 = T.Accent, Size = UDim2.new(1, -8, 0, 24), LayoutOrder = order, Parent = list })
+		end
+		order += 1
+		rows[k.id] = makeRow(k, order, list)
+	end
+
+	local foot = UI.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, FOOT - 6), Parent = panel })
+	UI.label("Changed values: click the box, Ctrl+A, Ctrl+C", { Size = UDim2.new(1, 0, 0, 18), TextSize = 13, TextColor3 = T.Sub, Parent = foot })
+	copyBox = UI.new("TextBox", {
+		Position = UDim2.fromOffset(0, 20),
+		Size = UDim2.new(1, 0, 1, -58),
+		BackgroundColor3 = T.Bg,
+		BorderSizePixel = 0,
+		ClearTextOnFocus = false,
+		TextEditable = false,
+		MultiLine = true,
+		TextWrapped = false,
+		ClipsDescendants = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Font = Enum.Font.Code,
+		TextSize = 12,
+		TextColor3 = T.Text,
+		Text = "",
+		Parent = foot,
+	}, { UI.corner(6) :: Instance, UI.pad(6) })
+	UI.button("Reset all", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromOffset(110, 30), Parent = foot }, function()
+		for _, k in Tuning.Knobs do
+			if not Tuning.IsDefault(k.id) then
+				Tuning.Apply(k.id, Tuning.Default(k.id))
+			end
+		end
+		table.clear(queued)
+		Remotes.Event("Tune"):FireServer("*reset")
+	end)
+	UI.button("Close [F2]", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(110, 30), Parent = foot }, function()
+		AdminPanel.Toggle(false)
+	end)
+	refreshCopy()
+end
+
+function AdminPanel.Toggle(want: boolean?)
+	if player:GetAttribute("KD_Admin") ~= true then
+		return
+	end
+	open = if want == nil then not open else want
+	panel.Visible = open
+	State.SetMouseFree(open)
+	if not open then
+		dragging = nil
+		flush()
+	end
+end
+
+function AdminPanel.Start()
+	build()
+	local function refreshAdmin()
+		local admin = player:GetAttribute("KD_Admin") == true
+		toggleButton.Visible = admin
+		if not admin and open then
+			AdminPanel.Toggle(false)
+		end
+	end
+	player:GetAttributeChangedSignal("KD_Admin"):Connect(refreshAdmin)
+	refreshAdmin()
+
+	-- values change here (your sliders) or arrive from the server (another admin, or the echo)
+	Tuning.Changed:Connect(function(id: string, value: number)
+		local row = rows[id]
+		if row then
+			row.show(value)
+		end
+		refreshCopy()
+	end)
+
+	UserInputService.InputBegan:Connect(function(input: InputObject)
+		if input.KeyCode == Enum.KeyCode.F2 then
+			AdminPanel.Toggle()
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input: InputObject)
+		local row = dragging
+		local t = input.UserInputType
+		if row and (t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch) then
+			change(row.knob, row.fromX(input.Position.X))
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		local t = input.UserInputType
+		if dragging and (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch) then
+			dragging = nil
+			flush()
+		end
+	end)
+	-- while dragging, send the latest values a few times a second
+	RunService.Heartbeat:Connect(function()
+		if next(queued) and os.clock() - lastSend >= SEND_INTERVAL then
+			flush()
+		end
+	end)
+end
+
+return AdminPanel

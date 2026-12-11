@@ -134,7 +134,7 @@ function CameraController.Start()
 	UserInputService.InputChanged:Connect(function(input, processed)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
 			local sink = CameraController.MouseSink
-			if not State.UIOpen and not (sink and sink(Vector2.new(input.Delta.X, input.Delta.Y))) then
+			if not State.UIOpen and not State.MouseFree and not (sink and sink(Vector2.new(input.Delta.X, input.Delta.Y))) then
 				yaw -= input.Delta.X * SENS_MOUSE
 				pitch = math.clamp(pitch - input.Delta.Y * SENS_MOUSE, -65, 50)
 			end
@@ -167,7 +167,7 @@ function CameraController.Start()
 			return
 		end
 		camera.CameraType = Enum.CameraType.Scriptable
-		local mouseLocked = not State.UIOpen and not UserInputService.TouchEnabled
+		local mouseLocked = not State.UIOpen and not State.MouseFree and not UserInputService.TouchEnabled
 		UserInputService.MouseBehavior = if mouseLocked then Enum.MouseBehavior.LockCenter else Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = not mouseLocked
 		if not CameraController.StickLocked and padStick.Magnitude > 0.15 and not State.UIOpen then

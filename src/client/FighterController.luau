@@ -75,7 +75,6 @@ local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
 local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
 local TAP_TIME = 0.22
-local HIT_REACT = Config.HitReact
 local nextHandSend = 0
 local running = false
 local bodyYaw: number? = nil -- where the body faces (degrees); follows the camera at a turn rate
@@ -841,7 +840,7 @@ function FighterController.Start()
 				Ragdoll.Fling(c, velocity)
 			end
 			if struck then
-				Ragdoll.HitReact(c, struck, velocity * HIT_REACT)
+				Ragdoll.HitReact(c, struck, velocity * Config.HitReact)
 			end
 			CameraController.Shake = math.max(CameraController.Shake, 0.5)
 			return
@@ -849,7 +848,7 @@ function FighterController.Start()
 		if c then
 			Balance.Push(c, velocity) -- the whole body is knocked: step, brake, or fall over
 			if struck then
-				Ragdoll.HitReact(c, struck, velocity * HIT_REACT) -- the struck limb / head snaps back
+				Ragdoll.HitReact(c, struck, velocity * Config.HitReact) -- the struck limb / head snaps back
 			end
 		end
 		if type(loosen) == "number" and loosen > 0 then

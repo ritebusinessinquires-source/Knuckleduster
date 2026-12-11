@@ -23,6 +23,7 @@ local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
+local Tuning = require(Shared.Tuning)
 local Types = require(Shared.Types)
 
 local MoveService = require(script.Parent.MoveService)
@@ -430,7 +431,6 @@ end
 
 -- Damage ----------------------------------------------------------------------------------
 
-local HIT_REACT = Config.HitReact
 
 -- Knockback goes to whoever simulates the body: the player's client, or here for bots (and
 -- players whose body the server holds). The whole body is shoved (it has to step or brake, or
@@ -445,12 +445,12 @@ local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName
 			Ragdoll.Fling(f.model, velocity)
 		end
 		if partName then
-			Ragdoll.HitReact(f.model, partName, velocity * HIT_REACT)
+			Ragdoll.HitReact(f.model, partName, velocity * Config.HitReact)
 		end
 	else
 		Balance.Push(f.model, velocity)
 		if partName then
-			Ragdoll.HitReact(f.model, partName, velocity * HIT_REACT)
+			Ragdoll.HitReact(f.model, partName, velocity * Config.HitReact)
 		end
 	end
 end
@@ -918,6 +918,9 @@ local groundParams = RaycastParams.new()
 groundParams.FilterType = Enum.RaycastFilterType.Exclude
 
 local function strike(f: Fighter, why: string)
+	if Tuning.Active() then
+		return -- an admin is tuning the physics: speeds and gravity may legitimately be off
+	end
 	local t = now()
 	table.insert(f.strikes, t)
 	while f.strikes[1] and t - f.strikes[1] > 10 do

@@ -44,9 +44,7 @@ local JOINTS: { { any } } = {
 }
 local MIN_TORQUE = 150
 local DENSITY = 0.7
-local FRICTION = 0.4
-local FOOT_FRICTION = 0.9 -- shins: their bottoms are the soles
-local LIMP_TORQUE = 0.03 -- fraction of a muscle left while knocked down (well under gravity)
+-- (friction and the slack muscles' strength while knocked down are in Config: admins tune them)
 local LIMP_RESPONSIVENESS = 6
 -- the pose a slack muscle drifts toward (keeps joints bending the natural way)
 local LIMP_POSE: { [string]: Vector3 } = {
@@ -186,6 +184,21 @@ local function balanceActuators(part: BasePart)
 	upright.Parent = part
 end
 
+-- A limb's weight and grip: the shins' bottoms are the soles, so they grip harder.
+function Ragdoll.SetMaterial(part: BasePart)
+	local foot = string.find(part.Name, "LowerLeg", 1, true) ~= nil
+	part.CustomPhysicalProperties = PhysicalProperties.new(DENSITY, if foot then Config.FootFriction else Config.BodyFriction, 0.05, if foot then 2 else 1, 1)
+end
+
+-- Server: re-applies Config's friction to a set-up body (after an admin changes it).
+function Ragdoll.ApplyFriction(model: Model)
+	for _, c in model:GetChildren() do
+		if c:IsA("BasePart") and c.Name ~= "HumanoidRootPart" then
+			Ragdoll.SetMaterial(c)
+		end
+	end
+end
+
 -- Server, once per body (after its Motor6Ds exist and the body stands at rest): turns every limb
 -- joint into a ball socket with a muscle, switches the limb Motor6Ds off, gives the parts their
 -- weights and collisions, and adds the balance's actuators. The Root joint stays on: the
@@ -203,8 +216,7 @@ function Ragdoll.Setup(model: Model)
 				c.CanCollide = false
 				c.CollisionGroup = Body.GhostGroup
 			else
-				local foot = string.find(c.Name, "LowerLeg", 1, true) ~= nil
-				c.CustomPhysicalProperties = PhysicalProperties.new(DENSITY, if foot then FOOT_FRICTION else FRICTION, 0.05, if foot then 2 else 1, 1)
+				Ragdoll.SetMaterial(c)
 				c.Massless = false
 				c.CanCollide = true
 				c.CollisionGroup = Body.Group
@@ -436,7 +448,7 @@ function Ragdoll.Engage(model: Model, simulated: boolean)
 	Ragdoll.DropBalance(model)
 	if simulated then
 		for name, mu in Ragdoll.Muscles(model) do
-			mu.align.MaxTorque = mu.base * LIMP_TORQUE
+			mu.align.MaxTorque = mu.base * Config.LimpTorque
 			mu.align.Responsiveness = LIMP_RESPONSIVENESS
 			mu.target.CFrame = mu.motor.C0 * euler(LIMP_POSE[name] or Vector3.zero)
 		end
@@ -448,15 +460,26 @@ end
 function Ragdoll.Release(model: Model, simulated: boolean)
 	setLimits(model, false)
 	if simulated then
-		for _, mu in Ragdoll.Muscles(model) do
-			mu.align.MaxTorque = mu.base * Config.MuscleStrength
-			mu.align.Responsiveness = math.clamp(mu.speed * Config.MuscleSpeed, 5, 200)
+		for name, mu in Ragdoll.Muscles(model) do
+			local torque, speed = Ragdoll.RegionTone(name)
+			mu.align.MaxTorque = mu.base * Config.MuscleStrength * torque
+			mu.align.Responsiveness = math.clamp(mu.speed * Config.MuscleSpeed * speed, 5, 200)
 		end
 	end
 end
 
 -- Muscle multipliers for a strength (1 = the style's normal; low = weak and laggy): torque and
 -- responsiveness, applied to each muscle's own base values.
+-- A body region's own muscle multipliers (Config.MuscleArms etc.): torque, responsiveness.
+function Ragdoll.RegionTone(joint: string): (number, number)
+	if string.find(joint, "Shoulder", 1, true) or string.find(joint, "Elbow", 1, true) then
+		return Config.MuscleArms, Config.ArmSpeed
+	elseif string.find(joint, "Hip", 1, true) or string.find(joint, "Knee", 1, true) then
+		return Config.MuscleLegs, 1
+	end
+	return Config.MuscleTorso, 1
+end
+
 function Ragdoll.Tone(strength: number): (number, number)
 	local s = math.clamp(strength, 0.05, 3)
 	return s * Config.MuscleStrength, math.sqrt(s) * Config.MuscleSpeed

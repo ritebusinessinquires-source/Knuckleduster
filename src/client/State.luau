@@ -11,6 +11,7 @@ State.Profile = nil :: { [string]: any }?
 State.Round = nil :: { [string]: any }?
 State.UIOpen = false -- a menu or the editor has the mouse
 State.InEditor = false
+State.MouseFree = false -- a side panel (admin tuning) has the mouse; the keys still play
 
 local profileChanged = Instance.new("BindableEvent")
 local roundChanged = Instance.new("BindableEvent")
@@ -25,6 +26,10 @@ function State.SetUIOpen(open: boolean)
 		State.UIOpen = open
 		uiChanged:Fire(open)
 	end
+end
+
+function State.SetMouseFree(free: boolean)
+	State.MouseFree = free
 end
 
 function State.Start()

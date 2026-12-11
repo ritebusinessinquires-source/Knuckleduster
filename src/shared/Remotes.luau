@@ -29,6 +29,7 @@ local EVENTS = {
 	"Stand", -- C->S downed player holding a direction (true) or letting go (false): get up
 	"Run", -- C->S boolean (Shift held)
 	"GiveUp", -- C->S collapse on purpose (K): a knockdown, credited to whoever hit you last
+	"Tune", -- C->S admins: tuning knob id, value (nil = back to default; id "*reset" = everything)
 }
 
 local FUNCTIONS = {

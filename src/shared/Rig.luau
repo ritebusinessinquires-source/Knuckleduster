@@ -298,12 +298,13 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 						j.sent = target
 						mu.target.CFrame = j.motor.C0 * CFrame.fromEulerAnglesXYZ(math.rad(target.X), math.rad(target.Y), math.rad(target.Z))
 					end
-					local want = mu.base * torqueMult
+					local regionTorque, regionSpeed = Ragdoll.RegionTone(name)
+					local want = mu.base * torqueMult * regionTorque
 					local align = mu.align
 					if math.abs(align.MaxTorque - want) > want * 0.03 then
 						align.MaxTorque = want
 					end
-					local responsiveness = math.clamp(mu.speed * speedMult, 5, 200)
+					local responsiveness = math.clamp(mu.speed * speedMult * regionSpeed, 5, 200)
 					if math.abs(align.Responsiveness - responsiveness) > 0.5 then
 						align.Responsiveness = responsiveness
 					end

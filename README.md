@@ -10,6 +10,7 @@ the presets.
 
 - Design: [docs/GDD.md](docs/GDD.md)
 - Experience: universe `10784154856`, start place `115902839804555`
+- Physics tuning: admins press **F2** in game for live sliders; the panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
 
 ## Layout
 

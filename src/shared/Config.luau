@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 16 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 17 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -13,7 +13,22 @@ Config.BuildNumber = 16 -- shown in the corner of the HUD; bump with every publi
 -- slack muscles don't scale with them.)
 Config.MuscleStrength = 3
 Config.MuscleSpeed = 1.8
+-- extra multipliers per body region: arms (shoulders, elbows), legs (hips, knees), torso (waist, neck)
+Config.MuscleArms = 1
+Config.ArmSpeed = 1 -- (arm responsiveness)
+Config.MuscleLegs = 1
+Config.MuscleTorso = 1
+Config.LimpTorque = 0.03 -- knocked down: fraction of each muscle left (well under gravity)
+Config.BodyFriction = 0.4
+Config.FootFriction = 0.9 -- shins: their bottoms are the soles
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
+
+-- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
+-- Who may change the physics live for a whole server: in a group-owned game, members at this
+-- rank or above (254 = Admin, 255 = Owner by default); in a user-owned game, the owner. Anyone in
+-- AdminUserIds too, and everyone in Studio.
+Config.AdminGroupRank = 254
+Config.AdminUserIds = {} :: { number }
 
 -- Balance (Balance.luau) ------------------------------------------------------
 -- Nothing holds a fighter up but physics: a lift force under the middle of the body carries its

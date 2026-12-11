@@ -1,0 +1,260 @@
+--!strict
+-- Live physics tuning for the admin menu (client/AdminPanel, server/AdminService): which Config
+-- values can be changed while a server runs, their ranges, and how a change is applied.
+--
+-- The server owns the values. An admin's change goes to the server, which applies it to its own
+-- Config and publishes it as an attribute of ReplicatedStorage.KD_Tuning (only values that differ
+-- from the defaults are there); every client applies them from there. Every machine reads Config
+-- live, so a change takes effect at once for the bodies it simulates (each player's own client,
+-- the server for bots). Nothing is saved: a new server starts from Config.luau's numbers.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Config = require(script.Parent.Config)
+
+local Tuning = {}
+
+Tuning.FolderName = "KD_Tuning"
+
+export type Knob = {
+	id: string, -- attribute name: the Config path with "_" for "."
+	path: string, -- Config path ("Balance.UprightTorque"), or "Gravity" for Workspace.Gravity
+	label: string,
+	section: string,
+	min: number,
+	max: number,
+	step: number,
+}
+
+local knobs: { Knob } = {}
+local byId: { [string]: Knob } = {}
+
+local function knob(section: string, path: string, label: string, min: number, max: number, step: number)
+	local id = (string.gsub(path, "%.", "_"))
+	local k: Knob = { id = id, path = path, label = label, section = section, min = min, max = max, step = step }
+	table.insert(knobs, k)
+	byId[id] = k
+end
+
+-- Muscles: what moves the limbs toward their poses
+knob("Muscles", "MuscleStrength", "Strength (all muscles)", 0.2, 10, 0.1)
+knob("Muscles", "MuscleSpeed", "Speed (all muscles)", 0.2, 5, 0.05)
+knob("Muscles", "MuscleArms", "Arm strength", 0.1, 5, 0.05)
+knob("Muscles", "ArmSpeed", "Arm speed", 0.2, 4, 0.05)
+knob("Muscles", "MuscleLegs", "Leg strength", 0.1, 5, 0.05)
+knob("Muscles", "MuscleTorso", "Waist and neck strength", 0.1, 5, 0.05)
+knob("Muscles", "DazedStrength", "Strength left when almost knocked out", 0, 1, 0.01)
+-- Hits
+knob("Hits", "HitReact", "Struck limb snaps away", 0, 5, 0.05)
+knob("Hits", "HitLooseFactor", "Strength right after being hit", 0, 1, 0.01)
+knob("Hits", "HitLooseTime", "Looseness after a hit (s)", 0, 2, 0.01)
+knob("Hits", "KnockbackPerDamage", "Knockback per damage", 0, 5, 0.05)
+knob("Hits", "KnockdownFling", "Knockdown fling", 0, 5, 0.05)
+knob("Hits", "KnockdownLift", "Knockdown lift (studs/s)", 0, 60, 0.5)
+knob("Hits", "DamageScale", "Damage scale", 0.02, 1.5, 0.01)
+-- Ragdoll
+knob("Ragdoll", "LimpTorque", "Muscle left when knocked down", 0, 0.5, 0.005)
+knob("Ragdoll", "BodyFriction", "Body friction", 0, 2, 0.01)
+knob("Ragdoll", "FootFriction", "Foot friction", 0, 2, 0.01)
+-- Balance: what holds the body up, and when it gives
+knob("Balance", "Balance.UprightTorque", "Hip upright torque", 0, 4, 0.05)
+knob("Balance", "Balance.ChestTorque", "Chest upright torque", 0, 4, 0.05)
+knob("Balance", "Balance.UprightSpeed", "Upright speed", 2, 60, 0.5)
+knob("Balance", "Balance.LiftGain", "Lift stiffness", 20, 500, 5)
+knob("Balance", "Balance.StandHeight", "Stand height (of straight legs)", 0.75, 1.02, 0.005)
+knob("Balance", "Balance.CentreGain", "Pull hips back over feet", 0, 50, 0.5)
+knob("Balance", "Balance.FallRadius", "Fall radius (studs)", 0.1, 4, 0.05)
+knob("Balance", "Balance.FallFade", "Fall fade (studs)", 0.1, 4, 0.05)
+knob("Balance", "Balance.FallTilt", "Chest tilt where support fades (deg)", 5, 85, 1)
+knob("Balance", "Balance.FallTiltLimit", "Chest tilt where support is gone (deg)", 10, 90, 1)
+knob("Balance", "Balance.Grace", "Can't fall after getting up (s)", 0, 4, 0.05)
+-- Stepping
+knob("Stepping", "Balance.CaptureTime", "Look-ahead for steps (s)", 0, 0.5, 0.01)
+knob("Stepping", "Balance.StepError", "Off-balance before a step (studs)", 0.05, 1.5, 0.01)
+knob("Stepping", "Balance.FootDrift", "Foot drift before it steps back (studs)", 0.1, 2, 0.05)
+knob("Stepping", "Balance.StepTime", "Step time standing (s)", 0.08, 0.8, 0.01)
+knob("Stepping", "Balance.MinStepTime", "Quickest step (s)", 0.05, 0.6, 0.01)
+knob("Stepping", "Balance.MaxStep", "Longest step (studs)", 0.5, 5, 0.05)
+knob("Stepping", "Balance.StepLift", "Foot lift (studs)", 0, 1.5, 0.05)
+knob("Stepping", "Balance.StanceWidth", "Stance width (studs)", 0, 1, 0.01)
+knob("Stepping", "Balance.Stagger", "Lead foot forward (studs)", -0.5, 1, 0.01)
+-- Movement
+knob("Movement", "Balance.WalkScale", "Walk speed", 0.2, 1.5, 0.05)
+knob("Movement", "Balance.DriveGain", "How hard the body chases walk speed", 1, 30, 0.5)
+knob("Movement", "Balance.DriveAccel", "Most acceleration (studs/s²)", 10, 300, 5)
+knob("Movement", "RunSpeedMult", "Run speed (Shift)", 1, 2.2, 0.05)
+knob("Movement", "DodgeSpeed", "Dodge speed", 0, 120, 1)
+knob("Movement", "TurnRate", "Turn speed (deg/s)", 30, 900, 10)
+-- Hands
+knob("Hands", "HandSensitivity", "Mouse hand sensitivity", 0.0005, 0.015, 0.0001)
+knob("Hands", "HandRange", "Hand reach", 0.5, 2, 0.05)
+-- World
+knob("World", "Gravity", "Gravity", 20, 400, 1)
+
+Tuning.Knobs = knobs
+
+local function read(path: string): number
+	if path == "Gravity" then
+		return Workspace.Gravity
+	end
+	local a, b = string.match(path, "^(%w+)%.(%w+)$")
+	if a and b then
+		return (Config :: any)[a][b]
+	end
+	return (Config :: any)[path]
+end
+
+local function write(path: string, v: number)
+	if path == "Gravity" then
+		Workspace.Gravity = v
+		return
+	end
+	local a, b = string.match(path, "^(%w+)%.(%w+)$")
+	if a and b then
+		(Config :: any)[a][b] = v
+	else
+		(Config :: any)[path] = v
+	end
+end
+
+-- Config's own numbers (taken before anything changes them)
+local defaults: { [string]: number } = {}
+for _, k in knobs do
+	defaults[k.id] = read(k.path)
+end
+
+local changed = Instance.new("BindableEvent")
+Tuning.Changed = changed.Event -- (id, value) on this machine, after the value is in Config
+
+function Tuning.Knob(id: string): Knob?
+	return byId[id]
+end
+
+function Tuning.Get(id: string): number
+	local k = byId[id]
+	return if k then read(k.path) else 0
+end
+
+function Tuning.Default(id: string): number
+	return defaults[id] or 0
+end
+
+function Tuning.IsDefault(id: string): boolean
+	local k = byId[id]
+	return k == nil or math.abs(read(k.path) - defaults[id]) < 1e-6
+end
+
+-- True while any value differs from Config.luau's.
+function Tuning.Active(): boolean
+	for _, k in knobs do
+		if not Tuning.IsDefault(k.id) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Puts a value into this machine's Config (no checks, no publishing).
+function Tuning.Apply(id: string, value: number)
+	local k = byId[id]
+	if not k then
+		return
+	end
+	write(k.path, value)
+	changed:Fire(id, value)
+end
+
+local folder: Folder? = nil
+
+-- Server: an admin's change. Clamps it to the knob's range, applies it and publishes it to every
+-- client. `value` nil puts the default back. Returns the value used.
+function Tuning.Set(id: string, value: number?): number?
+	local k = byId[id]
+	if not k or not RunService:IsServer() then
+		return nil
+	end
+	local v = if value == nil then defaults[id] else value
+	if v ~= v or v == math.huge or v == -math.huge then
+		return nil
+	end
+	if value ~= nil then
+		v = math.clamp(v, k.min, k.max)
+	end
+	Tuning.Apply(id, v)
+	if folder then
+		folder:SetAttribute(id, if math.abs(v - defaults[id]) < 1e-6 then nil else v)
+	end
+	return v
+end
+
+-- Server: everything back to Config.luau's numbers.
+function Tuning.ResetAll()
+	for _, k in knobs do
+		if not Tuning.IsDefault(k.id) then
+			Tuning.Set(k.id, nil)
+		end
+	end
+end
+
+-- Server, once: creates the folder clients follow.
+function Tuning.Serve()
+	if folder or not RunService:IsServer() then
+		return
+	end
+	local f = Instance.new("Folder")
+	f.Name = Tuning.FolderName
+	f.Parent = ReplicatedStorage
+	folder = f
+end
+
+local touched: { [string]: number } = {}
+
+-- Client: marks a value as just changed on this machine (an admin dragging a slider), so the
+-- server's echoes of the values sent a moment earlier don't pull it back meanwhile.
+function Tuning.Touch(id: string)
+	touched[id] = os.clock()
+end
+
+-- Client, once: applies the server's values now and whenever they change.
+function Tuning.Follow()
+	if RunService:IsServer() then
+		return
+	end
+	task.spawn(function()
+		local f = ReplicatedStorage:WaitForChild(Tuning.FolderName)
+		local function pull(id: string)
+			if not byId[id] or os.clock() - (touched[id] or -math.huge) < 0.5 then
+				return
+			end
+			local v = f:GetAttribute(id)
+			Tuning.Apply(id, if type(v) == "number" then v else defaults[id])
+		end
+		for id in f:GetAttributes() do
+			pull(id)
+		end
+		f.AttributeChanged:Connect(pull)
+	end)
+end
+
+local function fmt(v: number): string
+	return string.format("%g", v)
+end
+
+-- Every value that differs from Config.luau, as lines of Luau to paste back into Config.
+function Tuning.Diff(): string
+	local lines = { `-- Knuckledust build {Config.BuildNumber}: tuned values` }
+	for _, k in knobs do
+		if not Tuning.IsDefault(k.id) then
+			local target = if k.path == "Gravity" then "Workspace.Gravity" else `Config.{k.path}`
+			table.insert(lines, `{target} = {fmt(read(k.path))} -- was {fmt(defaults[k.id])}`)
+		end
+	end
+	if #lines == 1 then
+		table.insert(lines, "-- (everything is at its default)")
+	end
+	return table.concat(lines, "\n")
+end
+
+return Tuning

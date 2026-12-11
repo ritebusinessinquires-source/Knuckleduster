@@ -2,9 +2,11 @@
 -- Client bootstrap: wires the controllers and screens together.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local TextChatService = game:GetService("TextChatService")
 
+local AdminPanel = require(script.Parent.AdminPanel)
 local CameraController = require(script.Parent.CameraController)
 local ClassPicker = require(script.Parent.ClassPicker)
 local Editor = require(script.Parent.Editor)
@@ -20,6 +22,7 @@ pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 end)
 
+require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tuning")).Follow() -- live physics tuning (admins)
 State.Start()
 CameraController.Start()
 FighterController.Start()
@@ -28,6 +31,7 @@ Menu.Start()
 Editor.Start()
 InputController.Start()
 ClassPicker.Start()
+AdminPanel.Start()
 
 local function toggleMenu()
 	if Editor.IsOpen() then
