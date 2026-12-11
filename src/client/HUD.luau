@@ -1,7 +1,7 @@
 --!strict
 -- In-fight HUD (Half Punch look): gold-framed button bar, round timer and scores, a controls
 -- panel (H), kill feed with "Copy move", map vote, round results, the knockdown / get-up prompt,
--- a body-silhouette damage icon with balance and stamina, slot bar, overhead name/balance tags
+-- a body-silhouette damage icon with consciousness and stamina, slot bar, overhead name/consciousness tags
 -- and hit effects (red chips that stay on the floor, a white flash on knockdowns).
 
 local Debris = game:GetService("Debris")
@@ -170,8 +170,8 @@ local function addTag(model: Model)
 	})
 	local fill = UI.new("Frame", { BackgroundColor3 = T.Accent, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = back })
 	local function refresh()
-		local b = (model:GetAttribute("Balance") or Config.MaxBalance) :: number
-		fill.Size = UDim2.fromScale(math.clamp(b / Config.MaxBalance, 0, 1), 1)
+		local b = (model:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
+		fill.Size = UDim2.fromScale(math.clamp(b / Config.MaxConsciousness, 0, 1), 1)
 		local vip = model:GetAttribute("VIP") == true
 		name.TextColor3 = if vip then T.Accent2 else T.Text
 		if model:GetAttribute("Downed") then
@@ -182,7 +182,7 @@ local function addTag(model: Model)
 			fill.BackgroundColor3 = T.Accent
 		end
 	end
-	for _, a in { "Balance", "Downed", "Guarding", "VIP" } do
+	for _, a in { "Consciousness", "Downed", "Guarding", "VIP" } do
 		model:GetAttributeChangedSignal(a):Connect(refresh)
 	end
 	refresh()
@@ -322,7 +322,7 @@ local function chipBurst(pos: Vector3, count: number, speed: number)
 	end
 end
 
--- Body-silhouette damage icon (bottom-left): tinted by balance, the part you were hit on flashes.
+-- Body-silhouette damage icon (bottom-left): tinted by consciousness, the part you were hit on flashes.
 type Silhouette = { frame: Frame, parts: { [string]: Frame } }
 local silhouette: Silhouette? = nil
 
@@ -385,7 +385,7 @@ function HUD.Start()
 		Parent = player:WaitForChild("PlayerGui"),
 	})
 
-	-- bottom-left: body silhouette, then balance / stamina / style
+	-- bottom-left: body silhouette, then consciousness / stamina / style
 	local silFrame = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0, 1),
@@ -414,7 +414,7 @@ function HUD.Start()
 		Parent = gui,
 	})
 	local styleLabel = UI.label("BRAWLER", { Font = T.Title, TextSize = 18, TextColor3 = T.Accent, Parent = stats })
-	local balFill, balText = bar(stats, 24, T.Accent, "Balance")
+	local balFill, balText = bar(stats, 24, T.Accent, "Consciousness")
 	local stamFill, stamText = bar(stats, 46, Color3.fromRGB(150, 215, 90), "Stamina")
 
 	-- top centre: gold-framed button bar (Half Punch style)
@@ -905,16 +905,16 @@ function HUD.Start()
 		if not char then
 			return
 		end
-		local bal = (char:GetAttribute("Balance") or Config.MaxBalance) :: number
+		local bal = (char:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
 		local stam = (char:GetAttribute("Stamina") or Config.MaxStamina) :: number
-		balFill.Size = UDim2.fromScale(math.clamp(bal / Config.MaxBalance, 0, 1), 1)
+		balFill.Size = UDim2.fromScale(math.clamp(bal / Config.MaxConsciousness, 0, 1), 1)
 		stamFill.Size = UDim2.fromScale(math.clamp(stam / Config.MaxStamina, 0, 1), 1)
-		balText.Text = `Balance {math.floor(bal)}`
+		balText.Text = if bal < Config.DazedBelow then `Consciousness {math.floor(bal)} — dazed!` else `Consciousness {math.floor(bal)}`
 		stamText.Text = if stam < Config.LowStaminaThreshold then "Stamina — exhausted!" else `Stamina {math.floor(stam)}`
 		local styleId = (char:GetAttribute("Style") or Styles.Default) :: string
 		styleLabel.Text = string.upper(styleId) .. (if char:GetAttribute("Guarding") then "  ·  GUARD" else "")
-		-- silhouette: green -> amber -> red with balance; white where you were just hit
-		local frac = math.clamp(bal / Config.MaxBalance, 0, 1)
+		-- silhouette: green -> amber -> red with consciousness; white where you were just hit
+		local frac = math.clamp(bal / Config.MaxConsciousness, 0, 1)
 		local tint = if frac > 0.6 then T.Good elseif frac > 0.3 then T.Accent2 else T.Bad
 		local downedNow = char:GetAttribute("Downed") == true
 		if downedNow then

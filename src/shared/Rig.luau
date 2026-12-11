@@ -1,14 +1,14 @@
 --!strict
 -- Procedural animation on a physics body. Every fighter is an active ragdoll (Ragdoll.luau):
 -- each limb is a physical part on a ball socket, and a muscle (AlignOrientation) per joint pulls
--- it toward the angle FighterPoser wants. This driver turns poses into muscle targets and pose
--- strength into muscle torque, so stance, walk cycle, moves, held hands and get-ups all happen
--- through physics: limbs have weight, lag, overshoot and get knocked about by hits.
+-- it toward the angle FighterPoser (and Balance's stepping legs) want. This driver turns poses
+-- into muscle targets and pose strength into muscle torque, so stance, steps, moves, held hands
+-- and get-ups all happen through physics: limbs have weight, lag, overshoot and get knocked
+-- about by hits.
 --
 -- The machine that simulates a fighter drives its muscles (your client for you, the server for
--- bots); every limb's position replicates from there. Everyone also sets the Root joint (the
--- pelvis is welded to the HumanoidRootPart; its Transform is the walk bob and the get-up), since
--- Transforms don't replicate. Knocked down, nothing is posed: the body is limp.
+-- bots); every part's position replicates from there, so nobody else poses anything. Knocked
+-- down, nothing is posed: the body is limp.
 
 local Body = require(script.Parent.Body)
 local JointLimits = require(script.Parent.JointLimits)
@@ -21,7 +21,6 @@ type BodyInfo = Types.BodyInfo
 local Rig = {}
 
 local IS_SERVER = game:GetService("RunService"):IsServer()
-local ROOT_RATE = 30 -- 1/s: how fast the pelvis follows its target at full strength
 local SERVER_RATE = 20 -- Hz: muscle target updates from the server (they replicate)
 local SERVER_DEG = 1 -- degrees a server-driven target must move before it is resent
 
@@ -39,13 +38,11 @@ export type Driver = {
 	character: Model,
 	humanoid: Humanoid,
 	joints: { [string]: Joint },
-	rootJoint: Motor6D?,
 	strength: number,
 	simulate: boolean,
-	rootCurrent: CFrame, -- smoothed body transform (Root joint)
-	info: BodyInfo, -- measurements for FighterPoser (lying depth, shoulders, arm lengths)
-	SetPose: (self: Driver, pose: Pose, body: CFrame?) -> (),
-	Seed: (self: Driver, root: CFrame?) -> (),
+	info: BodyInfo, -- measurements for FighterPoser and Balance (lying depth, arms, legs)
+	SetPose: (self: Driver, pose: Pose) -> (),
+	Reset: (self: Driver) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
 	PartSpeed: (self: Driver, part: BasePart) -> number,
@@ -72,6 +69,42 @@ end
 local function findMotor(character: Model, joint: string): Motor6D?
 	local child = CHILD[joint]
 	return if child then childMotor(character, child, joint) else nil
+end
+
+-- Switches the Humanoid's own movement off: it sits in the Physics state (no walking force, no
+-- balancing, no jumping, and it leaves the limbs' collisions alone) and can't leave it. The body
+-- moves only by its muscles and Balance.luau. Call on the machine that owns the Humanoid (its
+-- player's client; the server for bots); calling it again just re-asserts the state.
+local OFF_STATES = {
+	Enum.HumanoidStateType.Running,
+	Enum.HumanoidStateType.RunningNoPhysics,
+	Enum.HumanoidStateType.Climbing,
+	Enum.HumanoidStateType.StrafingNoPhysics,
+	Enum.HumanoidStateType.Ragdoll,
+	Enum.HumanoidStateType.GettingUp,
+	Enum.HumanoidStateType.Jumping,
+	Enum.HumanoidStateType.Landed,
+	Enum.HumanoidStateType.Flying,
+	Enum.HumanoidStateType.Freefall,
+	Enum.HumanoidStateType.FallingDown,
+	Enum.HumanoidStateType.Seated,
+	Enum.HumanoidStateType.PlatformStanding,
+	Enum.HumanoidStateType.Swimming,
+}
+local unpowered: { [Humanoid]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+function Rig.Unpower(humanoid: Humanoid)
+	-- (state switches are per machine, so this remembers per machine too)
+	if not unpowered[humanoid] then
+		unpowered[humanoid] = true
+		humanoid.AutoRotate = false
+		humanoid.PlatformStand = false
+		for _, s in OFF_STATES do
+			humanoid:SetStateEnabled(s, false)
+		end
+	end
+	if humanoid:GetState() ~= Enum.HumanoidStateType.Physics and humanoid:GetState() ~= Enum.HumanoidStateType.Dead then
+		humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+	end
 end
 
 -- Server only. Safe to call twice.
@@ -145,27 +178,61 @@ local function clampExtra(v: Vector3): Vector3
 	)
 end
 
--- Reads the measurements procedural animation needs from the rig's Motor6Ds at rest.
-function Rig.Measure(character: Model, humanoid: Humanoid): BodyInfo
+-- Classic blocky R15 measurements, used for anything a rig doesn't report.
+Rig.DefaultInfo = {
+	lieDrop = 1.65,
+	shoulders = { Right = Vector3.new(1.5, 0.65, 0), Left = Vector3.new(-1.5, 0.65, 0) },
+	l1 = 0.6,
+	l2 = 0.9,
+	hips = { Right = Vector3.new(0.5, -0.2, 0), Left = Vector3.new(-0.5, -0.2, 0) },
+	thigh = 0.95,
+	shin = 0.8,
+	ankleDrop = 0.25,
+	standHeight = 2.2,
+} :: BodyInfo
+
+-- Reads the measurements procedural animation and balance need from the rig's joints at rest.
+function Rig.Measure(character: Model, _humanoid: Humanoid?): BodyInfo
+	local d = Rig.DefaultInfo
 	local info: BodyInfo = {
-		lieDrop = 1.65,
-		shoulders = { Right = Vector3.new(1.5, 0.65, 0), Left = Vector3.new(-1.5, 0.65, 0) },
-		l1 = 0.6,
-		l2 = 0.9,
+		lieDrop = d.lieDrop,
+		shoulders = table.clone(d.shoulders),
+		l1 = d.l1,
+		l2 = d.l2,
+		hips = table.clone(d.hips),
+		thigh = d.thigh,
+		shin = d.shin,
+		ankleDrop = d.ankleDrop,
+		standHeight = d.standHeight,
 	}
-	local rootPart = character:FindFirstChild("HumanoidRootPart")
 	local lower = character:FindFirstChild("LowerTorso")
 	local rootJ = childMotor(character, "LowerTorso", "Root")
 	local waist = childMotor(character, "UpperTorso", "Waist")
-	if not (rootPart and rootPart:IsA("BasePart") and lower and lower:IsA("BasePart") and rootJ) then
+	if not (lower and lower:IsA("BasePart") and rootJ) then
 		return info
 	end
-	-- turned 90 degrees about the Root joint, the torso's back should rest on the floor
-	local pivotHeight = humanoid.HipHeight + rootPart.Size.Y / 2 + rootJ.C0.Y
-	info.lieDrop = math.max(0, pivotHeight - lower.Size.Z / 2 - 0.05)
+	-- legs: hip pivots, bone lengths, and how tall the pelvis stands on straight legs
+	for _, side in { "Right", "Left" } do
+		local hip = childMotor(character, `{side}UpperLeg`, `{side}Hip`)
+		local knee = childMotor(character, `{side}LowerLeg`, `{side}Knee`)
+		local ankle = childMotor(character, `{side}Foot`, `{side}Ankle`)
+		local foot = character:FindFirstChild(`{side}Foot`)
+		if hip and knee and ankle and foot and foot:IsA("BasePart") then
+			info.hips[side] = hip.C0.Position
+			if side == "Right" then
+				info.thigh = math.max(0.3, (knee.C0.Position - hip.C1.Position).Magnitude)
+				info.shin = math.max(0.3, (ankle.C0.Position - knee.C1.Position).Magnitude)
+				info.ankleDrop = math.max(0.05, ankle.C1.Position.Y + foot.Size.Y / 2)
+				info.standHeight = -hip.C0.Position.Y + info.thigh + info.shin + info.ankleDrop
+			end
+		end
+	end
+	-- lying on its back, the pelvis rests half its depth above the floor
+	info.lieDrop = math.max(0, info.standHeight - lower.Size.Z / 2 - 0.05)
 	if not waist then
 		return info
 	end
+	-- arms, in HumanoidRootPart space (the root rides the pelvis through the Root joint)
 	local upperCf = rootJ.C0 * rootJ.C1:Inverse() * waist.C0 * waist.C1:Inverse()
 	for _, side in { "Right", "Left" } do
 		local sh = childMotor(character, `{side}UpperArm`, `{side}Shoulder`)
@@ -187,20 +254,15 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 		character = character,
 		humanoid = humanoid,
 		joints = getJoints(character),
-		rootJoint = childMotor(character, "LowerTorso", "Root"),
 		strength = 1,
 		simulate = simulate,
-		rootCurrent = CFrame.identity,
 		info = Rig.Measure(character, humanoid),
 	} :: any
 
-	local lastPose = os.clock()
 	local nextSend = 0 -- server: muscle targets replicate, so they go out at SERVER_RATE
 	local simulating = false
-	function driver.SetPose(self: Driver, pose: Pose, body: CFrame?)
+	function driver.SetPose(self: Driver, pose: Pose)
 		local t = os.clock()
-		local dt = math.clamp(t - lastPose, 0, 0.1)
-		lastPose = t
 		if self.simulate and not simulating then
 			-- just took over (or the server set the limp pose meanwhile): resend everything
 			for _, j in self.joints do
@@ -247,24 +309,12 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 				end
 			end
 		end
-		-- the pelvis rides the root through the Root Motor6D (walk bob, crouch, get-up): every
-		-- machine sets it, Transforms don't replicate
-		local alpha = 1 - math.exp(-ROOT_RATE * math.max(0.15, self.strength) * dt)
-		self.rootCurrent = self.rootCurrent:Lerp(body or CFrame.identity, alpha)
-		local rj = self.rootJoint
-		if rj then
-			rj.Transform = self.rootCurrent
-		end
 	end
 
-	-- Picks up after a knockdown: the body starts from the Root joint's Transform when the
-	-- machine that stood the root up set one (Ragdoll.Release), else from `root` (the lying
-	-- pose). The limbs need no seeding: they are where physics left them, and the muscles pull
+	-- Picks up after a knockdown (or after another machine drove the muscles): every target is
+	-- resent. The limbs need no seeding: they are where physics left them, and the muscles pull
 	-- them from there.
-	function driver.Seed(self: Driver, root: CFrame?)
-		local rj = self.rootJoint
-		local placed = if rj and rj.Transform ~= CFrame.identity then rj.Transform else nil
-		self.rootCurrent = placed or root or CFrame.identity
+	function driver.Reset(self: Driver)
 		for _, j in self.joints do
 			j.sent = nil
 		end
@@ -287,7 +337,6 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 		end
 		if stale or countPosable(self.joints) < #JointLimits.Joints then
 			self.joints = getJoints(self.character)
-			self.rootJoint = childMotor(self.character, "LowerTorso", "Root")
 		end
 	end
 
@@ -314,7 +363,7 @@ end
 
 -- Waits (up to `timeout`) for the server-built rig to replicate, then returns a driver.
 -- `simulate`: this machine runs the fighter's physics (its own player's client, or the server
--- for bots) and drives the muscles; anyone else only sets the Root joint.
+-- for bots) and drives the muscles.
 function Rig.Driver(character: Model, timeout: number?, simulate: boolean?): Driver?
 	local deadline = os.clock() + (timeout or 10)
 	while not character:GetAttribute("KD_Rig") do

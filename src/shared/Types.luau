@@ -6,10 +6,15 @@ export type Pose = { [string]: Vector3 } -- joint name -> target angles (degrees
 
 -- Body measurements the procedural animation needs, read from each rig (Rig.Driver).
 export type BodyInfo = {
-	lieDrop: number, -- how far the body drops to lie on its back on the floor
+	lieDrop: number, -- how far the pelvis drops from standing to lying on its back on the floor
 	shoulders: { [string]: Vector3 }, -- "Left"/"Right" shoulder pivots in HumanoidRootPart space
 	l1: number, -- shoulder to elbow
 	l2: number, -- elbow to the centre of the hand
+	hips: { [string]: Vector3 }, -- "Left"/"Right" hip pivots in LowerTorso space
+	thigh: number, -- hip to knee
+	shin: number, -- knee to ankle
+	ankleDrop: number, -- ankle pivot to the sole of the foot
+	standHeight: number, -- pelvis (LowerTorso centre) above the floor, legs straight
 }
 
 export type Ease = "Linear" | "Sine" | "Quad" | "Back"
@@ -43,7 +48,7 @@ export type StanceStats = {
 	walkSpeed: number,
 	getUpTime: number, -- seconds on the ground after a knockdown
 	jointStrength: number, -- multiplier on joint torque
-	guardReduction: number, -- fraction of balance damage blocked on guarded arms
+	guardReduction: number, -- fraction of damage (and consciousness loss) blocked on guarded arms
 	kickDamage: number, -- multiplier on Kick moves
 	grabStrength: number, -- multiplier on throw damage / grab hold time
 	grabRange: number, -- studs

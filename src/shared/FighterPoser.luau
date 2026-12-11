@@ -1,9 +1,10 @@
 --!strict
--- Procedural animation for every fighter, computed the same way on every machine: style stance
--- or guard, idle breathing, a walk cycle with arm swing, torso twist that follows the punching
--- arm, mouse-held hands, the current move layered on top, and the Half Punch-style get-up
--- (push up off the floor, then rise). Nothing is posed while a body lies limp.
--- Returns joint angles (the muscle targets, Rig.luau) plus the body transform (Root joint).
+-- Procedural animation for every fighter: style stance or guard, idle breathing, arm swing,
+-- torso twist that follows the punching arm, mouse-held hands, the current move layered on top,
+-- and the Half Punch-style get-up (push up off the floor, then rise). Nothing is posed while a
+-- body lies limp. Returns joint angles (the muscle targets, Rig.luau); the legs' angles are
+-- replaced by Balance.luau's stepping, except for legs a move animates (kicks, stomps). The
+-- get-up's pelvis height and body pitch go to Balance through the state.
 
 local Config = require(script.Parent.Config)
 local MoveRunner = require(script.Parent.MoveRunner)
@@ -33,6 +34,9 @@ export type State = {
 	body: BodyInfo, -- the rig's measurements (Rig.Driver)
 	turnLead: number, -- degrees the upper body leads a turn (local player only)
 	turnSpeed: number, -- degrees/s the body is turning (feet shuffle)
+	getUpDrop: number, -- get-up: how far the pelvis sits below standing (fraction of lieDrop)
+	getUpPitch: number, -- get-up: the body's pitch (degrees; -90 face down, 90 face up)
+	moveLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
 }
 
 -- Classic blocky R15 measurements, used until a rig reports its own.
@@ -41,6 +45,11 @@ FighterPoser.DefaultBody = {
 	shoulders = { Right = Vector3.new(1.5, 0.65, 0), Left = Vector3.new(-1.5, 0.65, 0) },
 	l1 = 0.6,
 	l2 = 0.9,
+	hips = { Right = Vector3.new(0.5, -0.2, 0), Left = Vector3.new(-0.5, -0.2, 0) },
+	thigh = 0.95,
+	shin = 0.8,
+	ankleDrop = 0.25,
+	standHeight = 2.2,
 } :: BodyInfo
 
 function FighterPoser.NewState(style: Style, body: BodyInfo?): State
@@ -59,6 +68,9 @@ function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 		body = body or FighterPoser.DefaultBody,
 		turnLead = 0,
 		turnSpeed = 0,
+		getUpDrop = 0,
+		getUpPitch = 0,
+		moveLegs = nil,
 	}
 end
 
@@ -176,13 +188,33 @@ local FACE_UP: { Key } = {
 	},
 }
 
-local function keyRoot(body: BodyInfo, k: Key): CFrame
-	return CFrame.new(0, -body.lieDrop * k.drop, 0) * CFrame.Angles(math.rad(k.pitch), 0, 0)
-end
-
--- The body transform a get-up starts from (lying flat, face down or up).
-function FighterPoser.LyingRoot(body: BodyInfo, face: number): CFrame
-	return keyRoot(body, if face < 0 then FACE_DOWN[1] else FACE_UP[1])
+-- Which legs a move animates itself (its keys bend the hip or knee well away from the stance):
+-- the balance doesn't step with those.
+local LEG_FREE = 12 -- degrees
+local legCache: { [Move]: { [string]: boolean } | false } = setmetatable({}, { __mode = "k" }) :: any
+function FighterPoser.MoveLegs(move: Move): { [string]: boolean }?
+	local cached = legCache[move]
+	if type(cached) == "table" then
+		return cached
+	elseif cached == false then
+		return nil
+	end
+	local rest = Styles.LegRest
+	local out: { [string]: boolean } = {}
+	for _, kf in move.keyframes do
+		for _, side in { "Right", "Left" } do
+			for _, joint in { `{side}Hip`, `{side}Knee` } do
+				local v = kf.pose[joint]
+				local r = rest[joint] or Vector3.zero
+				if v and (v - r).Magnitude > LEG_FREE then
+					out[side] = true
+				end
+			end
+		end
+	end
+	local result = if next(out) then out else nil
+	legCache[move] = result or false
+	return result
 end
 
 -- Reads a fighter's knockdown attributes (Downed, GetUpT, GetUpFace) into the state. Returns
@@ -276,15 +308,17 @@ local function smooth(x: number): number
 	return x * x * (3 - 2 * x)
 end
 
--- Returns the pose, a stiffness multiplier, whether a move is live, and the body transform.
-function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean, CFrame)
+-- Returns the pose, a stiffness multiplier and whether a move is live. Get-ups also set
+-- state.getUpDrop / getUpPitch (the pelvis height and body pitch Balance lifts the body to).
+function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 	local pose: Pose = {}
 	local base = if state.guarding then state.style.guard else state.style.stance
 	for joint, v in base do
 		pose[joint] = v
 	end
 
-	-- legs: rest stance plus a walk cycle scaled by speed (turning on the spot shuffles the feet)
+	-- legs: rest stance plus a walk cycle scaled by speed (used in the air; on the ground the
+	-- balance's stepping replaces them)
 	local gait = state.speed + math.min(8, state.turnSpeed * 0.03)
 	local k = math.clamp(gait / 16, 0, 1.3)
 	state.phase += dt * (4 + gait * 0.45)
@@ -315,6 +349,7 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean,
 	local strength = 1
 	local live = false
 	local move = state.move
+	state.moveLegs = nil
 	if move and not state.downed then
 		local mp, st, active = MoveRunner.Sample(move, state.moveTime)
 		for joint, v in mp do
@@ -322,6 +357,7 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean,
 		end
 		strength = st
 		live = active
+		state.moveLegs = FighterPoser.MoveLegs(move)
 	end
 
 	-- torso twists toward the arm that is further forward, leans into kicks, head steadies
@@ -338,8 +374,9 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean,
 	pose.Waist = Vector3.new(waistX, twist, 0)
 	pose.Neck = Vector3.new(-waistX * 0.6, -armTwist * 0.6 + lead * 0.4, 0)
 
-	-- body: walk bob, then the get-up on top (blending into this standing pose at the end)
-	local body = CFrame.new(0, -math.abs(s) * 0.07 * k + breath * 0.015, 0)
+	-- the get-up on top (blending into this standing pose at the end)
+	state.getUpDrop = 0
+	state.getUpPitch = 0
 	local p = state.getUp
 	if p then
 		local keys = if state.getUpFace < 0 then FACE_DOWN else FACE_UP
@@ -350,24 +387,25 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean,
 				break
 			end
 		end
-		local fromRoot = keyRoot(state.body, a)
 		if b then
 			local e = smooth((p - a.t) / (b.t - a.t))
 			for joint, v in a.pose do
 				pose[joint] = v:Lerp(b.pose[joint] or v, e)
 			end
-			body = fromRoot:Lerp(keyRoot(state.body, b), e)
+			state.getUpDrop = a.drop + (b.drop - a.drop) * e
+			state.getUpPitch = a.pitch + (b.pitch - a.pitch) * e
 		else
 			-- last key -> standing
 			local e = smooth(math.clamp((p - a.t) / (1 - a.t), 0, 1))
 			for joint, v in a.pose do
 				pose[joint] = v:Lerp(pose[joint] or Vector3.zero, e)
 			end
-			body = fromRoot:Lerp(body, e)
+			state.getUpDrop = a.drop * (1 - e)
+			state.getUpPitch = a.pitch * (1 - e)
 		end
 		live = false
 	end
-	return pose, strength, live, body
+	return pose, strength, live
 end
 
 return FighterPoser

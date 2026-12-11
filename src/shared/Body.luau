@@ -6,21 +6,21 @@
 --
 -- Roblox's Avatar Joint Upgrade gives avatar models AnimationConstraint joints; Motorize swaps
 -- them for our own Motor6Ds, which Ragdoll.Setup then turns into ball sockets with muscles (an
--- active ragdoll: every limb is simulated, Rig.luau drives the muscles). Standing, only the
--- HumanoidRootPart collides with the world; the limbs are in the KD_Body collision group (they
--- swing through things, but hit queries that use KD_Hit still find them). Knocked down, the
--- limbs move to KD_Rag and land on the floor and on each other.
+-- active ragdoll: every limb is simulated, Rig.luau drives the muscles, Balance.luau keeps it on
+-- its feet). Every limb collides with the world, other fighters and the fighter's own other limbs
+-- (KD_Body); the HumanoidRootPart is a weightless ghost riding the pelvis (KD_Ghost).
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local Body = {}
 
-Body.Group = "KD_Body" -- standing limbs: collide with other fighters' bodies, not the world
+Body.Group = "KD_Body" -- body parts: collide with the world, other fighters and their own limbs
 Body.HitGroup = "KD_Hit" -- spatial queries that must find body parts use this group
-Body.RagGroup = "KD_Rag" -- limbs of a knocked-down (limp) body: collide with the world and each other
+Body.RagGroup = "KD_Rag" -- (older builds' limp limbs; same rules as KD_Body)
 Body.ChipGroup = "KD_Chip" -- client-side hit debris: lands on the world, ignores fighters
-Body.GhostGroup = "KD_Ghost" -- collides with nothing (a limp body's HumanoidRootPart)
+Body.GhostGroup = "KD_Ghost" -- collides with nothing (the HumanoidRootPart, accessory handles)
+Body.ProbeGroup = "KD_Probe" -- queries that must see the world only (the balance's floor probe)
 
 -- R15 joints: name, parent part, child part (the Motor6D lives in the child, as on R15)
 Body.Joints = {
@@ -210,9 +210,9 @@ function Body.Build(o: Options): Model
 	return model
 end
 
--- Server only. Standing limbs don't touch the world (the HumanoidRootPart does the walking) but
--- do bump into other fighters and shove limp bodies; a fighter's own parts are kept apart by
--- NoCollisionConstraints (Ragdoll.Setup). Queries in KD_Hit find every body part.
+-- Server only. Body parts collide with the world, with other fighters and with their own other
+-- limbs (Ragdoll.Setup adds NoCollisionConstraints between joint neighbours). Queries in KD_Hit
+-- find every body part; queries in KD_Probe see only the world.
 local groupsReady = false
 function Body.SetupCollisionGroups()
 	if groupsReady or not RunService:IsServer() then
@@ -220,38 +220,39 @@ function Body.SetupCollisionGroups()
 	end
 	groupsReady = true
 	local PhysicsService = game:GetService("PhysicsService")
-	local all = { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup, Body.GhostGroup }
+	local all = { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup, Body.GhostGroup, Body.ProbeGroup }
 	for _, g in all do
 		if not PhysicsService:IsCollisionGroupRegistered(g) then
 			PhysicsService:RegisterCollisionGroup(g)
 		end
 	end
-	PhysicsService:CollisionGroupSetCollidable(Body.Group, "Default", false)
-	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.Group, true) -- fighters bump into each other
-	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.HitGroup, true)
-	-- limp bodies land on the floor and props, pile on each other and get shoved by walkers
-	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, "Default", true)
-	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.RagGroup, true)
-	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.Group, true)
-	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.HitGroup, true)
+	for _, g in { Body.Group, Body.RagGroup } do
+		PhysicsService:CollisionGroupSetCollidable(g, "Default", true)
+		PhysicsService:CollisionGroupSetCollidable(g, Body.Group, true)
+		PhysicsService:CollisionGroupSetCollidable(g, Body.RagGroup, true)
+		PhysicsService:CollisionGroupSetCollidable(g, Body.HitGroup, true)
+	end
 	for _, g in all do
 		PhysicsService:CollisionGroupSetCollidable(Body.ChipGroup, g, false)
 		PhysicsService:CollisionGroupSetCollidable(Body.GhostGroup, g, false)
+		PhysicsService:CollisionGroupSetCollidable(Body.ProbeGroup, g, false)
 	end
 	PhysicsService:CollisionGroupSetCollidable(Body.GhostGroup, "Default", false)
+	PhysicsService:CollisionGroupSetCollidable(Body.ProbeGroup, "Default", true)
 end
 
--- Collision and mass setup shared by every fighter body. The Humanoid forces CanCollide on
--- the head and torso, so the collision group is what really keeps limbs out of the world.
+-- Collision and mass setup shared by every fighter body (Ragdoll.Setup gives a fighter's limbs
+-- their weight and collisions; until then, and for display copies, they are weightless and
+-- don't collide). The HumanoidRootPart never collides: it rides the pelvis.
 function Body.Prepare(model: Model)
 	Body.SetupCollisionGroups()
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
 			if d.Name == "HumanoidRootPart" and d.Parent == model then
 				d.Transparency = 1
-				d.CanCollide = true
-				d.Massless = false
-				d.CollisionGroup = "Default"
+				d.CanCollide = false
+				d.Massless = true
+				d.CollisionGroup = Body.GhostGroup
 				model.PrimaryPart = d
 			else
 				d.CanCollide = false

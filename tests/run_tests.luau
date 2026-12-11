@@ -183,5 +183,55 @@ do
 	print("get-up ok")
 end
 
+-- leg IK: Solve then forward kinematics lands on reachable targets; unreachable ones straighten
+-- the leg toward them
+do
+	local LegIK = shim.require("LegIK")
+	local thigh, shin = 1.25, 1.3
+	local misses = 0
+	for x = -0.8, 0.8, 0.4 do
+		for y = -2.5, -0.6, 0.38 do
+			for z = -1.2, 1.2, 0.4 do
+				local target = Vector3.new(x, y, z)
+				local rx, rz, flex, reach = LegIK.Solve(target, thigh, shin)
+				local got = LegIK.Ankle(rx, rz, flex, thigh, shin)
+				if rx ~= rx or rz ~= rz or flex ~= flex then
+					print("leg IK NaN", tostring(target))
+					misses += 1
+				elseif y > -1.3 then
+					continue -- (deep folds: no hip twist, so sideways reach is short; never stepped)
+				elseif math.abs(reach - target.Magnitude) < 1e-6 and (got - target).Magnitude > 1e-3 then
+					print("leg IK miss", tostring(target), tostring(got))
+					misses += 1
+				elseif (got.Unit - target.Unit).Magnitude > 1e-3 then
+					print("leg IK wrong direction", tostring(target), tostring(got))
+					misses += 1
+				end
+			end
+		end
+	end
+	-- straight down = straight leg, no hip angles
+	local rx, rz, flex = LegIK.Solve(Vector3.new(0, -(thigh + shin), 0), thigh, shin)
+	if math.abs(rx) > 0.06 or math.abs(rz) > 1e-3 or flex > 0.1 then
+		print("leg IK straight-down pose wrong", rx, rz, flex)
+		misses += 1
+	end
+	-- a foot ahead of the hip swings the thigh forward (+X), a foot outward rolls it (+Z)
+	local fx = LegIK.Solve(Vector3.new(0, -2, -0.8), thigh, shin)
+	local _, sz = LegIK.Solve(Vector3.new(0.6, -2, 0), thigh, shin)
+	if fx <= 0 or sz <= 0 then
+		print("leg IK signs wrong", fx, sz)
+		misses += 1
+	end
+	if math.abs(LegIK.HipHeight(0, thigh, shin, 1) - (thigh + shin)) > 1e-6 then
+		print("leg IK hip height wrong")
+		misses += 1
+	end
+	failures += misses
+	if misses == 0 then
+		print("leg IK ok")
+	end
+end
+
 if failures > 0 then error(failures .. " failures") end
 print("ALL TESTS PASSED")

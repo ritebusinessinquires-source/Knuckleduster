@@ -1,18 +1,19 @@
 --!strict
 -- Server-simulated fighters: training dummies (punching bags with a damage readout), a sparring
 -- bot in the gym and arena bots that fill in when fewer than two people are fighting. Bots use
--- the same rig, styles, moves and CombatService rules as players.
+-- the same rig, styles, moves, balance and CombatService rules as players: the server simulates
+-- their bodies, so it drives their muscles and their balance (Balance.luau) here.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveRunner = require(Shared.MoveRunner)
-local Impulse = require(Shared.Impulse)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
 
@@ -28,15 +29,15 @@ type Bot = {
 	fighter: CombatService.Fighter,
 	driver: Rig.Driver,
 	poser: FighterPoser.State,
-	facing: AlignOrientation,
+	bal: Balance.Controller?,
+	moveDir: Vector3, -- where the bot wants to walk (flat, length 0..1)
+	yaw: number, -- degrees: where it faces
 	kind: "Dummy" | "Spar" | "Arena",
 	home: CFrame,
 	leash: number,
 	lastDecision: number,
 	lungedFor: any,
-	ragdolled: boolean,
 	thinkEvery: number,
-	poseAccum: number?,
 }
 
 local bots: { Bot } = {}
@@ -68,25 +69,10 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.UseJumpPower = true
 	humanoid.JumpPower = 0
-	humanoid.AutoRotate = false
 	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	for _, s in { Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.Climbing } do
-		humanoid:SetStateEnabled(s, false)
-	end
 	Rig.Build(model)
-	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
-	local att = Instance.new("Attachment")
-	att.Name = "KD_Facing"
-	att.Parent = root
-	local facing = Instance.new("AlignOrientation")
-	facing.Name = "KD_Facing"
-	facing.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	facing.Attachment0 = att
-	facing.MaxTorque = 1e6
-	facing.Responsiveness = if kind == "Dummy" then 10 else 25
-	facing.CFrame = at.Rotation
-	facing.Parent = root
+	Rig.Unpower(humanoid) -- (the server owns bots' Humanoids: muscles and balance move them)
 	model:PivotTo(at)
 	model.Parent = parent
 	CombatService.SetOwner(model, nil)
@@ -97,9 +83,6 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 		return nil
 	end
 	CombatService.SetStyle(f, style)
-	if kind == "Dummy" then
-		humanoid.WalkSpeed = 0
-	end
 	local driver = Rig.Driver(model, 2, true) -- the server simulates bots: it drives their muscles
 	if not driver then
 		model:Destroy()
@@ -110,13 +93,14 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 		fighter = f,
 		driver = driver,
 		poser = FighterPoser.NewState(Styles.ById[style], driver.info),
-		facing = facing,
+		bal = Balance.new(model, driver.info),
+		moveDir = Vector3.zero,
+		yaw = math.deg(math.atan2(-at.LookVector.X, -at.LookVector.Z)),
 		kind = kind,
 		home = at,
 		leash = if kind == "Spar" then 18 else 200,
 		lastDecision = 0,
 		lungedFor = nil,
-		ragdolled = false,
 		thinkEvery = if kind == "Spar" then 0.45 else 0.3,
 	}
 	table.insert(bots, bot)
@@ -207,34 +191,42 @@ local function pickTarget(bot: Bot): CombatService.Fighter?
 	return best
 end
 
+local function yawToward(dir: Vector3): number
+	return math.deg(math.atan2(-dir.X, -dir.Z))
+end
+
 local function think(bot: Bot, t: number)
 	local f = bot.fighter
-	local humanoid = f.humanoid
 	if bot.kind == "Dummy" or f.downed or f.grabbedBy then
-		humanoid:Move(Vector3.zero)
+		if bot.kind ~= "Dummy" then
+			bot.moveDir = Vector3.zero
+		end
 		return
 	end
 	local target = pickTarget(bot)
 	if not target then
 		local home = bot.home.Position - f.root.Position
 		home = Vector3.new(home.X, 0, home.Z)
-		humanoid:Move(if home.Magnitude > 3 then home.Unit else Vector3.zero)
+		bot.moveDir = if home.Magnitude > 3 then home.Unit else Vector3.zero
+		if home.Magnitude > 3 then
+			bot.yaw = yawToward(home)
+		end
 		return
 	end
 	local offset = target.root.Position - f.root.Position
 	local flat = Vector3.new(offset.X, 0, offset.Z)
 	local dist = flat.Magnitude
 	if dist > 0.1 then
-		bot.facing.CFrame = CFrame.lookAt(Vector3.zero, flat.Unit)
+		bot.yaw = yawToward(flat)
 	end
 	local busy = f.current ~= nil and t < f.current.start + f.current.stats.duration
 	if dist > 4.2 then
-		humanoid:Move(flat.Unit)
+		bot.moveDir = flat.Unit
 	elseif dist < 2.6 then
-		humanoid:Move(-flat.Unit * 0.6)
+		bot.moveDir = -flat.Unit * 0.6
 	else
 		-- circle a little
-		humanoid:Move(flat.Unit:Cross(Vector3.yAxis) * (if math.sin(t * 0.7) > 0 then 0.5 else -0.5))
+		bot.moveDir = flat.Unit:Cross(Vector3.yAxis) * (if math.sin(t * 0.7) > 0 then 0.5 else -0.5)
 	end
 	-- defend when the target is mid-swing
 	local tc = target.current
@@ -261,6 +253,8 @@ local function think(bot: Bot, t: number)
 	end
 end
 
+local LIMP_INPUT: Balance.Input = { mode = "limp", move = Vector3.zero, yaw = 0, strength = 1 }
+
 local function step(dt: number)
 	local t = os.clock()
 	for _, bot in bots do
@@ -272,37 +266,64 @@ local function step(dt: number)
 			bot.model:Destroy()
 			continue
 		end
-		-- knockdowns: limp (CombatService slackens the muscles), then the poser's get-up; bots stop acting
+		Rig.Unpower(f.humanoid) -- cheap after the first call; re-asserts the Physics state
+		if not bot.bal then
+			bot.bal = Balance.new(bot.model, bot.driver.info)
+		end
+		local b = bot.bal
+		-- knockdowns: limp (CombatService slackens the muscles), then the poser's get-up lifted
+		-- by the balance; bots stop acting
 		local state = bot.poser
 		local change = FighterPoser.SyncDown(state, f.model, Workspace:GetServerTimeNow())
-		if change == "limp" then
-			bot.facing.Enabled = false
-		elseif change == "released" then
-			-- the server stood the root up over the pelvis (CombatService): hold that heading
-			bot.driver:Seed(if state.getUp then FighterPoser.LyingRoot(state.body, state.getUpFace) else nil)
-			local look = f.root.CFrame.LookVector
-			bot.facing.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(look.X, 0, look.Z))
-			bot.facing.Enabled = true
-		end
-		if f.downed ~= bot.ragdolled then
-			bot.ragdolled = f.downed
-			f.humanoid.WalkSpeed = if f.downed or bot.kind == "Dummy" then 0 else (Styles.ById[f.styleId] or Styles.ById[Styles.Default]).stats.walkSpeed
+		if change == "released" then
+			bot.driver:Reset()
 		end
 		if f.downed then
-			if not state.limp then
-				local pose, _, _, body = FighterPoser.Compute(state, dt)
+			if state.limp then
+				if b then
+					Balance.Step(b, dt, LIMP_INPUT, {})
+				end
+			else
+				local pose = FighterPoser.Compute(state, dt)
+				if b then
+					Balance.Step(b, dt, {
+						mode = "getup",
+						move = Vector3.zero,
+						yaw = bot.yaw,
+						strength = 1,
+						getUp = state.getUp,
+						getUpFace = state.getUpFace,
+						getUpDrop = state.getUpDrop,
+						getUpPitch = state.getUpPitch,
+					}, pose)
+					bot.yaw = b.getUpYaw
+				end
 				bot.driver:SetStrength(2)
-				bot.driver:SetPose(pose, body)
+				bot.driver:SetPose(pose)
 			end
 			continue
 		end
-		if bot.kind == "Dummy" and (f.root.Position - bot.home.Position).Magnitude > 6 then
-			bot.model:PivotTo(bot.home)
-			CombatService.Teleported(f)
+		local style = Styles.ById[f.styleId] or Styles.ById[Styles.Default]
+		local walkSpeed = style.stats.walkSpeed * Config.Balance.WalkScale
+		if bot.kind == "Dummy" then
+			-- dummies shuffle back to their spot after a shove (and reappear if flung away)
+			local off = bot.home.Position - f.root.Position
+			off = Vector3.new(off.X, 0, off.Z)
+			if off.Magnitude > 30 then
+				bot.model:PivotTo(bot.home)
+				CombatService.Teleported(f)
+				bot.moveDir = Vector3.zero
+			elseif off.Magnitude > 1.5 then
+				bot.moveDir = off.Unit
+				walkSpeed = 5
+			else
+				bot.moveDir = Vector3.zero
+				bot.yaw = math.deg(math.atan2(-bot.home.LookVector.X, -bot.home.LookVector.Z))
+			end
 		end
 		-- pose
 		local cur = f.current
-		state.style = Styles.ById[f.styleId] or state.style
+		state.style = style
 		state.guarding = f.guarding
 		state.speed = Vector3.new(f.root.AssemblyLinearVelocity.X, 0, f.root.AssemblyLinearVelocity.Z).Magnitude
 		if cur and t - cur.start <= cur.stats.duration then
@@ -311,21 +332,42 @@ local function step(dt: number)
 			local first = MoveRunner.FirstActive(cur.move) or 0
 			if cur.move.lunge and bot.lungedFor ~= cur and state.moveTime >= first then
 				bot.lungedFor = cur
-				local look = f.root.CFrame.LookVector
-				Impulse.Apply(f.root, Vector3.new(look.X, 0, look.Z).Unit * cur.move.lunge, 0.22)
+				if b then
+					local look = CFrame.Angles(0, math.rad(bot.yaw), 0).LookVector
+					Balance.Dash(b, look * cur.move.lunge, 0.22)
+				end
 			end
 		else
 			state.move = nil
 		end
-		local pose, strength, live, body = FighterPoser.Compute(state, dt)
-		local stamina = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
+		local pose, strength, live = FighterPoser.Compute(state, dt)
+		local tired = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
 		-- just hit: the muscles go soft for a moment, so the struck limb flops before it recovers
+		local loose = 1
 		local since = t - f.lastHit
 		if since >= 0 and since < Config.HitLooseTime then
-			stamina *= Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (since / Config.HitLooseTime)
+			loose = Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (since / Config.HitLooseTime)
 		end
-		bot.driver:SetStrength(strength * stamina * (Styles.ById[f.styleId].stats.jointStrength))
-		bot.driver:SetPose(pose, body)
+		local awake = Balance.Strength(f.consciousness)
+		local speed = walkSpeed * (0.6 + 0.4 * awake)
+		if f.guarding then
+			speed *= 0.6
+		elseif cur then
+			speed *= 0.55
+		end
+		local balanced = 1
+		if b then
+			balanced = Balance.Step(b, dt, {
+				mode = if f.grabbedBy then "held" else "stand",
+				move = bot.moveDir * speed,
+				yaw = bot.yaw,
+				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
+				crouch = if f.guarding then 1 else 0,
+				freeLegs = state.moveLegs,
+			}, pose)
+		end
+		bot.driver:SetStrength(math.max(0.05, strength * tired * loose * awake * balanced * style.stats.jointStrength))
+		bot.driver:SetPose(pose)
 		if state.move then
 			detectHits(bot, live)
 		end

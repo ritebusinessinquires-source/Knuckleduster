@@ -1,11 +1,13 @@
 --!strict
--- Drives the local player's procedurally animated fighter: style stance, walk cycle, predicted
--- moves, lunges, Half Sword-style mouse-held hands, weighted turning, running, hit reporting
--- (claims only; the server decides damage), knockback, Half Punch-style knockdowns (the body
--- goes limp as a physics ragdoll; hold a direction to push up and rise), guard, grabs and
--- dodges.
+-- Drives the local player's fighter, an active ragdoll we simulate ourselves: style stance,
+-- predicted moves, lunges, Half Sword-style mouse-held hands, weighted turning, walking and
+-- running (Balance.luau steps the legs and keeps the body up; nothing else does), hit reporting
+-- (claims only; the server decides damage), knockback, consciousness (dazed = weak and wobbly),
+-- Half Punch-style knockdowns (the body goes limp; hold a direction to push up and rise), guard,
+-- grabs and dodges.
 
 local CollectionService = game:GetService("CollectionService")
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -13,10 +15,10 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Balance = require(Shared.Balance)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
-local Impulse = require(Shared.Impulse)
 local MoveMath = require(Shared.MoveMath)
 local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
@@ -51,7 +53,7 @@ local char: Model? = nil
 local driver: Rig.Driver? = nil
 local humanoid: Humanoid? = nil
 local root: BasePart? = nil
-local facing: AlignOrientation? = nil
+local bal: Balance.Controller? = nil
 local poser: FighterPoser.State = FighterPoser.NewState(Styles.ById[Styles.Default])
 local current: Current? = nil
 local queued: { binding: string, at: number }? = nil
@@ -79,6 +81,9 @@ local bodyYaw: number? = nil -- where the body faces (degrees); follows the came
 local standSent = false -- what the server was last told about holding a direction while down
 local nextStandResend = 0
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
+local controls: any = nil -- the PlayerModule's ControlModule (keyboard, gamepad and touch movement)
+local dazeBlur: BlurEffect? = nil
+local B = Config.Balance
 
 local messageEvent = Instance.new("BindableEvent")
 FighterController.Message = messageEvent.Event -- short feedback text for the HUD
@@ -94,6 +99,55 @@ end
 
 local function attr(name: string): any
 	return char and char:GetAttribute(name)
+end
+
+-- Where the player is asking to go: a flat world-space vector, length 0..1 (camera-relative
+-- keyboard, gamepad stick or touch thumbstick).
+local MOVE_KEYS: { { key: Enum.KeyCode, x: number, z: number } } = {
+	{ key = Enum.KeyCode.W, x = 0, z = -1 },
+	{ key = Enum.KeyCode.S, x = 0, z = 1 },
+	{ key = Enum.KeyCode.A, x = -1, z = 0 },
+	{ key = Enum.KeyCode.D, x = 1, z = 0 },
+}
+local function moveInput(): Vector3
+	local v = Vector3.zero
+	if controls then
+		local ok, mv = pcall(function()
+			return controls:GetMoveVector()
+		end)
+		if ok and typeof(mv) == "Vector3" and mv == mv then
+			v = Vector3.new(mv.X, 0, mv.Z)
+		end
+	end
+	if v.Magnitude < 0.05 and not UserInputService:GetFocusedTextBox() then
+		local x, z = 0, 0
+		for _, k in MOVE_KEYS do
+			if UserInputService:IsKeyDown(k.key) then
+				x += k.x
+				z += k.z
+			end
+		end
+		v = Vector3.new(x, 0, z)
+		if v.Magnitude < 0.05 and UserInputService.GamepadEnabled then
+			for _, input in UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1) do
+				if input.KeyCode == Enum.KeyCode.Thumbstick1 and input.Position.Magnitude > 0.2 then
+					v = Vector3.new(input.Position.X, 0, -input.Position.Y)
+				end
+			end
+		end
+	end
+	if v.Magnitude > 1 then
+		v = v.Unit
+	end
+	if v.Magnitude < 0.05 then
+		return Vector3.zero
+	end
+	return CFrame.Angles(0, math.rad(CameraController.Yaw()), 0):VectorToWorldSpace(v)
+end
+
+local function facingLook(): Vector3
+	local yaw = bodyYaw or 0
+	return CFrame.Angles(0, math.rad(yaw), 0).LookVector
 end
 
 function FighterController.SetTestMove(move: Move?)
@@ -355,7 +409,8 @@ function FighterController.Mash()
 end
 
 function FighterController.Dodge()
-	if not canAct() or not humanoid or not root then
+	local b = bal
+	if not canAct() or not b then
 		return
 	end
 	local t = os.clock()
@@ -363,14 +418,13 @@ function FighterController.Dodge()
 		return
 	end
 	lastDodge = t
-	local h = humanoid :: Humanoid
-	local r = root :: BasePart
-	local dir = h.MoveDirection
+	local dir = moveInput()
 	if dir.Magnitude < 0.1 then
-		dir = -r.CFrame.LookVector
+		dir = -facingLook()
 	end
 	dir = Vector3.new(dir.X, 0, dir.Z).Unit
-	Impulse.Apply(r, Vector3.new(dir.X * Config.DodgeSpeed, 4, dir.Z * Config.DodgeSpeed), 0.18)
+	-- the body drives itself sideways for a moment (and can't stumble out of it)
+	Balance.Dash(b, Vector3.new(dir.X * Config.DodgeSpeed, 4, dir.Z * Config.DodgeSpeed), 0.18)
 	DodgeRemote:FireServer()
 end
 
@@ -455,42 +509,48 @@ end
 
 -- Knockdown ------------------------------------------------------------------------------
 
--- Knocked down: the muscles go slack and the body falls (we simulate it, so we slacken them
--- here too, without waiting for the server's switch to arrive, and drop the Humanoid into
--- Physics). The get-up is animated by FighterPoser once the server starts it (GetUpT).
+-- Knocked down: the muscles go slack, the balance lets go and the body falls (we simulate it, so
+-- we slacken them here too, without waiting for the server's switch to arrive). The get-up is
+-- animated by FighterPoser and lifted by Balance once the server starts it (GetUpT).
 local function goLimp()
-	local c, h = char, humanoid
-	if not c or not h then
+	local c = char
+	if not c then
 		return
 	end
 	Ragdoll.Engage(c, true)
-	h.PlatformStand = true
-	h:ChangeState(Enum.HumanoidStateType.Physics)
-	if facing then
-		facing.Enabled = false
-	end
 end
 
--- The rise has started (or we were stood up): stand the root up over the pelvis, hand the
--- limbs back to the animator from where they lie, and hold the new heading.
+-- The rise has started (or we were stood up): the muscles take the limbs back from where they
+-- lie, and Balance lifts the body.
 local function releaseBody()
-	local c, h, d = char, humanoid, driver
-	if not c or not h or not d then
+	local c, d = char, driver
+	if not c or not d then
 		return
 	end
-	local face = if poser.getUp then poser.getUpFace else Ragdoll.Face(c)
-	local frame = Ragdoll.GetUpFrame(c, h, face)
-	Ragdoll.Release(c, frame, true)
-	d:Seed(if poser.getUp then FighterPoser.LyingRoot(poser.body, face) else nil)
-	h.PlatformStand = false
-	h:ChangeState(Enum.HumanoidStateType.GettingUp)
-	if frame and facing then
-		local look = frame.LookVector
-		local yaw = math.deg(math.atan2(-look.X, -look.Z))
-		bodyYaw = yaw
-		facing.CFrame = CFrame.Angles(0, math.rad(yaw), 0)
-		facing.Enabled = true
+	Ragdoll.Release(c, true)
+	d:Reset()
+end
+
+-- Dazed: the picture blurs (and the body sways, Balance.luau) while consciousness is low.
+local function showDaze(consciousness: number)
+	local amount = math.clamp((Config.DazedBelow - consciousness) / Config.DazedBelow, 0, 1)
+	if amount <= 0.01 then
+		if dazeBlur then
+			dazeBlur.Enabled = false
+		end
+		return
 	end
+	local blur = dazeBlur
+	if not blur or not blur.Parent then
+		local b = Instance.new("BlurEffect")
+		b.Name = "KD_Daze"
+		b.Parent = Lighting
+		blur = b
+		dazeBlur = b
+	end
+	local fx = blur :: BlurEffect
+	fx.Enabled = true
+	fx.Size = amount * (8 + 3 * math.sin(os.clock() * 2.3))
 end
 
 local function setDowned(on: boolean)
@@ -499,9 +559,6 @@ local function setDowned(on: boolean)
 	end
 	downed = on
 	standSent = false
-	if facing then
-		facing.Enabled = not on
-	end
 	current = nil
 	queued = nil
 	for hand in handsHeld do
@@ -520,6 +577,7 @@ end
 local function onCharacter(model: Model)
 	char = nil
 	driver = nil
+	bal = nil
 	current = nil
 	queued = nil
 	downed = false
@@ -530,21 +588,9 @@ local function onCharacter(model: Model)
 	end
 	local h = model:WaitForChild("Humanoid") :: Humanoid
 	local r = model:WaitForChild("HumanoidRootPart") :: BasePart
-	for _, s in { Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.Climbing, Enum.HumanoidStateType.Jumping } do
-		h:SetStateEnabled(s, false)
-	end
-	h.AutoRotate = false
-	local att = r:FindFirstChild("KD_FacingAtt") or Instance.new("Attachment")
-	att.Name = "KD_FacingAtt"
-	att.Parent = r
-	local align = Instance.new("AlignOrientation")
-	align.Name = "KD_ClientFacing"
-	align.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	align.Attachment0 = att :: Attachment
-	align.MaxTorque = 1e6
-	align.Responsiveness = 40
-	align.Parent = r
-	char, driver, humanoid, root, facing = model, d, h, r, align
+	Rig.Unpower(h) -- the Humanoid stays out of it: muscles and balance move the body
+	char, driver, humanoid, root = model, d, h, r
+	bal = Balance.new(model, d.info)
 	local look = r.CFrame.LookVector
 	bodyYaw = math.deg(math.atan2(-look.X, -look.Z))
 	CameraController.SetYaw(bodyYaw :: number)
@@ -560,6 +606,8 @@ local function onCharacter(model: Model)
 	end
 end
 
+local LIMP_INPUT: Balance.Input = { mode = "limp", move = Vector3.zero, yaw = 0, strength = 1 }
+
 local function step(dt: number)
 	local d = driver
 	local c = char
@@ -572,42 +620,50 @@ local function step(dt: number)
 	if t >= nextMaintain then
 		nextMaintain = t + 0.5
 		d:Maintain()
+		Rig.Unpower(h)
+		local b = bal
+		if not b or not b.lower.Parent then
+			bal = Balance.new(c, d.info)
+		end
 	end
+	local b = bal
 	local change = FighterPoser.SyncDown(poser, c, Workspace:GetServerTimeNow())
 	if change == "limp" then
 		goLimp()
 	elseif change == "released" then
 		releaseBody()
 	end
+	local consciousness = (c:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
+	showDaze(if poser.limp then Config.MaxConsciousness else consciousness)
+	local wish = if State.InEditor then Vector3.zero else moveInput()
 	if poser.downed then
 		poser.move = nil
 		poser.hands = nil
-		h.WalkSpeed = 0
-		if not poser.limp then
-			-- pushing up off the floor and rising (FighterPoser's get-up keys)
-			local pose, _, _, body = FighterPoser.Compute(poser, dt)
+		if poser.limp then
+			if b then
+				Balance.Step(b, dt, LIMP_INPUT, {})
+			end
+		else
+			-- pushing up off the floor and rising: FighterPoser's get-up keys, lifted by the balance
+			local pose = FighterPoser.Compute(poser, dt)
+			if b then
+				Balance.Step(b, dt, {
+					mode = "getup",
+					move = Vector3.zero,
+					yaw = bodyYaw or 0,
+					strength = 1,
+					getUp = poser.getUp,
+					getUpFace = poser.getUpFace,
+					getUpDrop = poser.getUpDrop,
+					getUpPitch = poser.getUpPitch,
+				}, pose)
+				bodyYaw = b.getUpYaw -- stand up facing the way we rose
+			end
 			d:SetStrength(2)
-			d:SetPose(pose, body)
+			d:SetPose(pose)
 		end
 		-- Half Punch-style: hold any direction to get up; let go and you drop again
-		local pushing = h.MoveDirection.Magnitude > 0.1
-		if not pushing and not State.UIOpen then
-			for _, k in { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D } do
-				if UserInputService:IsKeyDown(k) then
-					pushing = true
-					break
-				end
-			end
-		end
-		if not pushing and not State.UIOpen and UserInputService.GamepadEnabled then
-			-- (the Humanoid is platform-standing: read the stick itself)
-			for _, input in UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1) do
-				if input.KeyCode == Enum.KeyCode.Thumbstick1 and input.Position.Magnitude > 0.35 then
-					pushing = true
-					break
-				end
-			end
-		end
+		local pushing = wish.Magnitude > 0.1 and not State.UIOpen
 		if pushing ~= standSent or (pushing and t >= nextStandResend) then
 			standSent = pushing
 			nextStandResend = t + 0.5 -- (re-sent while held, in case one was dropped)
@@ -648,16 +704,16 @@ local function step(dt: number)
 			if not cur.lunged and mt >= first then
 				cur.lunged = true
 				local lunge = cur.move.lunge
-				if lunge and lunge ~= 0 then
-					local look = r.CFrame.LookVector
-					Impulse.Apply(r, Vector3.new(look.X, 0, look.Z).Unit * lunge, 0.22)
+				if lunge and lunge ~= 0 and b then
+					Balance.Dash(b, facingLook() * lunge, 0.22)
 				end
 			end
 		end
 	else
 		poser.move = nil
 	end
-	if next(handsHeld) and attr("Grabbed") ~= true then
+	local grabbed = attr("Grabbed") == true
+	if next(handsHeld) and not grabbed then
 		-- each held fist goes where the mouse put it (root space; the torso stays square)
 		local hands = {}
 		local send = t >= nextHandSend
@@ -675,30 +731,33 @@ local function step(dt: number)
 	else
 		poser.hands = nil
 	end
-	local pose, strength, isLive, body = FighterPoser.Compute(poser, dt)
+	-- turning is weighted: the body follows the camera at a limited rate (slower while guarding
+	-- or swinging) and the head and chest lead the hips. While a fist is held the mouse moves the
+	-- fist, so the camera (and body) stay put.
+	if not State.InEditor then
+		local camYaw = CameraController.Yaw()
+		local yaw = bodyYaw or camYaw
+		local diff = ((camYaw - yaw + 180) % 360) - 180
+		local maxRate = if poser.guarding then Config.TurnRateGuard elseif cur then Config.TurnRateAttack else Config.TurnRate
+		local rate = math.clamp(diff * Config.TurnEase, -maxRate, maxRate)
+		yaw += rate * dt
+		bodyYaw = yaw
+		poser.turnLead = math.clamp(((camYaw - yaw + 180) % 360) - 180, -40, 40) * 0.8
+		poser.turnSpeed = math.abs(rate)
+	end
+	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
 	live = isLive
-	d:SetPose(pose, body)
+	-- strength: the move's keyframe stiffness, the style, stamina, a moment of looseness after a
+	-- hit, and above all consciousness (a dazed fighter's muscles and balance are weak)
 	local stamina = (c:GetAttribute("Stamina") or Config.MaxStamina) :: number
-	local mult = strength * style.stats.jointStrength
-	if stamina < Config.LowStaminaThreshold then
-		mult *= 0.65
-	end
+	local tired = if stamina < Config.LowStaminaThreshold then 0.65 else 1
+	local loose = 1
 	if t < looseUntil then
-		mult *= Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (1 - (looseUntil - t) / Config.HitLooseTime)
+		loose = Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (1 - (looseUntil - t) / Config.HitLooseTime)
 	end
-	d:SetStrength(math.max(0.05, mult))
-	if cur and current == cur then
-		detectHits(cur, live)
-	end
-	if not guardHands then
-		for hand in handsHeld do
-			if not (cur and cur.move.hand == hand) then
-				detectHandHits(hand)
-			end
-		end
-	end
-	-- movement speed: slower while guarding or swinging, faster while running (Shift)
-	local speed = style.stats.walkSpeed
+	local awake = Balance.Strength(consciousness)
+	-- walking speed: slower while guarding or swinging, faster while running (Shift)
+	local speed = style.stats.walkSpeed * B.WalkScale
 	if poser.guarding then
 		speed *= 0.6
 	elseif cur then
@@ -709,26 +768,50 @@ local function step(dt: number)
 	if c:GetAttribute("Grabbing") == true then
 		speed *= 0.5
 	end
-	h.WalkSpeed = speed
-	-- turning is weighted: the body follows the camera at a limited rate (slower while guarding
-	-- or swinging) and the head and chest lead the hips. While a fist is held the mouse moves the
-	-- fist, so the camera (and body) stay put.
-	if facing and not State.InEditor then
-		local camYaw = CameraController.Yaw()
-		local yaw = bodyYaw or camYaw
-		local diff = ((camYaw - yaw + 180) % 360) - 180
-		local maxRate = if poser.guarding then Config.TurnRateGuard elseif cur then Config.TurnRateAttack else Config.TurnRate
-		local rate = math.clamp(diff * Config.TurnEase, -maxRate, maxRate)
-		yaw += rate * dt
-		bodyYaw = yaw
-		poser.turnLead = math.clamp(((camYaw - yaw + 180) % 360) - 180, -40, 40) * 0.8
-		poser.turnSpeed = math.abs(rate)
-		facing.CFrame = CFrame.Angles(0, math.rad(yaw), 0)
+	speed *= 0.6 + 0.4 * awake
+	local balanced = 1
+	if b then
+		balanced = Balance.Step(b, dt, {
+			mode = if grabbed then "held" else "stand",
+			move = wish * speed,
+			yaw = bodyYaw or 0,
+			strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
+			crouch = if poser.guarding then 1 else 0,
+			freeLegs = poser.moveLegs,
+		}, pose)
+	end
+	d:SetStrength(math.max(0.05, strength * style.stats.jointStrength * tired * loose * awake * balanced))
+	d:SetPose(pose)
+	if cur and current == cur then
+		detectHits(cur, live)
+	end
+	if not guardHands then
+		for hand in handsHeld do
+			if not (cur and cur.move.hand == hand) then
+				detectHandHits(hand)
+			end
+		end
 	end
 end
 
 function FighterController.Start()
 	CameraController.MouseSink = FighterController.MouseDelta
+	task.spawn(function()
+		-- the default PlayerModule reads keyboard, gamepad and touch movement for us
+		local scripts = player:WaitForChild("PlayerScripts", 30)
+		local module = scripts and scripts:WaitForChild("PlayerModule", 30)
+		if module and module:IsA("ModuleScript") then
+			local ok, pm = pcall(require, module)
+			if ok and type(pm) == "table" and pm.GetControls then
+				local got, c = pcall(function()
+					return (pm :: any):GetControls()
+				end)
+				if got then
+					controls = c
+				end
+			end
+		end
+	end)
 	player.CharacterAdded:Connect(function(m)
 		task.spawn(onCharacter, m)
 	end)
@@ -769,9 +852,11 @@ function FighterController.Start()
 			CameraController.Shake = math.max(CameraController.Shake, 0.5)
 			return
 		end
-		Impulse.Apply(r, velocity, 0.2)
-		if c and struck then
-			Ragdoll.HitReact(c, struck, velocity * HIT_REACT) -- the struck limb / head snaps back
+		if c then
+			Balance.Push(c, velocity) -- the whole body is knocked: step, brake, or fall over
+			if struck then
+				Ragdoll.HitReact(c, struck, velocity * HIT_REACT) -- the struck limb / head snaps back
+			end
 		end
 		if type(loosen) == "number" and loosen > 0 then
 			looseUntil = os.clock() + Config.HitLooseTime * math.clamp(loosen * 1.5, 0.3, 1.5)

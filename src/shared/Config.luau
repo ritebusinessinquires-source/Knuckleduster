@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 12 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 13 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -14,25 +14,70 @@ Config.MuscleStrength = 1
 Config.MuscleSpeed = 1
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
 
+-- Balance (Balance.luau) ------------------------------------------------------
+-- Nothing holds a fighter up but physics: a lift force under the middle of the body carries its
+-- weight, a torque keeps the hips and chest upright, and the legs step to keep the feet under
+-- the centre of mass. When the centre of mass gets too far outside the feet (or the body tips
+-- too far) the lift and torque fade out and the fighter falls over for real.
+Config.Balance = {
+	WalkScale = 0.8, -- walking speed, as a fraction of the style's walkSpeed (legs have to keep up)
+	StandHeight = 0.95, -- pelvis height while standing, as a fraction of straight-legged height
+	LiftGain = 160, -- 1/s^2: how hard the lift corrects the pelvis height
+	DriveGain = 9, -- 1/s: how hard the body chases the walking speed
+	DriveAccel = 75, -- studs/s^2: most it can accelerate or brake by itself
+	CentreGain = 14, -- standing still: how hard the hips are pulled back over the feet
+	UprightTorque = 0.8, -- hip torque, as a multiple of the body's weight x height
+	ChestTorque = 0.55, -- chest torque, as a multiple of the upper body's weight x torso height
+	UprightSpeed = 18, -- responsiveness of the upright torque
+	CaptureTime = 0.14, -- s: how far ahead the centre of mass is projected (the capture point)
+	StepError = 0.28, -- studs the capture point may leave the feet before a step
+	FootDrift = 0.6, -- studs a foot may drift from where it belongs before it steps back
+	StepTime = 0.27, -- s: one step standing; walking steps get quicker with speed
+	MinStepTime = 0.16,
+	MaxStep = 2.2, -- studs from the planted foot
+	StepLift = 0.4, -- studs the foot lifts (plus a little with speed)
+	StanceWidth = 0.22, -- studs each foot sits outside its hip
+	Stagger = 0.22, -- studs the lead (left) foot sits forward, the rear foot back
+	FallRadius = 0.8, -- studs the capture point may be outside the feet at strength 0 (+0.6 at 1)
+	FallFade = 1.0, -- studs over which the lift and torque fade out past that
+	FallTilt = 38, -- degrees of chest tilt where support starts to fade...
+	FallTiltLimit = 66, -- ...and where it is gone
+	Grace = 1.0, -- s after standing up when a stumble can't drop you
+}
+
+-- Consciousness (replaces the old balance meter) -----------------------------
+-- Hits drain consciousness, head hits most. Low consciousness weakens the muscles and the
+-- balance (you sag, sway and fall from smaller pushes); at 0 you are knocked out. It comes back
+-- by itself shortly after the last hit.
+Config.MaxConsciousness = 100
+Config.ConsciousnessRegenDelay = 2 -- seconds without being hit before it comes back
+Config.ConsciousnessRegen = 12 -- per second
+Config.HeadConsciousness = 1.0 -- fraction of a hit's damage taken off consciousness: head
+Config.TorsoConsciousness = 0.35 -- torso
+Config.LimbConsciousness = 0.15 -- arms and legs
+Config.DazedStrength = 0.25 -- strength left at (almost) no consciousness; 1 when fully awake
+Config.DazedBelow = 45 -- the screen blurs and the body sways below this
+Config.KnockoutDownTime = 1.2 -- extra seconds on the floor after a knockout
+Config.FallCredit = 4 -- seconds a fall still counts as the last attacker's knockdown
+
 -- Fighters ------------------------------------------------------------------
-Config.MaxBalance = 100
 Config.MaxStamina = 100
-Config.BalanceRegenDelay = 2.5 -- seconds without being hit before balance regenerates
-Config.BalanceRegen = 6 -- per second
 Config.StaminaRegenDelay = 0.6
 Config.StaminaRegen = 22
 Config.LowStaminaThreshold = 25 -- below this joints get weaker
-Config.GetUpBalance = 60 -- balance restored on standing up
+Config.GetUpConsciousness = 60 -- consciousness restored on standing up (at least)
 Config.GetUpInvulnerability = 0.9 -- seconds after standing; stops endless juggling
 Config.MaxDownTime = 6
 Config.GroundHitDelay = 0.45 -- each ground hit pushes the get-up back this much
-Config.GroundHitBalanceDrain = 12 -- balance removed from the get-up pool per ground hit
+Config.GroundHitConsciousnessDrain = 12 -- taken from the get-up pool per ground hit
 -- Half Punch-style knockdowns: the muscles go slack and the body falls limp, then you hold a
 -- direction to get up
 Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get hit and you drop again
 Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
 Config.KnockdownFling = 1.6 -- knockback multiplier on the hit that knocks you down
 Config.KnockdownLift = 14 -- extra upward studs/s on that hit
+Config.FallTiltUp = 0.45 -- the server counts you as fallen when your chest's up vector is below this...
+Config.FallTiltTime = 0.3 -- ...for this long
 
 -- Damage --------------------------------------------------------------------
 Config.DamageScale = 0.3 -- damage = contact speed * part multiplier * scale
