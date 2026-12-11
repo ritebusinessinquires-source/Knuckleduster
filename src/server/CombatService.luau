@@ -97,8 +97,8 @@ local function now(): number
 	return os.clock()
 end
 
--- Tells every machine which move a fighter is doing so it can animate it (Motor6D
--- transforms are local). Presets and taunts go by id; custom moves as JSON.
+-- Tells every machine which move a fighter is doing (the simulating machine drives the muscles
+-- with it; the others set the pelvis). Presets and taunts go by id; custom moves as JSON.
 local function publishMove(f: Fighter, move: Move?, start: number?)
 	if not move or not start then
 		f.model:SetAttribute("KD_MoveT", 0)
@@ -335,7 +335,10 @@ function CombatService.Reset(f: Fighter)
 	end
 	if Ragdoll.IsLimp(f.model) then
 		local simulated = homeOwner(f) == nil
-		Ragdoll.Release(f.model, if simulated then Ragdoll.GetUpFrame(f.model, f.humanoid, Ragdoll.Face(f.model)) else nil)
+		Ragdoll.Release(f.model, if simulated then Ragdoll.GetUpFrame(f.model, f.humanoid, Ragdoll.Face(f.model)) else nil, true)
+		if not f.grabbedBy then
+			f.humanoid.PlatformStand = false
+		end
 		if simulated then
 			f.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
 		end
@@ -424,21 +427,37 @@ end
 
 -- Damage ----------------------------------------------------------------------------------
 
-local function knockback(f: Fighter, velocity: Vector3, loosen: number)
+-- How hard the struck limb snaps away, relative to the body's knockback
+local HIT_REACT = 0.9
+
+-- Knockback goes to whoever simulates the body: the player's client, or here for bots (and
+-- players whose body the server holds). The struck part snaps away from the hit and the
+-- muscles pull it back; a knockdown flings the whole limp body.
+local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName: string?)
 	f.allowFastUntil = now() + 1
 	if f.player and homeOwner(f) == f.player and not f.grabbedBy then
-		KnockbackRemote:FireClient(f.player, velocity, loosen)
+		KnockbackRemote:FireClient(f.player, velocity, loosen, partName)
 	elseif f.downed and not f.gettingUp then
-		Ragdoll.Fling(f.model, velocity)
+		if loosen > 0 or not partName then
+			Ragdoll.Fling(f.model, velocity)
+		end
+		if partName then
+			Ragdoll.HitReact(f.model, partName, velocity * HIT_REACT)
+		end
 	else
 		Impulse.Apply(f.root, velocity, 0.2)
+		if partName then
+			Ragdoll.HitReact(f.model, partName, velocity * HIT_REACT)
+		end
 	end
 end
 
 -- Knockdowns and get-ups (Half Punch style) ----------------------------------------------
--- Knocked down: the body goes limp (physics ragdoll). Once the style's down time has passed the
--- player holds a direction: the body is handed back to the animator, pushes up off the floor
--- and rises over Config.GetUpDuration. Let go, or get hit, and it drops limp again.
+-- Knocked down: the muscles go slack and the body falls limp (it is a physics body all the
+-- time, Ragdoll.luau). Once the style's down time has passed the player holds a direction: the
+-- muscles tighten, push up off the floor and rise over Config.GetUpDuration. Let go, or get
+-- hit, and it drops limp again. The server sets the muscle tone and PlatformStand itself, so a
+-- body goes limp even if its client is slow to notice.
 
 local function serverSimulates(f: Fighter): boolean
 	return homeOwner(f) == nil
@@ -446,7 +465,8 @@ end
 
 local function goLimp(f: Fighter)
 	f.gettingUp = false
-	Ragdoll.Engage(f.model)
+	Ragdoll.Engage(f.model, true)
+	f.humanoid.PlatformStand = true
 	if serverSimulates(f) then
 		f.humanoid:ChangeState(Enum.HumanoidStateType.Physics)
 	end
@@ -468,7 +488,8 @@ local function startGetUp(f: Fighter, auto: boolean)
 	-- the simulating machine stands the root up over the pelvis (the owning client does it for
 	-- players when it sees GetUpT)
 	local frame = if serverSimulates(f) then Ragdoll.GetUpFrame(f.model, f.humanoid, face) else nil
-	Ragdoll.Release(f.model, frame)
+	Ragdoll.Release(f.model, frame, true)
+	f.humanoid.PlatformStand = false
 	if frame then
 		f.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
 	end
@@ -499,6 +520,7 @@ local function standUp(f: Fighter)
 	f.balance = math.max(20, f.getUpPool)
 	f.invulnUntil = t + Config.GetUpInvulnerability
 	f.allowFastUntil = t + 1
+	f.humanoid.PlatformStand = false
 	-- (Downed first: a fighter that is Downed with no GetUpT reads as limp)
 	setAttr(f, "Downed", false)
 	setAttr(f, "GetUpT", 0)
@@ -554,7 +576,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	end
 end
 
-function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?)
+function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?, partName: string?)
 	local t = now()
 	if victim.isDummy then
 		victim.lastHit = t
@@ -567,7 +589,7 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 			cancelGetUp(victim) -- knocked flat again mid-rise
 		end
 		if push then
-			knockback(victim, push * 0.4, 0)
+			knockback(victim, push * 0.4, 0, partName)
 		end
 		return
 	end
@@ -586,10 +608,10 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		end
 		CombatService.Knockdown(victim, attacker, info)
 		if push then
-			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1)
+			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1, partName)
 		end
 	elseif push then
-		knockback(victim, push, math.clamp(damage / Config.MaxHitDamage, 0.2, 1))
+		knockback(victim, push, math.clamp(damage / Config.MaxHitDamage, 0.2, 1), partName)
 	end
 end
 
@@ -619,7 +641,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	dir = Vector3.new(dir.X, 0, dir.Z)
 	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
 	local push = dir * damage * Config.KnockbackPerDamage
-	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push)
+	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
@@ -641,7 +663,7 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	dir = Vector3.new(dir.X, 0, dir.Z)
 	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
-	CombatService.ApplyDamage(victim, damage, attacker, info, dir * damage * Config.KnockbackPerDamage)
+	CombatService.ApplyDamage(victim, damage, attacker, info, dir * damage * Config.KnockbackPerDamage, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position)
@@ -1049,8 +1071,10 @@ end
 
 -- Remotes ---------------------------------------------------------------------------------
 
--- Server copies of player fighters are posed too (transforms don't replicate), so the
--- striker-near-victim check in validateClaim sees the same limbs the attacker saw.
+-- Player bodies: their limbs replicate from the owning client's physics, but the pelvis rides
+-- the Root joint, whose Transform doesn't replicate, so the server sets it from the same
+-- attributes everyone else uses. While the server holds a player's body (grabbed, or ownership
+-- revoked) it also drives the muscles.
 type ServerPose = { driver: Rig.Driver, state: FighterPoser.State }
 local serverPoses: { [Model]: ServerPose } = {}
 local poseAccum = 0
@@ -1106,8 +1130,10 @@ posePlayers = function(dt: number)
 			;(hands :: any)[hand] = hold.aim
 		end
 		state.hands = hands
-		local pose, _, _, body = FighterPoser.Compute(state, step)
-		sp.driver:SetStrength(3) -- no smoothing lag on the server's copy
+		local pose, strength, _, body = FighterPoser.Compute(state, step)
+		local simulate = serverSimulates(f)
+		sp.driver.simulate = simulate
+		sp.driver:SetStrength(if simulate then strength * state.style.stats.jointStrength else 3)
 		sp.driver:SetPose(pose, body)
 	end
 end
@@ -1197,6 +1223,26 @@ function CombatService.Start()
 		if f and f.downed then
 			f.wantsUp = holding
 		end
+	end)
+
+	-- collapsing on purpose: a knockdown like any other (credited to a recent attacker, so it
+	-- can't be used to dodge a loss)
+	Remotes.Event("GiveUp").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "GiveUp", 1, 2) then
+			return
+		end
+		local f = byPlayer[player]
+		if not f or f.downed or f.grabbedBy or not f.model.Parent then
+			return
+		end
+		local t = now()
+		local last = f.lastAttacker
+		local credit = if last and t - last.time < 6 and last.fighter.model.Parent then last else nil
+		local info: MoveInfo = if credit then credit.info else { name = "Gave up", author = 0 }
+		f.balance = 0
+		CombatService.Knockdown(f, credit and credit.fighter, info)
+		local look = f.root.CFrame.LookVector
+		knockback(f, Vector3.new(-look.X, 0, -look.Z) * 5 + Vector3.new(0, 3, 0), 1, nil)
 	end)
 
 	Remotes.Event("Run").OnServerEvent:Connect(function(player, on)

@@ -4,6 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
+Config.BuildNumber = 11 -- shown in the corner of the HUD; bump with every published version
 
 -- Fighters ------------------------------------------------------------------
 Config.MaxBalance = 100
@@ -18,7 +19,8 @@ Config.GetUpInvulnerability = 0.9 -- seconds after standing; stops endless juggl
 Config.MaxDownTime = 6
 Config.GroundHitDelay = 0.45 -- each ground hit pushes the get-up back this much
 Config.GroundHitBalanceDrain = 12 -- balance removed from the get-up pool per ground hit
--- Half Punch-style knockdowns: the body ragdolls, then you hold a direction to get up
+-- Half Punch-style knockdowns: the muscles go slack and the body falls limp, then you hold a
+-- direction to get up
 Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get hit and you drop again
 Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
 Config.KnockdownFling = 1.6 -- knockback multiplier on the hit that knocks you down

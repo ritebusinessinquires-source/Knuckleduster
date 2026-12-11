@@ -529,6 +529,7 @@ function HUD.Start()
 		"F guard · G grab · Space dodge",
 		"Shift run · Z lock-on · B taunt",
 		"On the ground: hold a direction to get up",
+		"K — collapse (go limp on purpose)",
 		"M menu · H hide this panel",
 	}
 	local PAD_HELP = {
@@ -554,6 +555,18 @@ function HUD.Start()
 	end
 	refreshHelp()
 	UserInputService.LastInputTypeChanged:Connect(refreshHelp)
+
+	-- build number (servers keep running the version they started with)
+	UI.label(`build {Config.BuildNumber}`, {
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -8, 1, -4),
+		Size = UDim2.fromOffset(120, 14),
+		TextSize = 11,
+		TextColor3 = T.Sub,
+		TextTransparency = 0.35,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Parent = gui,
+	})
 
 	-- white flash (knockdowns)
 	flashFrame = UI.new("Frame", {

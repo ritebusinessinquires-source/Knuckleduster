@@ -1,6 +1,7 @@
 --!strict
 -- Spawns every player as their own avatar on the classic blocky R15 body (Body.luau): clothes,
--- face, hair, hats and colours carry over; joints are our own Motor6Ds, animated procedurally.
+-- face, hair, hats and colours carry over. The body is an active ragdoll (Ragdoll.luau): the
+-- player's client simulates it and drives its muscles.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

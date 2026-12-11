@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 11, 2026 · v1.3 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v1.4 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -41,16 +41,22 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 
 ## Combat system
 
-### Procedural fighters, ragdoll knockdowns
+### Active ragdoll fighters
 
-A standing fighter is fully procedural: stance, walk cycle, moves, held hands and get-ups are computed each frame and written to `Motor6D.Transform`, with no keyframed animation assets. A **knocked-down fighter is a physics ragdoll** (Half Punch style): it goes limp, tumbles and piles up on the floor, then hands itself back to the animator to get up.
+Every fighter is an **active ragdoll** at all times (Half Punch style). Each limb is its own physical part hanging from a ball socket, and a **muscle** at every joint pulls it toward the angle the procedural animation wants. Stance, walk cycle, moves, held hands and get-ups are only targets, computed each frame with no keyframed animation assets: the limbs get there under physics, with weight, lag and overshoot, and they wobble when hit. A **knocked-down fighter's muscles go slack**: it falls limp, tumbles and piles up on the floor, then tightens up again to get up.
 
 - **Look (Half Punch style):** every player fights as **their own Roblox avatar** on the **classic blocky R15 body**: marshmallow head, box limbs, classic proportions, about 5 studs tall.
   - Clothes (shirt, pants, T-shirt), face, hair, hats and body colours all carry over.
   - Body packages and dynamic heads are swapped for the default blocky parts (`Body.Classic`), so there are no ridged hands or legs and every fighter has the same reach.
   - Training dummies look like Half Punch's sparring partners (tan skin, maroon vest, dark trousers); sparring bots wear coloured shirts.
-- **R15 joints, our own Motor6Ds:** avatar models now come with Roblox's Avatar Joint Upgrade rig (`AnimationConstraint`s). `Body.Motorize` replaces them with `Motor6D`s built from the R15 rig attachments: Root, Waist, Neck, Shoulders, Elbows, Wrists, Hips, Knees and Ankles. A plain-part block body at the same proportions is the fallback if the avatar can't be built.
-- **Collision:** only the HumanoidRootPart collides. Every other part is in the `KD_Body` collision group, which collides with nothing; the Humanoid forces CanCollide on the head and torso, so the group is what keeps them out of the world. Hit queries use the `KD_Hit` group, which still sees them.
+- **R15 joints:** avatar models now come with Roblox's Avatar Joint Upgrade rig (`AnimationConstraint`s). `Body.Motorize` replaces them with `Motor6D`s built from the R15 rig attachments: Root, Waist, Neck, Shoulders, Elbows, Wrists, Hips, Knees and Ankles. A plain-part block body at the same proportions is the fallback if the avatar can't be built.
+- **Muscles (`Ragdoll.luau`, `Rig.luau`):** `Ragdoll.Setup` turns each of the 14 limb joints into a `BallSocketConstraint` plus an `AlignOrientation` (the muscle) and switches the limb Motor6Ds off; they stay only as a record of each joint's frames. Only the Root joint stays a Motor6D: the pelvis is welded to the HumanoidRootPart, so the Humanoid walks the body and the rest hangs off it. Each frame the driver sets every muscle's target (`C0 × pose rotation`) and its strength:
+  - torque at full strength: waist 30000, hips 14000, shoulders and knees 9000, elbows 4500, neck 4000, ankles 2500, wrists 1500;
+  - responsiveness 32 × √strength, so weaker means laggier as well as softer;
+  - strength = keyframe stiffness × style jointStrength. It dips to 25% for 0.35 s after a hit, so the body staggers and the struck limb flops before it recovers, and to 65% when stamina is below 25;
+  - limbs are light (density 0.35) and the HumanoidRootPart heavy (density 6), so the Humanoid carries the body without sagging.
+- **Hit reactions:** a hit shoves the body (knockback on the root) and kicks the struck part itself (an impulse of 0.9 × the knockback): heads snap back, arms get knocked aside, and the muscles pull them back.
+- **Collision:** standing, only the HumanoidRootPart collides with the world. The limbs are in the `KD_Body` collision group, which collides with nothing (the Humanoid forces CanCollide on the head and torso, so the group is what keeps them out of the world): limbs swing freely through each other, and hits are found by queries in the `KD_Hit` group, which still sees them.
 - **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans into kicks, and the head counter-balances.
 - **Angle convention** (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
 - **Pose layers, in order:**
@@ -60,23 +66,25 @@ A standing fighter is fully procedural: stance, walk cycle, moves, held hands an
   4. held hands (two-bone inverse kinematics puts each fist on its target; the elbow hangs down and slightly out);
   5. the current move;
   6. the get-up (while rising).
-- **Smoothing:** each joint eases toward its target (`1 − e^(−30 × strength × dt)`). Strength = keyframe stiffness × style jointStrength, so heavy styles wind up visibly; it dips to 25% for 0.35 s after a heavy hit (the body staggers) and to 65% when stamina is below 25.
-- **Knockdown (ragdoll, `Ragdoll.luau`):** every limb Motor6D switches off and a `BallSocketConstraint` beside it switches on, with human-ish cone and twist limits (shoulders 115°, hips 85°, knees 100°, neck 45°, waist 35°…). Limbs move to the `KD_Rag` collision group: they hit the floor, props and other ragdolls (bodies pile up) and standing fighters shove them; `NoCollisionConstraint`s stop touching neighbours (arms against the torso, the two legs) from jittering. The Root joint stays a Motor6D, so the HumanoidRootPart rides the pelvis without colliding and the camera follows the body. The knockdown hit flings the body (knockback × 1.6, plus 14 studs/s up, a backwards topple and some random spin), the screen flashes white and red chips scatter. Ground hits shove the lying body.
-  - The machine that simulates the fighter (the owning client, or the server for bots) also switches the joints itself so it is instant there, puts the Humanoid into `Physics` and applies the fling. The server's switch is what replicates. Each limb is its own assembly while limp, and the server re-applies network ownership so they stay with the fighter's simulator.
+- **The pelvis:** the walk bob, crouches and the get-up's body motion move the pelvis through the Root joint's `Transform`, eased toward its target (`1 − e^(−30 × strength × dt)`).
+- **Knockdown (limp):** the muscles drop to 1.2% (well under gravity, with a slight bias so elbows and knees fold the natural way), the ball sockets' human-ish cone and twist limits switch on (shoulders 115°, hips 85°, knees 100°, neck 45°, waist 35°…) and the Humanoid is set to `PlatformStand` / `Physics`. Limbs move to the `KD_Rag` collision group: they hit the floor, props and other bodies (bodies pile up) and standing fighters shove them; `NoCollisionConstraint`s stop touching neighbours (arms against the torso, the two legs) from jittering. The HumanoidRootPart stops colliding and rides the pelvis, so the camera follows the body. The knockdown hit flings the body (knockback × 1.6, plus 14 studs/s up, a backwards topple and some random spin), the screen flashes white and red chips scatter. Ground hits kick the struck limb.
+  - The server sets the limp tone, limits, collision and PlatformStand itself (they replicate), so a body goes limp even if its client is slow to notice. The machine that simulates the fighter also does it at once there and applies the fling.
+- **Collapse (K):** go limp on purpose (Half Punch's "give up"). It is a real knockdown: if someone hit you in the last 6 s they get the credit.
 - **Getting up (Half Punch style):** the HUD says *DOWN* until the style's down time has passed, then *DOWN — hold a direction*. Hold any direction (WASD, stick, or the touch joystick) and it says *Getting up…* with a progress bar while the body rises over 1.7 s:
   - **face down:** push up on straight arms, chest up with the legs still flat, then swing the legs under into a crouch and stand;
   - **face up:** sit up with hands beside the hips, feet under into a crouch, stand.
 
-  Let go, or get hit, mid-rise and the body drops limp again (*DOWN*), with 0.6 s before you can try again. When the rise starts, the simulating machine stands the HumanoidRootPart up above the pelvis (facing where the head pointed when face down, or the feet when face up), every Motor6D takes the rotation its limb has on the floor, and the animator eases from there into the get-up keys, so nothing snaps. Idle players start rising on their own 6 s after they could; bots rise as soon as they can.
+  Let go, or get hit, mid-rise and the body drops limp again (*DOWN*), with 0.6 s before you can try again. When the rise starts, the simulating machine stands the HumanoidRootPart up above the pelvis (facing where the head pointed when face down, or the feet when face up) while the pelvis stays where it lies, the muscles tighten to double strength, and the limbs are pulled from where they landed into the get-up keys, so nothing snaps. Idle players start rising on their own 6 s after they could; bots rise as soon as they can.
 - **Turning is weighted:** the body turns toward the camera at up to 300°/s, easing in near the end (170°/s while guarding, 120°/s mid-move). The head and chest lead and the hips follow, and the feet shuffle while turning on the spot. While a fist is raised, the mouse moves the fist instead of the camera, so you only turn when you mean to.
-- **Replication:** `Transform` doesn't replicate, so every machine poses every fighter it sees from replicated attributes:
+- **Replication:** the machine that simulates a fighter drives its muscles: the owning client for players (zero-latency controls), the server for bots (muscle targets replicate, so it sends them at 20 Hz and only when they move more than 1°). Every limb's position replicates from there. The Root joint's `Transform` doesn't replicate, so every machine sets the pelvis of every fighter it sees from replicated attributes:
   - Style, Guarding, Downed and the get-up (`GetUpT`: server time the rise started, 0 while limp; `GetUpFace`);
   - root velocity;
   - `KD_Move` / `KD_MoveT`: the current move and its server start time;
   - `KD_AimLeft` / `KD_AimRight`: held-fist targets in root space, sent 12 times a second.
 
-  The owning client poses its own fighter for zero-latency controls, other clients run `FighterAnimator`, and the server poses players at 30 Hz (and bots every frame) so hit checks see the same limbs.
+  Other clients run `FighterAnimator`; the server sets players' pelvises at 30 Hz, and drives a player's muscles itself while it holds the body (grabbed, or ownership revoked by the movement check). Hit checks use the limbs as they replicate.
 - Humanoid automatic scaling and the Animator are removed so nothing overrides the joints. If fewer than 8 posable joints are found, the HUD shows a red "Rig problem" line.
+- **Build number:** the HUD's bottom-right corner shows the build (`Config.BuildNumber`); a server keeps running the build it started with.
 
 ### Controls (shipped defaults)
 
@@ -101,6 +109,7 @@ A standing fighter is fully procedural: stance, walk cycle, moves, held hands an
 | Break free when grabbed | X (mash) or any attack | any attack | Tap attack |
 | Menu | M | Select | HUD button |
 | Controls panel (show / hide) | H | — | HUD button |
+| Collapse (go limp on purpose) | K | — | — |
 | Move editor | Menu → Moves or the HUD button (no hotkey) | HUD button | HUD button |
 
 The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name and a cooldown sweep. A blue dot marks a custom move that replaced the class move on that key.
@@ -330,8 +339,9 @@ Build the feel first: each phase ends with a playtest gate.
 
 | Area | State |
 |---|---|
-| Half Punch-style avatar bodies (classic blocky R15, own Motor6Ds), procedural stance, walk, weighted turning, Half Sword-style mouse hands (IK), lock-on, run | Implemented |
-| Half Punch-style ragdoll knockdowns (ball-socket limbs, collisions, fling) and hold-a-direction get-up (push-up / sit-up and rise, interruptible) | Implemented, not yet playtested in Roblox |
+| Half Punch-style avatar bodies (classic blocky R15), procedural stance, walk, weighted turning, Half Sword-style mouse hands (IK), lock-on, run | Implemented |
+| Active ragdoll: every limb simulated, driven by muscles (ball socket + AlignOrientation per joint), hit reactions on the struck limb | Implemented, not yet playtested in Roblox |
+| Half Punch-style limp knockdowns (slack muscles, joint limits, collisions, fling), collapse key (K) and hold-a-direction get-up (push-up / sit-up and rise, interruptible) | Implemented, not yet playtested in Roblox |
 | Half Punch-style presentation: castle courtyard arena, gold-framed top buttons, controls panel (H), body-silhouette damage icon, red hit chips that stay on the floor, white knockdown flash | Implemented, not yet playtested in Roblox |
 | Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |

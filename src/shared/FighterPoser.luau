@@ -2,9 +2,8 @@
 -- Procedural animation for every fighter, computed the same way on every machine: style stance
 -- or guard, idle breathing, a walk cycle with arm swing, torso twist that follows the punching
 -- arm, mouse-held hands, the current move layered on top, and the Half Punch-style get-up
--- (push up off the floor, then rise). Knocked-down bodies themselves are physics ragdolls
--- (Ragdoll.luau) and aren't posed at all while limp.
--- Returns joint angles for the driver (Rig.luau) plus the body transform (Root joint).
+-- (push up off the floor, then rise). Nothing is posed while a body lies limp.
+-- Returns joint angles (the muscle targets, Rig.luau) plus the body transform (Root joint).
 
 local Config = require(script.Parent.Config)
 local MoveRunner = require(script.Parent.MoveRunner)

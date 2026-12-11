@@ -5,10 +5,11 @@
 -- and everyone has the same reach).
 --
 -- Roblox's Avatar Joint Upgrade gives avatar models AnimationConstraint joints; Motorize swaps
--- them for our own Motor6Ds so every joint can be animated procedurally through
--- Motor6D.Transform. Only the HumanoidRootPart collides with the world; every other part is in
--- the KD_Body collision group (visual, but still found by hit queries that use KD_Hit). A
--- knocked-down body is a physics ragdoll instead (Ragdoll.luau, KD_Rag group).
+-- them for our own Motor6Ds, which Ragdoll.Setup then turns into ball sockets with muscles (an
+-- active ragdoll: every limb is simulated, Rig.luau drives the muscles). Standing, only the
+-- HumanoidRootPart collides with the world; the limbs are in the KD_Body collision group (they
+-- swing through things, but hit queries that use KD_Hit still find them). Knocked down, the
+-- limbs move to KD_Rag and land on the floor and on each other.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")

@@ -17,7 +17,7 @@ local EVENTS = {
 	"Dodge", -- C->S direction
 	"Knockdown", -- S->C victim: duration
 	"GetUp", -- S->C victim
-	"Knockback", -- S->C victim: velocity, loosen
+	"Knockback", -- S->C victim: velocity, loosen, struck part name
 	"Effect", -- S->all: kind, position, extra
 	"RoundState", -- S->all: state table
 	"KillFeed", -- S->all: entry
@@ -28,6 +28,7 @@ local EVENTS = {
 	"Hand", -- C->S hand ("Left"/"Right"), held boolean, fist target (root space)
 	"Stand", -- C->S downed player holding a direction (true) or letting go (false): get up
 	"Run", -- C->S boolean (Shift held)
+	"GiveUp", -- C->S collapse on purpose (K): a knockdown, credited to whoever hit you last
 }
 
 local FUNCTIONS = {

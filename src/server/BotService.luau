@@ -100,7 +100,7 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 	if kind == "Dummy" then
 		humanoid.WalkSpeed = 0
 	end
-	local driver = Rig.Driver(model, 2)
+	local driver = Rig.Driver(model, 2, true) -- the server simulates bots: it drives their muscles
 	if not driver then
 		model:Destroy()
 		return nil
@@ -272,7 +272,7 @@ local function step(dt: number)
 			bot.model:Destroy()
 			continue
 		end
-		-- knockdowns: limp ragdoll (CombatService), then the poser's get-up; bots stop acting
+		-- knockdowns: limp (CombatService slackens the muscles), then the poser's get-up; bots stop acting
 		local state = bot.poser
 		local change = FighterPoser.SyncDown(state, f.model, Workspace:GetServerTimeNow())
 		if change == "limp" then
@@ -319,6 +319,11 @@ local function step(dt: number)
 		end
 		local pose, strength, live, body = FighterPoser.Compute(state, dt)
 		local stamina = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
+		-- just hit: the muscles go soft for a moment, so the struck limb flops before it recovers
+		local since = t - f.lastHit
+		if since >= 0 and since < Config.HitLooseTime then
+			stamina *= Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (since / Config.HitLooseTime)
+		end
 		bot.driver:SetStrength(strength * stamina * (Styles.ById[f.styleId].stats.jointStrength))
 		bot.driver:SetPose(pose, body)
 		if state.move then

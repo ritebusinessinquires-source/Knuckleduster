@@ -1,8 +1,9 @@
 --!strict
--- Animates every fighter except your own (other players, bots, dummies). Joint transforms
--- don't replicate, so each client poses everyone from replicated state: Style, Guarding,
--- Downed / GetUpT (limp ragdolls aren't posed; get-ups are), root velocity, held-hand aims
--- (KD_AimLeft / KD_AimRight) and the current move (KD_Move / KD_MoveT set by the server).
+-- Every other fighter (other players, bots, dummies) is an active ragdoll simulated elsewhere:
+-- its limbs' positions arrive over the network from whoever drives its muscles. The one piece
+-- that doesn't replicate is the pelvis (welded to the HumanoidRootPart through the Root joint,
+-- whose Transform is the walk bob and the get-up), so this sets it from replicated state:
+-- Style, Guarding, Downed / GetUpT, root velocity, held-hand aims and the current move.
 
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
@@ -91,13 +92,13 @@ local function step(dt: number)
 		local state = entry.state
 		local change = FighterPoser.SyncDown(state, model, serverNow)
 		if change == "limp" then
-			Ragdoll.Engage(model) -- (the server's switch replicates too; this is just sooner)
+			Ragdoll.Engage(model, false) -- (the server's switch replicates too; this is just sooner)
 		elseif change == "released" then
-			Ragdoll.Release(model, nil)
+			Ragdoll.Release(model, nil, false)
 			entry.driver:Seed(if state.getUp then FighterPoser.LyingRoot(state.body, state.getUpFace) else nil)
 		end
 		if state.limp then
-			continue -- a ragdoll: its limbs come from the physics owner
+			continue -- limp: the whole body comes from the physics owner
 		end
 		state.style = styleFor(model)
 		state.guarding = model:GetAttribute("Guarding") == true

@@ -43,6 +43,7 @@ local DodgeRemote = Remotes.Event("Dodge")
 local HandRemote = Remotes.Event("Hand")
 local StandRemote = Remotes.Event("Stand")
 local RunRemote = Remotes.Event("Run")
+local GiveUpRemote = Remotes.Event("GiveUp")
 
 type Current = { binding: string, move: Move, stats: MoveMath.Stats, start: number, lunged: boolean, hits: { [Model]: boolean } }
 
@@ -71,6 +72,7 @@ local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
 local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
 local TAP_TIME = 0.22
+local HIT_REACT = 0.9 -- how hard a struck limb snaps away, relative to the body's knockback
 local nextHandSend = 0
 local running = false
 local bodyYaw: number? = nil -- where the body faces (degrees); follows the camera at a turn rate
@@ -334,6 +336,18 @@ function FighterController.Grab()
 	end
 end
 
+-- K: collapse on purpose (Half Punch's "give up"): go limp right now. The server makes it a
+-- real knockdown; we go limp at once so it feels instant.
+local lastGiveUp = 0
+function FighterController.GiveUp()
+	local t = os.clock()
+	if downed or not char or attr("Grabbed") == true or t - lastGiveUp < 1 then
+		return
+	end
+	lastGiveUp = t
+	GiveUpRemote:FireServer()
+end
+
 function FighterController.Mash()
 	if attr("Grabbed") == true then
 		GrabBreakRemote:FireServer()
@@ -441,15 +455,16 @@ end
 
 -- Knockdown ------------------------------------------------------------------------------
 
--- Knocked down: the body goes limp (the server switches the joints; we simulate it, so we
--- switch them here too and drop the Humanoid into Physics). The get-up is animated by
--- FighterPoser once the server starts it (GetUpT).
+-- Knocked down: the muscles go slack and the body falls (we simulate it, so we slacken them
+-- here too, without waiting for the server's switch to arrive, and drop the Humanoid into
+-- Physics). The get-up is animated by FighterPoser once the server starts it (GetUpT).
 local function goLimp()
 	local c, h = char, humanoid
 	if not c or not h then
 		return
 	end
-	Ragdoll.Engage(c)
+	Ragdoll.Engage(c, true)
+	h.PlatformStand = true
 	h:ChangeState(Enum.HumanoidStateType.Physics)
 	if facing then
 		facing.Enabled = false
@@ -465,8 +480,9 @@ local function releaseBody()
 	end
 	local face = if poser.getUp then poser.getUpFace else Ragdoll.Face(c)
 	local frame = Ragdoll.GetUpFrame(c, h, face)
-	Ragdoll.Release(c, frame)
+	Ragdoll.Release(c, frame, true)
 	d:Seed(if poser.getUp then FighterPoser.LyingRoot(poser.body, face) else nil)
+	h.PlatformStand = false
 	h:ChangeState(Enum.HumanoidStateType.GettingUp)
 	if frame and facing then
 		local look = frame.LookVector
@@ -508,7 +524,7 @@ local function onCharacter(model: Model)
 	queued = nil
 	downed = false
 	guardHeld = false
-	local d = Rig.Driver(model, 15)
+	local d = Rig.Driver(model, 15, true) -- we simulate our own body: we drive its muscles
 	if not d or player.Character ~= model then
 		return
 	end
@@ -578,6 +594,15 @@ local function step(dt: number)
 		if not pushing and not State.UIOpen then
 			for _, k in { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D } do
 				if UserInputService:IsKeyDown(k) then
+					pushing = true
+					break
+				end
+			end
+		end
+		if not pushing and not State.UIOpen and UserInputService.GamepadEnabled then
+			-- (the Humanoid is platform-standing: read the stick itself)
+			for _, input in UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1) do
+				if input.KeyCode == Enum.KeyCode.Thumbstick1 and input.Position.Magnitude > 0.35 then
 					pushing = true
 					break
 				end
@@ -722,23 +747,32 @@ function FighterController.Start()
 			messageEvent:Fire(reason)
 		end
 	end)
-	Remotes.Event("Knockback").OnClientEvent:Connect(function(velocity, loosen)
+	Remotes.Event("Knockback").OnClientEvent:Connect(function(velocity, loosen, partName)
 		local r = root
-		if typeof(velocity) ~= "Vector3" or not r then
+		if typeof(velocity) ~= "Vector3" or velocity ~= velocity or velocity.Magnitude > 400 or not r then
 			return
 		end
 		local c = char
+		local struck = if type(partName) == "string" and #partName < 40 then partName else nil
 		local t0 = c and c:GetAttribute("GetUpT")
 		if c and c:GetAttribute("Downed") == true and not (type(t0) == "number" and t0 > 0) then
-			-- the knockdown hit: send the limp body flying
+			-- knocked down: send the limp body flying; hit on the ground: the struck limb flops
 			if not Ragdoll.IsLimp(c) then
 				goLimp()
 			end
-			Ragdoll.Fling(c, velocity)
+			if (type(loosen) == "number" and loosen > 0) or not struck then
+				Ragdoll.Fling(c, velocity)
+			end
+			if struck then
+				Ragdoll.HitReact(c, struck, velocity * HIT_REACT)
+			end
 			CameraController.Shake = math.max(CameraController.Shake, 0.5)
 			return
 		end
 		Impulse.Apply(r, velocity, 0.2)
+		if c and struck then
+			Ragdoll.HitReact(c, struck, velocity * HIT_REACT) -- the struck limb / head snaps back
+		end
 		if type(loosen) == "number" and loosen > 0 then
 			looseUntil = os.clock() + Config.HitLooseTime * math.clamp(loosen * 1.5, 0.3, 1.5)
 		end
