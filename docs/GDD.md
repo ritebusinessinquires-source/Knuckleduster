@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 11, 2026 · v1.8 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v1.9 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -45,7 +45,7 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 
 Every fighter is an **active ragdoll** at all times (Half Punch style). Each limb is its own physical part hanging from a ball socket, and a **muscle** at every joint pulls it toward the angle the procedural animation wants. Stance, walk cycle, moves, held hands and get-ups are only targets, computed each frame with no keyframed animation assets: the limbs get there under physics, with weight, lag and overshoot, and they wobble when hit. A **knocked-down fighter's muscles go slack**: it falls limp, tumbles and piles up on the floor, then tightens up again to get up.
 
-- **Look: a stretched-out R6 body on R15 joints (`Body.luau`).** Every fighter is built from blocks in R6's look with rounded edges, made taller: 6.4 studs from soles to the top of the head (R6 is 5.2). Each block wears a rounded-box mesh at its own size (`Body.Round`; the meshes come from `tools/make_body_meshes.py`); physics still uses the plain boxes. The chest's bottom edge and the hips' top edge stay square, so the torso reads as one block.
+- **Look: a stretched-out R6 body on R15 joints (`Body.luau`).** Every fighter is built from blocks in R6's look with rounded edges, made taller: 6.4 studs from soles to the top of the head (R6 is 5.2). Each arm, each leg and the torso reads as one stretched, rounded shape that bends at its joints. Every block wears a mesh at its own size (`Body.Round`; the meshes come from `tools/make_body_meshes.py`); physics still uses the plain boxes. The body's outer ends (the top of the chest, shoulders, fists, feet) and every edge along a limb are rounded. Where two blocks meet at a joint (waist, elbows, hips, knees) both are square, so a straight limb has no seam. One side of each joint carries a half-round knuckle: it hides inside the other block while the limb is straight and fills the outside of the bend when it bends.
   - Torso 2 × 2.4 × 1, split at the waist into the chest (1.7) and the hips (0.7).
   - Arms 1 × 2.6 × 1, split at the elbow (1.3 + 1.3). There is no hand: the fist is the end of the forearm.
   - Legs 0.94 × 2.8 × 1, split at the knee (1.4 + 1.4), with a hair of space between them so they don't rub. There is no foot: the sole is the bottom of the shin.
@@ -55,7 +55,7 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
 - **Muscles (`Ragdoll.luau`, `Rig.luau`):** `Ragdoll.Setup` turns each of the 14 limb joints into a `BallSocketConstraint` plus an `AlignOrientation` (the muscle) and switches the limb Motor6Ds off; they stay only as a record of each joint's frames. The Humanoid does nothing: it is held in the `Physics` state with its other states disabled (`Rig.Unpower`), so it never walks, stands or turns the body. The HumanoidRootPart is a massless, non-colliding ghost welded to the pelvis (it only gives the camera and the network something to follow). Each frame the driver sets every muscle's target (`C0 × pose rotation`) and its strength:
   - torque at full strength is a few times the gravity torque of everything hanging below the joint (measured from the body when it is built): 6× at the waist and neck, 7× shoulders and elbows, 9× hips and knees. So the physics shows: a weakened guard sags, punches whip, the body sways;
   - responsiveness (muscle speed) 12 waist, 13 neck, 14–16 arms, 18–20 legs, × √strength, so weaker means laggier as well as softer;
-  - `Config.MuscleStrength` and `Config.MuscleSpeed` scale all of them (1 = default; lower is floppier, higher looks more animated);
+  - `Config.MuscleStrength` (3) and `Config.MuscleSpeed` (1.8) scale all of them (lower is floppier, higher looks more animated); they were raised in build 16 because hands and moves were too hard to move;
   - every muscle pushes back on what it hangs from (reaction torque): a punch twists the chest, a kick rocks the hips, the head rocks the torso;
   - strength = keyframe stiffness × style jointStrength × consciousness × stamina × support. It dips to 25% for 0.35 s after a hit, so the body staggers and the struck limb flops before it recovers, and to 65% when stamina is below 25;
   - all limbs share one density (0.7); feet have extra grip (friction 0.9) so planted feet hold.

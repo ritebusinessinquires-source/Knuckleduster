@@ -1,18 +1,33 @@
-"""Rounded-box meshes for the fighter body's blocks (glTF binary, one file per block).
+"""Meshes for the fighter body's blocks (glTF binary, one file per block).
 
 Usage: python3 tools/make_body_meshes.py <out-dir>
 
-Each block is a box with rounded edges; the chest's bottom edge and the hips' top edge stay square
-so the torso reads as one block. Upload each .glb as a Model asset owned by the game's group
-(Open Cloud: POST https://apis.roblox.com/assets/v1/assets, assetType "Model",
-content type model/gltf-binary). The MeshPart inside the uploaded model holds the mesh id that
-src/shared/Body.luau (Body.RoundMeshes) uses; its InitialSize is the mesh's native size.
+Every limb reads as one stretched, rounded shape that bends at its joints:
+- the body's outer ends (shoulders, fists, feet, the top of the chest) and every edge along a
+  limb are rounded;
+- the two blocks meeting at a joint (waist, elbow, hip, knee) are square there, so a straight
+  limb or torso is one smooth shape;
+- one side of each joint carries a "knuckle": a half-round end (a cylinder across the joint's
+  bending axis, as deep as the limb) hidden inside the other block while the limb is straight.
+  When the joint bends it fills the gap on the outside of the bend, so the outline stays
+  continuous.
+
+Upload each .glb as a Model asset owned by the game's group (Open Cloud:
+POST https://apis.roblox.com/assets/v1/assets, assetType "Model", content type
+model/gltf-binary). The MeshPart inside the uploaded model holds the mesh id that
+src/shared/Body.luau (Body.RoundMeshes) uses; a knuckle makes a mesh lopsided, so Body also keeps
+where each block sits in its mesh (`center`, the mesh's middle in the block's own space). The
+importer re-centres a mesh on its bounding box, so a SpecialMesh showing it needs that offset.
 
 Current uploads (model asset -> mesh id):
-  KD_UpperTorso 112259261745013 -> 82730470536049
-  KD_LowerTorso 116926072027424 -> 131781787257422
-  KD_Arm        120722176535502 -> 71407204395324
-  KD_Leg        108528292452187 -> 106943396377010
+  KD_UpperTorso2 89697972436567  -> 82813082781429
+  KD_LowerTorso2 76044054897731  -> 133638795781250
+  KD_UpperArm    115667657423113 -> 113888434193461
+  KD_LowerArm    134687828354225 -> 132402508983207
+  KD_UpperLeg    134672611309416 -> 91703329047168
+  KD_LowerLeg    94714730098766  -> 102753105488552
+  KD_Arm (the hand-wrap band, fully rounded; build 15's shape)
+                 120722176535502 -> 71407204395324
 """
 import json, struct, sys
 import numpy as np
@@ -74,6 +89,73 @@ def rounded_box(size, r, round_top=True, round_bottom=True, k=5):
                 I.append((t[0], t[2], t[1]) if flip else t)
     return (np.array(P, np.float32), np.array(N, np.float32), np.array(UV, np.float32), np.array(I, np.uint32))
 
+
+def outline(hx, hz, r, n_arc=6):
+    """Rounded-rectangle outline in XZ, counter-clockwise: points and outward normals."""
+    pts, nrm = [], []
+    for cx, cz, a0 in ((hx - r, hz - r, 0), (-(hx - r), hz - r, 90), (-(hx - r), -(hz - r), 180), (hx - r, -(hz - r), 270)):
+        for i in range(n_arc + 1):
+            a = np.radians(a0 + 90 * i / n_arc)
+            pts.append((cx + r * np.cos(a), cz + r * np.sin(a)))
+            nrm.append((np.cos(a), np.sin(a)))
+    return pts, nrm
+
+def knuckle(hx, hz, r, y0, ysign, d=0.02, K=10):
+    """Half-round joint end: the limb's cross-section (shrunk by d) cut by a cylinder across X
+    of radius hz - d, centred on the joint at height y0, reaching away from the block (ysign)."""
+    R = hz - d
+    pts, nrm = outline(hx - d, hz - d, r - d)
+    rings = []
+    for k in range(K + 1):
+        phi = (np.pi / 2) * k / K
+        t, zc = R * np.sin(phi), R * np.cos(phi)
+        if k == K:
+            zc = 0.0
+        ring = []
+        for (x, z), (nx, nz) in zip(pts, nrm):
+            y = y0 + ysign * t
+            if abs(z) > zc + 1e-9:
+                ring.append(((x, y, np.sign(z) * zc), (0.0, ysign * np.sin(phi), np.sign(z) * np.cos(phi))))
+            else:
+                ring.append(((x, y, z), (nx, 0.0, nz)))
+        rings.append(ring)
+    P, N, I = [], [], []
+    M = len(pts)
+    for k in range(K):
+        for j in range(M):
+            quad = [rings[k][j], rings[k][(j + 1) % M], rings[k + 1][(j + 1) % M], rings[k + 1][j]]
+            for tri in ((0, 1, 2), (0, 2, 3)):
+                vs = [quad[i] for i in tri]
+                a, b, c = (np.array(v[0]) for v in vs)
+                cr = np.cross(b - a, c - a)
+                if np.linalg.norm(cr) < 1e-10:
+                    continue
+                avg = sum(np.array(v[1]) for v in vs)
+                if np.dot(cr, avg) < 0:
+                    vs = [vs[0], vs[2], vs[1]]
+                base = len(P)
+                for v in vs:
+                    P.append(v[0]); N.append(v[1])
+                I.append((base, base + 1, base + 2))
+    return np.array(P, np.float32), np.array(N, np.float32), np.array(I, np.uint32)
+
+def segment(size, r, top, bottom):
+    """A block: ends are "round", "square" or "knuckle" (square, plus a knuckle beyond it)."""
+    P, N, UV, I = rounded_box(size, r, top == "round", bottom == "round")
+    hx, hy, hz = (s / 2 for s in size)
+    parts = [(P, N, I)]
+    if top == "knuckle":
+        parts.append(knuckle(hx, hz, r, hy, 1))
+    if bottom == "knuckle":
+        parts.append(knuckle(hx, hz, r, -hy, -1))
+    PP, NN, II, off = [], [], [], 0
+    for p, n, i in parts:
+        PP.append(p); NN.append(n); II.append(i + off); off += len(p)
+    P = np.concatenate(PP); N = np.concatenate(NN); I = np.concatenate(II)
+    lo, hi = P.min(0), P.max(0)
+    UV = np.stack([(P[:, 0] - lo[0]) / (hi[0] - lo[0]), (P[:, 1] - lo[1]) / (hi[1] - lo[1])], 1).astype(np.float32)
+    return P, N, UV, I
+
 def write_glb(path, name, P, N, UV, I):
     Nn = N / np.linalg.norm(N, axis=1, keepdims=True)
     blobs = [P.tobytes(), Nn.astype(np.float32).tobytes(), UV.tobytes(), I.astype(np.uint32).flatten().tobytes()]
@@ -114,18 +196,21 @@ def write_glb(path, name, P, N, UV, I):
         f.write(struct.pack("<II", len(buf), 0x004E4942)); f.write(buf)
 
 SPECS = {
-    # name: size, radius, round_top, round_bottom
-    "KD_UpperTorso": ((2, 1.7, 1), 0.22, True, False),
-    "KD_LowerTorso": ((2, 0.7, 1), 0.22, False, True),
-    "KD_Arm": ((1, 1.3, 1), 0.2, True, True),
-    "KD_Leg": ((0.94, 1.4, 1), 0.2, True, True),
+    # name: block size, edge radius, top end, bottom end
+    "KD_UpperTorso2": ((2, 1.7, 1), 0.22, "round", "knuckle"),  # waist knuckle
+    "KD_LowerTorso2": ((2, 0.7, 1), 0.22, "square", "square"),
+    "KD_UpperArm": ((1, 1.3, 1), 0.2, "round", "knuckle"),  # elbow knuckle
+    "KD_LowerArm": ((1, 1.3, 1), 0.2, "square", "round"),
+    "KD_UpperLeg": ((0.94, 1.4, 1), 0.2, "knuckle", "knuckle"),  # hip and knee knuckles
+    "KD_LowerLeg": ((0.94, 1.4, 1), 0.2, "square", "round"),
+    "KD_Arm": ((1, 1.3, 1), 0.2, "round", "round"),  # the hand-wrap band
 }
-out = sys.argv[1]
-for name, (size, r, top, bot) in SPECS.items():
-    P, N, UV, I = rounded_box(size, r, top, bot)
-    write_glb(f"{out}/{name}.glb", name, P, N, UV, I)
-    # sanity: bounds, outward normals, closed-ish surface (signed volume ~ box volume minus corners)
-    vol = 0.0
-    for t in I:
-        vol += np.dot(P[t[0]], np.cross(P[t[1]], P[t[2]])) / 6
-    print(name, len(P), "verts", len(I), "tris", "bounds", P.min(0).round(3), P.max(0).round(3), "volume", round(float(vol), 4), "box", round(size[0]*size[1]*size[2], 4))
+
+if __name__ == "__main__":
+    out = sys.argv[1]
+    for name, (size, r, top, bot) in SPECS.items():
+        P, N, UV, I = segment(size, r, top, bot)
+        write_glb(f"{out}/{name}.glb", name, P, N, UV, I)
+        lo, hi = P.min(0), P.max(0)
+        vol = sum(np.dot(P[t[0]], np.cross(P[t[1]], P[t[2]])) for t in I) / 6
+        print(name, len(P), "verts", len(I), "tris", "bounds", lo.round(3), hi.round(3), "centre", ((lo + hi) / 2).round(3), "volume", round(float(vol), 3))

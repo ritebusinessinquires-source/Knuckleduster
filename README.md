@@ -1,6 +1,6 @@
 # Knuckledust
 
-A physics-driven bare-knuckle brawler for Roblox: stretched-out R6 block fighters with rounded edges on R15 joints (wearing the player's
+A physics-driven bare-knuckle brawler for Roblox: stretched-out, rounded R6-style fighters on R15 joints (wearing the player's
 own head, hats, colours and classic clothes) that are active ragdolls (every limb simulated and
 driven by muscles toward procedural poses, limbs colliding with each other) kept on their feet only by physics (a lift
 force under the hips and chest, an upright torque and legs that step to catch the centre of mass, so they really fall
@@ -19,7 +19,7 @@ the presets.
 | `src/server` | `ServerScriptService.Server` | Combat authority, profiles, moves/share codes, rounds, bots, shop, map builder |
 | `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input, camera, HUD, menu, move editor |
 | `tests` | — | Runs the pure shared modules under plain Luau |
-| `tools` | — | `make_body_meshes.py`: the rounded-box meshes the body blocks wear (uploaded to the game's group; ids in `Body.RoundMeshes`) |
+| `tools` | — | `make_body_meshes.py`: the rounded, jointed meshes the body blocks wear (uploaded to the game's group; ids in `Body.RoundMeshes`) |
 
 ## Build
 

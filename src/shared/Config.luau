@@ -4,14 +4,15 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 15 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 16 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
--- it (5x waist, 6x neck and wrists, 7x arms, 8x legs), and its responsiveness is 11-18. These
--- scale all of them: higher = stiffer and snappier (more "animated"), lower = floppier.
-Config.MuscleStrength = 1
-Config.MuscleSpeed = 1
+-- it (6x neck and waist, 7x arms, 9x legs), and its responsiveness is 12-20. These scale all of
+-- them: higher = stiffer and snappier (more "animated"), lower = floppier. (A knocked-down body's
+-- slack muscles don't scale with them.)
+Config.MuscleStrength = 3
+Config.MuscleSpeed = 1.8
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
 
 -- Balance (Balance.luau) ------------------------------------------------------

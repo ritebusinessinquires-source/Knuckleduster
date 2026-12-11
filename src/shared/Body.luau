@@ -1,7 +1,8 @@
 --!strict
 -- Fighter bodies: a stretched-out R6 figure on R15 joints. Every fighter is built from blocks in
--- R6's look (a 2-stud-wide torso, 1-stud-thick arms and legs) with rounded edges, made taller
--- (about 6.4 studs), split at every R15 joint except the wrists and ankles: head, chest, hips,
+-- R6's look (a 2-stud-wide torso, 1-stud-thick arms and legs) made taller (about 6.4 studs) and
+-- rounded, so each limb reads as one smooth shape that bends at its joints. It is split at every
+-- R15 joint except the wrists and ankles: head, chest, hips,
 -- upper and lower arms (the hand is the end of the forearm), upper and lower legs (the foot is the
 -- end of the shin). Players keep their own avatar's head, face, hats and hair, body colours and
 -- classic clothing (shirt, pants, T-shirt), painted onto the blocks the way R6 shows them.
@@ -103,35 +104,55 @@ function Body.FistOffset(forearm: BasePart): CFrame
 end
 
 -- Rounded blocks -----------------------------------------------------------------------------
--- Each block wears a rounded-box mesh (SpecialMesh) at its own size; physics still sees the plain
--- box. The chest is square where it meets the hips (and the hips where they meet the chest), so
--- the torso reads as one block; every other edge is rounded. The meshes were made by
--- tools/make_body_meshes.py and uploaded to the game's group: `native` is each mesh's own size.
+-- Each arm, each leg and the torso reads as one stretched, rounded shape that bends at its
+-- joints. Every block wears a mesh (SpecialMesh) at its own size; physics still sees the plain
+-- box. The body's outer ends (the top of the chest, shoulders, fists, feet) and every edge along
+-- a limb are rounded; where two blocks meet at a joint (waist, elbows, hips, knees) both are
+-- square, so a straight limb has no seam. One side of each joint carries a half-round "knuckle"
+-- that hides inside the other block while the limb is straight and fills the outside of the bend
+-- when it bends. The meshes come from tools/make_body_meshes.py and were uploaded to the game's
+-- group. `core` is the block's size in the mesh; a knuckle makes a mesh lopsided, and `center` is
+-- where the mesh's middle sits in the block's own space.
 
-export type RoundMesh = { id: string, native: Vector3, radius: number, roundTop: boolean, roundBottom: boolean }
+export type RoundMesh = {
+	id: string,
+	core: Vector3,
+	center: Vector3,
+	radius: number,
+	roundTop: boolean,
+	roundBottom: boolean,
+}
+
+local function roundMesh(id: string, core: Vector3, centerY: number, radius: number, top: boolean, bottom: boolean): RoundMesh
+	return { id = `rbxassetid://{id}`, core = core, center = Vector3.new(0, centerY, 0), radius = radius, roundTop = top, roundBottom = bottom }
+end
 
 Body.RoundMeshes = {
-	UpperTorso = { id = "rbxassetid://82730470536049", native = Vector3.new(2, 1.7, 1), radius = 0.22, roundTop = true, roundBottom = false },
-	LowerTorso = { id = "rbxassetid://131781787257422", native = Vector3.new(2, 0.7, 1), radius = 0.22, roundTop = false, roundBottom = true },
-	Arm = { id = "rbxassetid://71407204395324", native = Vector3.new(1, 1.3, 1), radius = 0.2, roundTop = true, roundBottom = true },
-	Leg = { id = "rbxassetid://106943396377010", native = Vector3.new(0.94, 1.4, 1), radius = 0.2, roundTop = true, roundBottom = true },
+	UpperTorso = roundMesh("82813082781429", Vector3.new(2, 1.7, 1), -0.24, 0.22, true, false), -- waist knuckle below
+	LowerTorso = roundMesh("133638795781250", Vector3.new(2, 0.7, 1), 0, 0.22, false, false),
+	UpperArm = roundMesh("113888434193461", Vector3.new(1, 1.3, 1), -0.24, 0.2, true, false), -- elbow knuckle below
+	LowerArm = roundMesh("132402508983207", Vector3.new(1, 1.3, 1), 0, 0.2, false, true),
+	UpperLeg = roundMesh("91703329047168", Vector3.new(0.94, 1.4, 1), 0, 0.2, false, false), -- hip and knee knuckles
+	LowerLeg = roundMesh("102753105488552", Vector3.new(0.94, 1.4, 1), 0, 0.2, false, true),
+	Band = roundMesh("71407204395324", Vector3.new(1, 1.3, 1), 0, 0.2, true, true), -- hand wraps
 } :: { [string]: RoundMesh }
 
--- Which rounded mesh a body part (or a hand wrap) wears, if any.
+-- Which mesh a body part (or a hand wrap) wears, if any.
 function Body.RoundMeshFor(p: BasePart): RoundMesh?
 	local n = p.Name
-	if n == "UpperTorso" or n == "LowerTorso" then
-		return Body.RoundMeshes[n]
-	elseif n == "KD_Wrap" or string.find(n, "Arm", 1, true) then
-		return Body.RoundMeshes.Arm
-	elseif string.find(n, "Leg", 1, true) then
-		return Body.RoundMeshes.Leg
+	if n == "KD_Wrap" then
+		return Body.RoundMeshes.Band
+	end
+	for _, kind in { "UpperTorso", "LowerTorso", "UpperArm", "LowerArm", "UpperLeg", "LowerLeg" } do
+		if string.find(n, kind, 1, true) then
+			return Body.RoundMeshes[kind]
+		end
 	end
 	return nil
 end
 
--- Rounds a block's edges (or refits the rounding after a resize). The mesh sits a hair inside
--- the block's faces so painted clothing never flickers against it.
+-- Gives a block its mesh (or refits it after a resize). The mesh sits a hair inside the block's
+-- faces so painted clothing never flickers against it.
 function Body.Round(p: BasePart)
 	local info = Body.RoundMeshFor(p)
 	if not info then
@@ -145,10 +166,12 @@ function Body.Round(p: BasePart)
 		mesh = Instance.new("SpecialMesh")
 		mesh.Name = "KD_Round"
 		mesh.MeshType = Enum.MeshType.FileMesh
-		mesh.MeshId = info.id
 		mesh.Parent = p
 	end
-	mesh.Scale = (p.Size - Vector3.new(0.01, 0.01, 0.01)) / info.native
+	mesh.MeshId = info.id
+	local scale = (p.Size - Vector3.new(0.01, 0.01, 0.01)) / info.core
+	mesh.Scale = scale
+	mesh.Offset = scale * info.center
 end
 
 -- Options ------------------------------------------------------------------------------------
@@ -602,7 +625,7 @@ function Body.SetWraps(model: Model, color: Color3?, scale: number?)
 		band.CanTouch = false
 		band.Massless = true
 		band.CollisionGroup = Body.GhostGroup
-		Body.Round(band) -- (a squashed arm block: a rounded band)
+		Body.Round(band) -- (a squashed, fully rounded block: a band)
 		local offset = CFrame.new(0, -arm.Size.Y / 2 + band.Size.Y / 2 - 0.02 - (k - 1) * 0.3, 0)
 		band.CFrame = arm.CFrame * offset
 		local w = Instance.new("Weld")
