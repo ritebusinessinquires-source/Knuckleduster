@@ -52,13 +52,14 @@ local PALETTES = {
 
 local function makeModel(name: string, dummy: boolean): Model
 	local pal = PALETTES[math.random(1, #PALETTES)]
-	-- training dummies are plain pale-tan figures; sparring bots wear coloured shirts
-	local pale = Color3.fromRGB(226, 196, 150)
-	local skin = if dummy then pale else pal[1]
-	local top = if dummy then pale else pal[2]
-	local pants = if dummy then pale else pal[3]
+	-- training dummies look like Half Punch's sparring partners: tan skin, a maroon vest and
+	-- dark trousers; sparring bots wear coloured shirts
+	local tan = Color3.fromRGB(226, 196, 150)
+	local skin = if dummy then tan else pal[1]
+	local top = if dummy then Color3.fromRGB(128, 34, 40) else pal[2]
+	local pants = if dummy then Color3.fromRGB(52, 42, 46) else pal[3]
 	return Body.FromDescription(Body.Plain(skin, top, pants), name)
-		or Body.Build({ name = name, skin = skin, top = top, pants = pants, shoes = if dummy then pale else Color3.fromRGB(35, 35, 40) })
+		or Body.Build({ name = name, skin = skin, top = top, pants = pants, shoes = Color3.fromRGB(35, 35, 40) })
 end
 
 local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, styleId: string?, parent: Instance): Bot?
@@ -271,17 +272,28 @@ local function step(dt: number)
 			bot.model:Destroy()
 			continue
 		end
-		-- knockdowns are animated by the poser (fall, lie, get up); bots just stop acting
+		-- knockdowns: limp ragdoll (CombatService), then the poser's get-up; bots stop acting
 		local state = bot.poser
-		state.downed = f.downed
+		local change = FighterPoser.SyncDown(state, f.model, Workspace:GetServerTimeNow())
+		if change == "limp" then
+			bot.facing.Enabled = false
+		elseif change == "released" then
+			-- the server stood the root up over the pelvis (CombatService): hold that heading
+			bot.driver:Seed(if state.getUp then FighterPoser.LyingRoot(state.body, state.getUpFace) else nil)
+			local look = f.root.CFrame.LookVector
+			bot.facing.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(look.X, 0, look.Z))
+			bot.facing.Enabled = true
+		end
 		if f.downed ~= bot.ragdolled then
 			bot.ragdolled = f.downed
-			bot.facing.Enabled = not f.downed
 			f.humanoid.WalkSpeed = if f.downed or bot.kind == "Dummy" then 0 else (Styles.ById[f.styleId] or Styles.ById[Styles.Default]).stats.walkSpeed
 		end
 		if f.downed then
-			local pose, _, _, body = FighterPoser.Compute(state, dt)
-			bot.driver:SetPose(pose, body)
+			if not state.limp then
+				local pose, _, _, body = FighterPoser.Compute(state, dt)
+				bot.driver:SetStrength(2)
+				bot.driver:SetPose(pose, body)
+			end
 			continue
 		end
 		if bot.kind == "Dummy" and (f.root.Position - bot.home.Position).Magnitude > 6 then

@@ -1,5 +1,6 @@
 --!strict
--- Builds the arenas from code at server start: Pit, Rooftop, Bar and the Training gym.
+-- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar and the
+-- Training gym.
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
 local ServerStorage = game:GetService("ServerStorage")
@@ -96,56 +97,200 @@ local function torch(parent: Instance, pos: Vector3)
 	fire.Parent = flame
 end
 
--- Pit: small sand circle, no edges; the default map -----------------------------------------
+-- Courtyard (map key "Pit"): Half Punch's castle courtyard. Sandstone tiles inside a spiked
+-- wooden railing, grey stone walls with arches and torches, grass tufts and rocks. Default map.
+local function wallTorch(parent: Instance, pos: Vector3, facing: Vector3)
+	local cf = CFrame.lookAt(pos, pos + facing)
+	part(parent, { Name = "Bracket", Size = Vector3.new(0.5, 0.5, 1.6), CFrame = cf * CFrame.new(0, 0, -0.8), Color = Color3.fromRGB(45, 40, 38), Material = Enum.Material.Metal })
+	part(parent, { Name = "TorchStick", Size = Vector3.new(0.45, 1.8, 0.45), CFrame = cf * CFrame.new(0, 0.7, -1.5), Color = Color3.fromRGB(90, 60, 40), Material = Enum.Material.Wood })
+	local flame = part(parent, {
+		Name = "Flame",
+		Size = Vector3.new(0.8, 0.8, 0.8),
+		CFrame = cf * CFrame.new(0, 1.9, -1.5),
+		Color = Color3.fromRGB(255, 150, 60),
+		Material = Enum.Material.Neon,
+		CanCollide = false,
+	})
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 170, 90)
+	light.Range = 18
+	light.Brightness = 1.4
+	light.Parent = flame
+	local fire = Instance.new("Fire")
+	fire.Size = 2.5
+	fire.Heat = 4
+	fire.Parent = flame
+end
+
 local function buildPit(): MapInfo
 	local center = Vector3.new(0, 0, 0)
 	local model = Instance.new("Model")
 	model.Name = "Pit"
-	part(model, { Name = "Ground", Size = Vector3.new(240, 2, 240), CFrame = CFrame.new(center + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(120, 96, 70), Material = Enum.Material.Ground })
-	part(model, {
-		Class = "Part",
-		Name = "Sand",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.4, 76, 76),
-		CFrame = CFrame.new(center + Vector3.new(0, 0.0, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(222, 190, 140),
-		Material = Enum.Material.Sand,
-	})
-	-- low timber barrier and invisible boundary at the rim
-	local n = 28
-	for i = 1, n do
-		local a = (i / n) * math.pi * 2
-		local pos = center + Vector3.new(math.cos(a) * 40, 1.2, math.sin(a) * 40)
-		part(model, {
-			Name = "Barrier",
-			Size = Vector3.new(9.4, 2.4, 1.2),
-			CFrame = CFrame.lookAt(pos, Vector3.new(center.X, pos.Y, center.Z)) * CFrame.Angles(0, math.rad(90), 0),
-			Color = Color3.fromRGB(110, 75, 50),
-			Material = Enum.Material.Wood,
-		})
-		wall(model, CFrame.lookAt(pos + Vector3.new(0, 10, 0), Vector3.new(center.X, pos.Y + 10, center.Z)) * CFrame.Angles(0, math.rad(90), 0), Vector3.new(9.6, 24, 1))
-	end
-	for _, cf in ring(center, 44, 8, 0) do
-		torch(model, cf.Position)
-	end
-	-- crowd stands
-	for i = 1, 4 do
-		local a = i * math.pi / 2 + math.pi / 4
-		local pos = center + Vector3.new(math.cos(a) * 62, 0, math.sin(a) * 62)
-		for row = 0, 3 do
-			local p = pos + Vector3.new(math.cos(a) * row * 3, 1 + row * 1.5, math.sin(a) * row * 3)
+	local rng = Random.new(7)
+	local sandstone = Color3.fromRGB(226, 206, 168)
+	local grout = Color3.fromRGB(168, 148, 116)
+	local timber = Color3.fromRGB(66, 46, 34)
+	local stone = Color3.fromRGB(132, 130, 126)
+
+	-- ground: grout slab with sandstone tiles on top (the gaps read as tile lines)
+	part(model, { Name = "Ground", Size = Vector3.new(160, 2, 160), CFrame = CFrame.new(center + Vector3.new(0, -1, 0)), Color = grout, Material = Enum.Material.Sandstone })
+	local TILE = 8
+	for ix = -9, 9 do
+		for iz = -9, 9 do
+			local shade = rng:NextNumber(-10, 10)
 			part(model, {
-				Name = "Stand",
-				Size = Vector3.new(26, 2 + row * 3, 3),
-				CFrame = CFrame.lookAt(Vector3.new(p.X, (2 + row * 3) / 2, p.Z), Vector3.new(center.X, (2 + row * 3) / 2, center.Z)),
-				Color = Color3.fromRGB(80 + row * 10, 60, 45),
-				Material = Enum.Material.WoodPlanks,
+				Name = "Tile",
+				Size = Vector3.new(TILE - 0.18, 0.1, TILE - 0.18),
+				CFrame = CFrame.new(center + Vector3.new(ix * TILE, 0.05, iz * TILE)),
+				Color = Color3.fromRGB(sandstone.R * 255 + shade, sandstone.G * 255 + shade, sandstone.B * 255 + shade),
+				Material = Enum.Material.Sandstone,
+				CastShadow = false,
 			})
 		end
 	end
-	sign(model, CFrame.new(center + Vector3.new(0, 10, -70)), "THE PIT", Color3.fromRGB(255, 170, 80))
+	-- cracks
+	for _ = 1, 40 do
+		local pos = center + Vector3.new(rng:NextNumber(-60, 60), 0.11, rng:NextNumber(-60, 60))
+		local yaw = rng:NextNumber(0, math.pi)
+		for seg = 0, rng:NextInteger(1, 3) do
+			local len = rng:NextNumber(1.2, 3.5)
+			yaw += rng:NextNumber(-0.7, 0.7)
+			local dir = Vector3.new(math.cos(yaw), 0, math.sin(yaw))
+			part(model, {
+				Name = "Crack",
+				Size = Vector3.new(0.09, 0.02, len),
+				CFrame = CFrame.lookAt(pos + dir * len / 2, pos + dir * len),
+				Color = Color3.fromRGB(120, 100, 76),
+				Material = Enum.Material.SmoothPlastic,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+			})
+			pos += dir * len
+			if seg > 3 then
+				break
+			end
+		end
+	end
+
+	-- the ring: dark timber railing on square posts with spiked caps (and an invisible wall)
+	local HALF = 40
+	local POST_EVERY = 8
+	for side = 0, 3 do
+		local a = side * math.pi / 2
+		local along = Vector3.new(math.cos(a), 0, math.sin(a))
+		local out = Vector3.new(-along.Z, 0, along.X)
+		local mid = center + out * HALF
+		for _, y in { 1.5, 3.3 } do
+			part(model, {
+				Name = "Rail",
+				Size = Vector3.new(HALF * 2, 0.45, 0.35),
+				CFrame = CFrame.lookAt(mid + Vector3.new(0, y, 0), mid + Vector3.new(0, y, 0) + out),
+				Color = timber,
+				Material = Enum.Material.Wood,
+			})
+		end
+		for i = -HALF / POST_EVERY, HALF / POST_EVERY - 1 do
+			local pos = mid + along * (i * POST_EVERY)
+			part(model, { Name = "Post", Size = Vector3.new(1.1, 4.4, 1.1), CFrame = CFrame.new(pos + Vector3.new(0, 2.2, 0)), Color = timber, Material = Enum.Material.Wood })
+			part(model, { Name = "PostCap", Size = Vector3.new(1.3, 0.3, 1.3), CFrame = CFrame.new(pos + Vector3.new(0, 4.55, 0)), Color = Color3.fromRGB(52, 36, 27), Material = Enum.Material.Wood })
+			part(model, {
+				Name = "Spike",
+				Size = Vector3.new(0.6, 0.6, 0.6),
+				CFrame = CFrame.new(pos + Vector3.new(0, 5.05, 0)) * CFrame.Angles(math.rad(45), 0, math.rad(35)),
+				Color = Color3.fromRGB(190, 186, 170),
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+			})
+		end
+		wall(model, CFrame.lookAt(mid + Vector3.new(0, 12, 0), mid + Vector3.new(0, 12, 0) + out) * CFrame.new(0, 0, -0.8), Vector3.new(HALF * 2 + 2, 24, 1))
+	end
+
+	-- castle walls: grey stone with dark arches and torches between them
+	local WALL = 70
+	for side = 0, 3 do
+		local a = side * math.pi / 2
+		local along = Vector3.new(math.cos(a), 0, math.sin(a))
+		local out = Vector3.new(-along.Z, 0, along.X)
+		local mid = center + out * WALL
+		local face = CFrame.lookAt(mid + Vector3.new(0, 11, 0), mid + Vector3.new(0, 11, 0) - out)
+		part(model, { Name = "CastleWall", Size = Vector3.new(WALL * 2 + 6, 22, 4), CFrame = face, Color = stone, Material = Enum.Material.Cobblestone })
+		part(model, { Name = "Walkway", Size = Vector3.new(WALL * 2 + 6, 1, 6), CFrame = face * CFrame.new(0, 11.5, 1), Color = Color3.fromRGB(116, 114, 110), Material = Enum.Material.Slate })
+		for i = -4, 4 do
+			-- battlements
+			part(model, { Name = "Merlon", Size = Vector3.new(3, 2.4, 1.2), CFrame = face * CFrame.new(i * 16 + 4, 13.2, 2.6), Color = stone, Material = Enum.Material.Cobblestone })
+		end
+		for i = -3, 3 do
+			local x = i * 18
+			-- arch: a dark recess with a rounded top
+			part(model, { Name = "Arch", Size = Vector3.new(7, 9, 0.6), CFrame = face * CFrame.new(x, -6.5, -2.1), Color = Color3.fromRGB(34, 32, 32), Material = Enum.Material.Slate })
+			part(model, {
+				Name = "ArchTop",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(0.6, 7, 7),
+				CFrame = face * CFrame.new(x, -2, -2.1) * CFrame.Angles(0, math.rad(90), 0),
+				Color = Color3.fromRGB(34, 32, 32),
+				Material = Enum.Material.Slate,
+			})
+			part(model, { Name = "ArchRim", Size = Vector3.new(8.4, 0.8, 0.8), CFrame = face * CFrame.new(x, -11, -2.2), Color = Color3.fromRGB(110, 108, 104), Material = Enum.Material.Slate })
+			if i < 3 then
+				wallTorch(model, (face * CFrame.new(x + 9, -3, -2)).Position, -out)
+			end
+		end
+	end
+
+	-- grass tufts and rocks around the edges, a few pebbles on the floor
+	local function tuft(pos: Vector3)
+		for _ = 1, 3 do
+			local h = rng:NextNumber(0.5, 1.1)
+			part(model, {
+				Name = "Grass",
+				Size = Vector3.new(0.12, h, 0.35),
+				CFrame = CFrame.new(pos + Vector3.new(rng:NextNumber(-0.3, 0.3), h / 2, rng:NextNumber(-0.3, 0.3)))
+					* CFrame.Angles(rng:NextNumber(-0.4, 0.4), rng:NextNumber(0, 6.3), rng:NextNumber(-0.4, 0.4)),
+				Color = Color3.fromRGB(rng:NextInteger(80, 110), rng:NextInteger(120, 150), 60),
+				Material = Enum.Material.Grass,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+			})
+		end
+	end
+	local function rock(pos: Vector3, size: number, solid: boolean)
+		part(model, {
+			Name = "Rock",
+			Size = Vector3.new(size, size * rng:NextNumber(0.6, 1), size * rng:NextNumber(0.7, 1.2)),
+			CFrame = CFrame.new(pos + Vector3.new(0, size * 0.3, 0)) * CFrame.Angles(rng:NextNumber(0, 6.3), rng:NextNumber(0, 6.3), rng:NextNumber(0, 6.3)),
+			Color = Color3.fromRGB(rng:NextInteger(105, 135), rng:NextInteger(103, 130), rng:NextInteger(98, 122)),
+			Material = Enum.Material.Slate,
+			CanCollide = solid,
+		})
+	end
+	for _ = 1, 70 do
+		local side = rng:NextInteger(0, 3)
+		local t = rng:NextNumber(-HALF - 20, HALF + 20)
+		local d = rng:NextNumber(HALF + 1.5, WALL - 3)
+		local p = if side == 0 then Vector3.new(t, 0, d) elseif side == 1 then Vector3.new(t, 0, -d) elseif side == 2 then Vector3.new(d, 0, t) else Vector3.new(-d, 0, t)
+		if rng:NextNumber() < 0.6 then
+			tuft(center + p)
+		else
+			rock(center + p, rng:NextNumber(0.8, 2.2), true)
+		end
+	end
+	for _ = 1, 24 do
+		local p = Vector3.new(rng:NextNumber(-HALF + 2, HALF - 2), 0, rng:NextNumber(-HALF + 2, HALF - 2))
+		if rng:NextNumber() < 0.5 then
+			tuft(center + p)
+		else
+			rock(center + p, rng:NextNumber(0.35, 0.6), false)
+		end
+	end
+	for _, c in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
+		torch(model, center + c * (HALF + 5))
+	end
+	sign(model, CFrame.new(center + Vector3.new(0, 17, -WALL + 2.2)), "THE COURTYARD", Color3.fromRGB(236, 196, 104))
 	model.Parent = root
-	return { name = "Pit", display = "The Pit", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
+	return { name = "Pit", display = "The Courtyard", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
 end
 
 -- Rooftop: two levels joined by stairs and railings ------------------------------------------

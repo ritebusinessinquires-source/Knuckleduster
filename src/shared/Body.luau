@@ -7,7 +7,8 @@
 -- Roblox's Avatar Joint Upgrade gives avatar models AnimationConstraint joints; Motorize swaps
 -- them for our own Motor6Ds so every joint can be animated procedurally through
 -- Motor6D.Transform. Only the HumanoidRootPart collides with the world; every other part is in
--- the KD_Body collision group (visual, but still found by hit queries that use KD_Hit).
+-- the KD_Body collision group (visual, but still found by hit queries that use KD_Hit). A
+-- knocked-down body is a physics ragdoll instead (Ragdoll.luau, KD_Rag group).
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -16,6 +17,8 @@ local Body = {}
 
 Body.Group = "KD_Body" -- body parts: no collisions with the world or each other
 Body.HitGroup = "KD_Hit" -- spatial queries that must find body parts use this group
+Body.RagGroup = "KD_Rag" -- limbs of a knocked-down (ragdolled) body: collide with the world and each other
+Body.ChipGroup = "KD_Chip" -- client-side hit debris: lands on the world, ignores fighters
 
 -- R15 joints: name, parent part, child part (the Motor6D lives in the child, as on R15)
 Body.Joints = {
@@ -214,7 +217,7 @@ function Body.SetupCollisionGroups()
 	end
 	groupsReady = true
 	local PhysicsService = game:GetService("PhysicsService")
-	for _, g in { Body.Group, Body.HitGroup } do
+	for _, g in { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup } do
 		if not PhysicsService:IsCollisionGroupRegistered(g) then
 			PhysicsService:RegisterCollisionGroup(g)
 		end
@@ -222,6 +225,14 @@ function Body.SetupCollisionGroups()
 	PhysicsService:CollisionGroupSetCollidable(Body.Group, "Default", false)
 	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.Group, false)
 	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.HitGroup, true)
+	-- ragdolls land on the floor and props, pile on each other and get shoved by walkers
+	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, "Default", true)
+	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.RagGroup, true)
+	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.Group, false)
+	PhysicsService:CollisionGroupSetCollidable(Body.RagGroup, Body.HitGroup, true)
+	for _, g in { Body.Group, Body.HitGroup, Body.RagGroup, Body.ChipGroup } do
+		PhysicsService:CollisionGroupSetCollidable(Body.ChipGroup, g, false)
+	end
 end
 
 -- Collision and mass setup shared by every fighter body. The Humanoid forces CanCollide on

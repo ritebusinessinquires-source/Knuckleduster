@@ -1,8 +1,9 @@
 --!strict
 -- Drives the local player's procedurally animated fighter: style stance, walk cycle, predicted
 -- moves, lunges, Half Sword-style mouse-held hands, weighted turning, running, hit reporting
--- (claims only; the server decides damage), knockback, knockdowns and get-ups, guard, grabs
--- and dodges.
+-- (claims only; the server decides damage), knockback, Half Punch-style knockdowns (the body
+-- goes limp as a physics ragdoll; hold a direction to push up and rise), guard, grabs and
+-- dodges.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -17,6 +18,7 @@ local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local Impulse = require(Shared.Impulse)
 local MoveMath = require(Shared.MoveMath)
+local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -72,7 +74,8 @@ local TAP_TIME = 0.22
 local nextHandSend = 0
 local running = false
 local bodyYaw: number? = nil -- where the body faces (degrees); follows the camera at a turn rate
-local nextStandSend = 0
+local standSent = false -- what the server was last told about holding a direction while down
+local nextStandResend = 0
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
 
 local messageEvent = Instance.new("BindableEvent")
@@ -438,13 +441,48 @@ end
 
 -- Knockdown ------------------------------------------------------------------------------
 
--- The fall, lying and get-up are animated by FighterPoser; here we just stop acting.
+-- Knocked down: the body goes limp (the server switches the joints; we simulate it, so we
+-- switch them here too and drop the Humanoid into Physics). The get-up is animated by
+-- FighterPoser once the server starts it (GetUpT).
+local function goLimp()
+	local c, h = char, humanoid
+	if not c or not h then
+		return
+	end
+	Ragdoll.Engage(c)
+	h:ChangeState(Enum.HumanoidStateType.Physics)
+	if facing then
+		facing.Enabled = false
+	end
+end
+
+-- The rise has started (or we were stood up): stand the root up over the pelvis, hand the
+-- limbs back to the animator from where they lie, and hold the new heading.
+local function releaseBody()
+	local c, h, d = char, humanoid, driver
+	if not c or not h or not d then
+		return
+	end
+	local face = if poser.getUp then poser.getUpFace else Ragdoll.Face(c)
+	local frame = Ragdoll.GetUpFrame(c, h, face)
+	Ragdoll.Release(c, frame)
+	d:Seed(if poser.getUp then FighterPoser.LyingRoot(poser.body, face) else nil)
+	h:ChangeState(Enum.HumanoidStateType.GettingUp)
+	if frame and facing then
+		local look = frame.LookVector
+		local yaw = math.deg(math.atan2(-look.X, -look.Z))
+		bodyYaw = yaw
+		facing.CFrame = CFrame.Angles(0, math.rad(yaw), 0)
+		facing.Enabled = true
+	end
+end
+
 local function setDowned(on: boolean)
 	if downed == on then
 		return
 	end
 	downed = on
-	poser.downed = on
+	standSent = false
 	if facing then
 		facing.Enabled = not on
 	end
@@ -519,14 +557,23 @@ local function step(dt: number)
 		nextMaintain = t + 0.5
 		d:Maintain()
 	end
-	if downed then
+	local change = FighterPoser.SyncDown(poser, c, Workspace:GetServerTimeNow())
+	if change == "limp" then
+		goLimp()
+	elseif change == "released" then
+		releaseBody()
+	end
+	if poser.downed then
 		poser.move = nil
 		poser.hands = nil
-		local pose, _, _, body = FighterPoser.Compute(poser, dt)
-		d:SetStrength(1)
-		d:SetPose(pose, body)
 		h.WalkSpeed = 0
-		-- Half Sword-style: once you can, hold any direction to get up
+		if not poser.limp then
+			-- pushing up off the floor and rising (FighterPoser's get-up keys)
+			local pose, _, _, body = FighterPoser.Compute(poser, dt)
+			d:SetStrength(2)
+			d:SetPose(pose, body)
+		end
+		-- Half Punch-style: hold any direction to get up; let go and you drop again
 		local pushing = h.MoveDirection.Magnitude > 0.1
 		if not pushing and not State.UIOpen then
 			for _, k in { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D } do
@@ -536,9 +583,10 @@ local function step(dt: number)
 				end
 			end
 		end
-		if c:GetAttribute("CanGetUp") == true and pushing and t >= nextStandSend then
-			nextStandSend = t + 0.25
-			StandRemote:FireServer()
+		if pushing ~= standSent or (pushing and t >= nextStandResend) then
+			standSent = pushing
+			nextStandResend = t + 0.5 -- (re-sent while held, in case one was dropped)
+			StandRemote:FireServer(pushing)
 		end
 		return
 	end
@@ -677,6 +725,17 @@ function FighterController.Start()
 	Remotes.Event("Knockback").OnClientEvent:Connect(function(velocity, loosen)
 		local r = root
 		if typeof(velocity) ~= "Vector3" or not r then
+			return
+		end
+		local c = char
+		local t0 = c and c:GetAttribute("GetUpT")
+		if c and c:GetAttribute("Downed") == true and not (type(t0) == "number" and t0 > 0) then
+			-- the knockdown hit: send the limp body flying
+			if not Ragdoll.IsLimp(c) then
+				goLimp()
+			end
+			Ragdoll.Fling(c, velocity)
+			CameraController.Shake = math.max(CameraController.Shake, 0.5)
 			return
 		end
 		Impulse.Apply(r, velocity, 0.2)

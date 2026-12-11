@@ -35,10 +35,15 @@ local function typeof_(v)
 	return type(v)
 end
 
--- just enough CFrame for modules that build constants at load time
-local CFrame = { identity = {} }
-function CFrame.new() return {} end
-function CFrame.Angles() return {} end
+-- just enough CFrame for modules that build constants at load time and compose body
+-- transforms (values aren't tracked: pose tests only look at joint angles)
+local CF = {}
+CF.__index = CF
+CF.__mul = function() return setmetatable({}, CF) end
+function CF.Lerp() return setmetatable({}, CF) end
+local CFrame = { identity = setmetatable({}, CF) }
+function CFrame.new() return setmetatable({}, CF) end
+function CFrame.Angles() return setmetatable({}, CF) end
 
 local root = ...
 local cache = {}

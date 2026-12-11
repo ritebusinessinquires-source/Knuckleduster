@@ -3,7 +3,8 @@
 -- PC (Half Sword-style hands): hold LMB / RMB to raise your left / right fist and move it with
 -- the mouse; both = high guard; double-click = jab; Alt + mouse = straight punch.
 -- Mouse (no button held) turns. E/R/T/C hotbar, Q kick (stomp on a downed foe), F guard,
--- G grab, Space dodge, Shift run, Z lock-on, B taunt, M menu. Knocked down: hold WASD to get up.
+-- G grab, Space dodge, Shift run, Z lock-on, B taunt, M menu, H controls panel. Knocked down:
+-- hold any direction to push up and rise (let go and you drop again).
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -18,8 +19,10 @@ local InputController = {}
 local player = Players.LocalPlayer
 local T = UI.Theme
 
--- Hook set by the HUD (menu toggle). The move editor only opens from the menu / HUD button.
+-- Hooks set by the HUD (menu toggle, controls panel). The move editor only opens from the menu
+-- / HUD button.
 InputController.OnMenu = function() end
+InputController.OnHelp = function() end
 
 local function grabbed(): boolean
 	return player.Character ~= nil and player.Character:GetAttribute("Grabbed") == true
@@ -103,6 +106,9 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 	end,
 	[Enum.KeyCode.M] = function()
 		InputController.OnMenu()
+	end,
+	[Enum.KeyCode.H] = function()
+		InputController.OnHelp()
 	end,
 	-- controller
 	[Enum.KeyCode.ButtonX] = function()

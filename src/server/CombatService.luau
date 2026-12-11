@@ -1,12 +1,14 @@
 --!strict
 -- Server authority for fighting: move starts, hit claims, balance, stamina, guard, grabs,
--- knockdowns, fall damage and the physics sanity checks. Clients simulate their own fighters;
--- nothing they send changes balance or score without passing the checks in this file.
+-- knockdowns (physics ragdolls) and get-ups, fall damage and the physics sanity checks. Clients
+-- simulate their own fighters; nothing they send changes balance or score without passing the
+-- checks in this file.
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
@@ -16,6 +18,7 @@ local Impulse = require(Shared.Impulse)
 local MoveMath = require(Shared.MoveMath)
 local MoveCodec = require(Shared.MoveCodec)
 local MoveRunner = require(Shared.MoveRunner)
+local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -50,7 +53,10 @@ export type Fighter = {
 	downStart: number,
 	downUntil: number,
 	canGetUp: boolean, -- the get-up time has passed (players then hold a direction to stand)
-	wantsUp: boolean,
+	wantsUp: boolean, -- the player is holding a direction
+	gettingUp: boolean, -- the get-up animation is playing (no longer limp)
+	getUpAuto: boolean, -- started by the server (idle too long): letting go doesn't drop you
+	getUpStart: number,
 	running: boolean,
 	getUpPool: number,
 	invulnUntil: number,
@@ -220,6 +226,9 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		downUntil = 0,
 		canGetUp = false,
 		wantsUp = false,
+		gettingUp = false,
+		getUpAuto = false,
+		getUpStart = 0,
 		running = false,
 		getUpPool = Config.GetUpBalance,
 		invulnUntil = t + 1.5,
@@ -251,6 +260,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 	model:AddTag("KD_Fighter")
 	model:SetAttribute("Style", f.styleId)
 	model:SetAttribute("Downed", false)
+	model:SetAttribute("GetUpT", 0)
 	model:SetAttribute("Guarding", false)
 	model:SetAttribute("Grabbed", false)
 	model:SetAttribute("Bot", f.isBot)
@@ -318,7 +328,17 @@ function CombatService.Reset(f: Fighter)
 	publishMove(f, nil)
 	if f.downed then
 		f.downed = false
+		f.gettingUp = false
 		setAttr(f, "Downed", false)
+		setAttr(f, "GetUpT", 0)
+		setAttr(f, "CanGetUp", false)
+	end
+	if Ragdoll.IsLimp(f.model) then
+		local simulated = homeOwner(f) == nil
+		Ragdoll.Release(f.model, if simulated then Ragdoll.GetUpFrame(f.model, f.humanoid, Ragdoll.Face(f.model)) else nil)
+		if simulated then
+			f.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
 	end
 	f.invulnUntil = now() + 1.5
 	syncAttributes(f, true)
@@ -408,9 +428,82 @@ local function knockback(f: Fighter, velocity: Vector3, loosen: number)
 	f.allowFastUntil = now() + 1
 	if f.player and homeOwner(f) == f.player and not f.grabbedBy then
 		KnockbackRemote:FireClient(f.player, velocity, loosen)
+	elseif f.downed and not f.gettingUp then
+		Ragdoll.Fling(f.model, velocity)
 	else
 		Impulse.Apply(f.root, velocity, 0.2)
 	end
+end
+
+-- Knockdowns and get-ups (Half Punch style) ----------------------------------------------
+-- Knocked down: the body goes limp (physics ragdoll). Once the style's down time has passed the
+-- player holds a direction: the body is handed back to the animator, pushes up off the floor
+-- and rises over Config.GetUpDuration. Let go, or get hit, and it drops limp again.
+
+local function serverSimulates(f: Fighter): boolean
+	return homeOwner(f) == nil
+end
+
+local function goLimp(f: Fighter)
+	f.gettingUp = false
+	Ragdoll.Engage(f.model)
+	if serverSimulates(f) then
+		f.humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+	end
+	-- the limbs are separate assemblies now: keep them with the fighter's simulator
+	task.delay(0.05, function()
+		if f.model.Parent and f.downed then
+			setOwner(f.model, homeOwner(f))
+		end
+	end)
+end
+
+local function startGetUp(f: Fighter, auto: boolean)
+	local t = now()
+	local face = Ragdoll.Face(f.model)
+	f.gettingUp = true
+	f.getUpAuto = auto
+	f.getUpStart = t
+	f.allowFastUntil = t + Config.GetUpDuration + 1
+	-- the simulating machine stands the root up over the pelvis (the owning client does it for
+	-- players when it sees GetUpT)
+	local frame = if serverSimulates(f) then Ragdoll.GetUpFrame(f.model, f.humanoid, face) else nil
+	Ragdoll.Release(f.model, frame)
+	if frame then
+		f.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+	end
+	setAttr(f, "GetUpFace", face)
+	setAttr(f, "GetUpT", Workspace:GetServerTimeNow())
+	task.delay(0.05, function()
+		if f.model.Parent then
+			setOwner(f.model, homeOwner(f))
+		end
+	end)
+end
+
+local function cancelGetUp(f: Fighter)
+	-- back to "DOWN": limp for a moment before another try
+	f.canGetUp = false
+	f.downUntil = math.max(f.downUntil, now() + Config.GetUpRetryDelay)
+	setAttr(f, "CanGetUp", false)
+	setAttr(f, "GetUpT", 0)
+	goLimp(f)
+end
+
+local function standUp(f: Fighter)
+	local t = now()
+	f.downed = false
+	f.canGetUp = false
+	f.wantsUp = false
+	f.gettingUp = false
+	f.balance = math.max(20, f.getUpPool)
+	f.invulnUntil = t + Config.GetUpInvulnerability
+	f.allowFastUntil = t + 1
+	-- (Downed first: a fighter that is Downed with no GetUpT reads as limp)
+	setAttr(f, "Downed", false)
+	setAttr(f, "GetUpT", 0)
+	setAttr(f, "CanGetUp", false)
+	syncAttributes(f, true)
 end
 
 function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: MoveInfo?)
@@ -424,8 +517,10 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	victim.downUntil = t + math.max(0.8, getUp)
 	victim.canGetUp = false
 	victim.wantsUp = false
+	victim.gettingUp = false
 	victim.running = false
 	setAttr(victim, "CanGetUp", false)
+	setAttr(victim, "GetUpT", 0)
 	victim.getUpPool = Config.GetUpBalance
 	victim.balance = 0
 	victim.guarding = false
@@ -442,6 +537,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	if victim.grabbedBy then
 		CombatService.ReleaseGrab(victim.grabbedBy, false)
 	end
+	goLimp(victim)
 	syncAttributes(victim, true)
 	EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
 	local entry = {
@@ -467,6 +563,9 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		-- ground hits: drain the get-up pool and delay the get-up
 		victim.getUpPool = math.max(10, victim.getUpPool - Config.GroundHitBalanceDrain)
 		victim.downUntil = math.min(victim.downUntil + Config.GroundHitDelay, victim.downStart + Config.MaxDownTime)
+		if victim.gettingUp then
+			cancelGetUp(victim) -- knocked flat again mid-rise
+		end
 		if push then
 			knockback(victim, push * 0.4, 0)
 		end
@@ -482,12 +581,12 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		if victim.isDummy then
 			victim.balance = Config.MaxBalance
 			syncAttributes(victim, true)
-			EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
+			EffectRemote:FireAllClients("DummyDown", victim.root.Position, 0, nil)
 			return
 		end
 		CombatService.Knockdown(victim, attacker, info)
 		if push then
-			knockback(victim, push * 1.6 + Vector3.new(0, 18, 0), 1)
+			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1)
 		end
 	elseif push then
 		knockback(victim, push, math.clamp(damage / Config.MaxHitDamage, 0.2, 1))
@@ -891,22 +990,22 @@ local function upkeep(dt: number)
 				f.lastStaminaUse = t
 			end
 		end
-		-- get up: bots stand on their own; players hold a direction (Half Sword-style), or are
-		-- stood up anyway a few seconds later
-		if f.downed and t >= f.downUntil and not f.canGetUp then
-			f.canGetUp = true
-			setAttr(f, "CanGetUp", true)
-		end
-		if f.downed and f.canGetUp and (not f.player or f.wantsUp or t >= f.downUntil + Config.AutoGetUp) then
-			f.downed = false
-			f.canGetUp = false
-			f.wantsUp = false
-			setAttr(f, "CanGetUp", false)
-			f.balance = math.max(20, f.getUpPool)
-			f.invulnUntil = t + Config.GetUpInvulnerability
-			f.allowFastUntil = t + 1
-			setAttr(f, "Downed", false)
-			syncAttributes(f, true)
+		-- get up: players hold a direction (or the rise starts on its own after a while); bots
+		-- rise as soon as they can. Letting go mid-rise drops you again.
+		if f.downed then
+			if t >= f.downUntil and not f.canGetUp then
+				f.canGetUp = true
+				setAttr(f, "CanGetUp", true)
+			end
+			if f.gettingUp then
+				if f.player and not f.wantsUp and not f.getUpAuto then
+					cancelGetUp(f)
+				elseif t - f.getUpStart >= Config.GetUpDuration then
+					standUp(f)
+				end
+			elseif f.canGetUp and (not f.player or f.wantsUp or t >= f.downUntil + Config.AutoGetUp) then
+				startGetUp(f, f.player ~= nil and not f.wantsUp)
+			end
 		end
 		-- grab timeout / validity
 		local g = f.grab
@@ -983,7 +1082,13 @@ posePlayers = function(dt: number)
 			serverPoses[model] = sp
 		end
 		local state = sp.state
-		state.downed = f.downed
+		local change = FighterPoser.SyncDown(state, model, Workspace:GetServerTimeNow())
+		if change == "released" then
+			sp.driver:Seed(if state.getUp then FighterPoser.LyingRoot(state.body, state.getUpFace) else nil)
+		end
+		if state.limp then
+			continue -- a ragdoll: physics poses it
+		end
 		state.style = styleOf(f)
 		state.guarding = f.guarding
 		local v = f.root.AssemblyLinearVelocity
@@ -1083,13 +1188,14 @@ function CombatService.Start()
 		end
 	end)
 
-	Remotes.Event("Stand").OnServerEvent:Connect(function(player)
-		if not RateLimiter.Allow(player, "Stand", 8, 8) then
+	-- holding a direction while down (true on press, false on release)
+	Remotes.Event("Stand").OnServerEvent:Connect(function(player, holding)
+		if type(holding) ~= "boolean" or not RateLimiter.Allow(player, "Stand", 12, 12) then
 			return
 		end
 		local f = byPlayer[player]
-		if f and f.downed and f.canGetUp then
-			f.wantsUp = true
+		if f and f.downed then
+			f.wantsUp = holding
 		end
 	end)
 

@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 11, 2026 · v1.2 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 11, 2026 · v1.3 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -11,11 +11,11 @@ A physics-driven bare-knuckle brawler on Roblox where every punch is simulated, 
 | Working title | Knuckledust |
 | Genre | Physics fighting / arena brawler |
 | Platform | Roblox on PC, mobile and console, all supported at launch |
-| Art style | Half Punch look: players' own avatars on the classic blocky R15 body; every motion procedural |
+| Art style | Half Punch look: players' own avatars on the classic blocky R15 body; procedural motion standing, physics ragdoll when knocked down; castle-courtyard arena, gold-framed UI |
 | Team | Solo developer |
 | Audience | Roblox players 10+ who like Battlegrounds and fighting games, plus creative players who enjoy building and sharing |
 | Session | 3 to 10 minute drop-in rounds |
-| Inspirations | Half Sword (mouse-driven hands, weighted turning, hold-to-get-up), Half Punch (look: own avatars on the classic blocky body), Gladio Mori (custom move editor) |
+| Inspirations | Half Sword (mouse-driven hands, weighted turning), Half Punch (look, ragdoll knockdowns, hold-a-direction get-up, courtyard arena, UI), Gladio Mori (custom move editor) |
 | Universe / place | 10784154856 / 115902839804555 |
 
 **The hook:** other brawlers give you fixed swings; this one lets you author the swing. A move made in the editor fights on exactly the same physics as the built-in styles, so a clever creator can out-design the presets.
@@ -41,14 +41,14 @@ The outer loop is creative: share move codes, copy a good move someone used on y
 
 ## Combat system
 
-### Procedural fighters (no ragdoll)
+### Procedural fighters, ragdoll knockdowns
 
-Every movement is procedural: stance, walk cycle, moves, held hands, knockdown falls and get-ups are computed each frame and written to `Motor6D.Transform`. Nothing is driven by physics joints or keyframed animation assets, and nothing goes limp.
+A standing fighter is fully procedural: stance, walk cycle, moves, held hands and get-ups are computed each frame and written to `Motor6D.Transform`, with no keyframed animation assets. A **knocked-down fighter is a physics ragdoll** (Half Punch style): it goes limp, tumbles and piles up on the floor, then hands itself back to the animator to get up.
 
 - **Look (Half Punch style):** every player fights as **their own Roblox avatar** on the **classic blocky R15 body**: marshmallow head, box limbs, classic proportions, about 5 studs tall.
   - Clothes (shirt, pants, T-shirt), face, hair, hats and body colours all carry over.
   - Body packages and dynamic heads are swapped for the default blocky parts (`Body.Classic`), so there are no ridged hands or legs and every fighter has the same reach.
-  - Training dummies are plain pale-tan figures; sparring bots wear coloured shirts.
+  - Training dummies look like Half Punch's sparring partners (tan skin, maroon vest, dark trousers); sparring bots wear coloured shirts.
 - **R15 joints, our own Motor6Ds:** avatar models now come with Roblox's Avatar Joint Upgrade rig (`AnimationConstraint`s). `Body.Motorize` replaces them with `Motor6D`s built from the R15 rig attachments: Root, Waist, Neck, Shoulders, Elbows, Wrists, Hips, Knees and Ankles. A plain-part block body at the same proportions is the fallback if the avatar can't be built.
 - **Collision:** only the HumanoidRootPart collides. Every other part is in the `KD_Body` collision group, which collides with nothing; the Humanoid forces CanCollide on the head and torso, so the group is what keeps them out of the world. Hit queries use the `KD_Hit` group, which still sees them.
 - **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans into kicks, and the head counter-balances.
@@ -59,13 +59,18 @@ Every movement is procedural: stance, walk cycle, moves, held hands, knockdown f
   3. breathing;
   4. held hands (two-bone inverse kinematics puts each fist on its target; the elbow hangs down and slightly out);
   5. the current move;
-  6. knockdown blend.
+  6. the get-up (while rising).
 - **Smoothing:** each joint eases toward its target (`1 − e^(−30 × strength × dt)`). Strength = keyframe stiffness × style jointStrength, so heavy styles wind up visibly; it dips to 25% for 0.35 s after a heavy hit (the body staggers) and to 65% when stamina is below 25.
-- **Knockdown:** a procedural fall. Over 0.32 s the body tips back onto the ground (Root joint transform) with arms flung out; the drop is measured from each rig so the back rests on the floor. It rises over 0.5 s when it gets up. Ground hits land on the lying body.
-- **Getting up (Half Sword style):** once the style's get-up time has passed, the HUD says *hold W A S D to get up* and the player stands as soon as they push any direction. Anyone who doesn't is stood up 4 s later; bots stand on their own.
+- **Knockdown (ragdoll, `Ragdoll.luau`):** every limb Motor6D switches off and a `BallSocketConstraint` beside it switches on, with human-ish cone and twist limits (shoulders 115°, hips 85°, knees 100°, neck 45°, waist 35°…). Limbs move to the `KD_Rag` collision group: they hit the floor, props and other ragdolls (bodies pile up) and standing fighters shove them; `NoCollisionConstraint`s stop touching neighbours (arms against the torso, the two legs) from jittering. The Root joint stays a Motor6D, so the HumanoidRootPart rides the pelvis without colliding and the camera follows the body. The knockdown hit flings the body (knockback × 1.6, plus 14 studs/s up, a backwards topple and some random spin), the screen flashes white and red chips scatter. Ground hits shove the lying body.
+  - The machine that simulates the fighter (the owning client, or the server for bots) also switches the joints itself so it is instant there, puts the Humanoid into `Physics` and applies the fling. The server's switch is what replicates. Each limb is its own assembly while limp, and the server re-applies network ownership so they stay with the fighter's simulator.
+- **Getting up (Half Punch style):** the HUD says *DOWN* until the style's down time has passed, then *DOWN — hold a direction*. Hold any direction (WASD, stick, or the touch joystick) and it says *Getting up…* with a progress bar while the body rises over 1.7 s:
+  - **face down:** push up on straight arms, chest up with the legs still flat, then swing the legs under into a crouch and stand;
+  - **face up:** sit up with hands beside the hips, feet under into a crouch, stand.
+
+  Let go, or get hit, mid-rise and the body drops limp again (*DOWN*), with 0.6 s before you can try again. When the rise starts, the simulating machine stands the HumanoidRootPart up above the pelvis (facing where the head pointed when face down, or the feet when face up), every Motor6D takes the rotation its limb has on the floor, and the animator eases from there into the get-up keys, so nothing snaps. Idle players start rising on their own 6 s after they could; bots rise as soon as they can.
 - **Turning is weighted:** the body turns toward the camera at up to 300°/s, easing in near the end (170°/s while guarding, 120°/s mid-move). The head and chest lead and the hips follow, and the feet shuffle while turning on the spot. While a fist is raised, the mouse moves the fist instead of the camera, so you only turn when you mean to.
 - **Replication:** `Transform` doesn't replicate, so every machine poses every fighter it sees from replicated attributes:
-  - Style, Guarding and Downed;
+  - Style, Guarding, Downed and the get-up (`GetUpT`: server time the rise started, 0 while limp; `GetUpFace`);
   - root velocity;
   - `KD_Move` / `KD_MoveT`: the current move and its server start time;
   - `KD_AimLeft` / `KD_AimRight`: held-fist targets in root space, sent 12 times a second.
@@ -85,7 +90,7 @@ Every movement is procedural: stance, walk cycle, moves, held hands, knockdown f
 | Straight punch with a held fist | Hold Alt, push the mouse forward | — | — |
 | Run (uses 9 stamina/s) | Shift (hold) | Left stick click | — |
 | Lock-on (pulls the camera toward the nearest opponent in view) | Z (toggle) | Right stick click | — |
-| Get up when down | Hold W A S D | Left stick | Thumbstick |
+| Get up when down | Hold any direction (W A S D) | Left stick | Thumbstick |
 | **Hotbar moves 1–4** | **E / R / T / C** (1–4 also work) | X / Y / D-pad left / D-pad right | Tap the hotbar icons |
 | Kick (becomes **Stomp** next to a downed fighter) | Q | B | Kick |
 | Block / guard | F (hold) | LB | Guard (hold) |
@@ -95,6 +100,7 @@ Every movement is procedural: stance, walk cycle, moves, held hands, knockdown f
 | Taunt | B | D-pad up | — |
 | Break free when grabbed | X (mash) or any attack | any attack | Tap attack |
 | Menu | M | Select | HUD button |
+| Controls panel (show / hide) | H | — | HUD button |
 | Move editor | Menu → Moves or the HUD button (no hotkey) | HUD button | HUD button |
 
 The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name and a cooldown sweep. A blue dot marks a custom move that replaced the class move on that key.
@@ -112,7 +118,7 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 - **Held-hand hits:** a hand steered with the mouse hits when it is swung at ≥ 12 studs/s into a fighter: damage = speed (capped 55) × part multiplier × 0.3 × 0.7, 4 stamina per hit, once per victim per hand every 0.45 s. The server checks reach and that the hand is really at the part on its own posed copy of the attacker (posed from the replicated aim).
 - **Damage = contact speed (studs/s) × body-part multiplier × 0.3**, only inside the move's active window; capped at 38 per hit; contacts under 6 studs/s are ignored.
 - Part multipliers: Head 1.6 · UpperTorso 1.1 · LowerTorso 1.0 · legs 0.8–0.9 · upper arms 0.55 · forearms 0.5 · hands 0.45.
-- Fighters have **Balance 100**, not health. Hits drain it; it regenerates 6/s after 2.5 s without being hit. At 0 they are **knocked down**: a procedural fall onto their back, then a get-up.
+- Fighters have **Balance 100**, not health. Hits drain it; it regenerates 6/s after 2.5 s without being hit. At 0 they are **knocked down**: the body goes limp and tumbles (ragdoll), then the player holds a direction to get up.
 - Knockback: 1.1 studs/s per point of damage away from the attacker (×1.6 plus a pop-up on knockdown).
 - **Knockdowns score a point.** Get-up time comes from the style (1.5–2.2 s, −0.15 s per Quick Up point, minimum 0.8 s). On standing, balance = the get-up pool (60) and the fighter is invulnerable for 0.9 s (stops juggling).
 - **Ground hits** (kicks and stomps on downed players, every mode) drain 12 from the get-up pool (minimum 10) and push the get-up back 0.45 s, never past 6 s total.
@@ -225,7 +231,7 @@ When fewer than 2 people are in the arena, 2 bots join so nobody fights alone.
 
 ### Maps
 
-- **The Pit:** sand circle with a timber barrier, torches and stands; no edges; default.
+- **The Courtyard** (Half Punch's castle courtyard; map key "Pit"): sandstone tiles with cracks inside a dark timber railing on spiked posts, grey stone castle walls with dark arches, battlements and torches, grass tufts and rocks; no edges; default.
 - **Rooftop:** street level plus a roof 22 studs up joined by a ramp staircase; railings have gaps, so knocking someone off deals fall damage.
 - **The Knuckle Bar:** unanchored tables and chairs (reset every round) to stumble over, a long bar and hanging lamps.
 - **Training Gym:** separate area, always available from the HUD.
@@ -324,7 +330,9 @@ Build the feel first: each phase ends with a playtest gate.
 
 | Area | State |
 |---|---|
-| Half Punch-style avatar bodies (classic blocky R15, own Motor6Ds), procedural stance, walk, weighted turning, Half Sword-style mouse hands (IK), lock-on, run, knockdown fall and hold-to-get-up | Implemented |
+| Half Punch-style avatar bodies (classic blocky R15, own Motor6Ds), procedural stance, walk, weighted turning, Half Sword-style mouse hands (IK), lock-on, run | Implemented |
+| Half Punch-style ragdoll knockdowns (ball-socket limbs, collisions, fling) and hold-a-direction get-up (push-up / sit-up and rise, interruptible) | Implemented, not yet playtested in Roblox |
+| Half Punch-style presentation: castle courtyard arena, gold-framed top buttons, controls panel (H), body-silhouette damage icon, red hit chips that stay on the floor, white knockdown flash | Implemented, not yet playtested in Roblox |
 | Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |

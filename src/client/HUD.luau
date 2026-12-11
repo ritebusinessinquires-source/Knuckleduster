@@ -1,12 +1,15 @@
 --!strict
--- In-fight HUD: balance and stamina, round timer and scores, kill feed with "Copy move",
--- map vote, round results, prompts, slot bar, overhead name/balance tags and hit effects.
+-- In-fight HUD (Half Punch look): gold-framed button bar, round timer and scores, a controls
+-- panel (H), kill feed with "Copy move", map vote, round results, the knockdown / get-up prompt,
+-- a body-silhouette damage icon with balance and stamina, slot bar, overhead name/balance tags
+-- and hit effects (red chips that stay on the floor, a white flash on knockdowns).
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -30,6 +33,50 @@ HUD.OnEditor = function() end
 
 local gui: ScreenGui
 local toastHolder: Frame
+local helpPanel: Frame? = nil
+local flashFrame: Frame? = nil
+
+local GOLD = Color3.fromRGB(226, 182, 88)
+local GOLD_DARK = Color3.fromRGB(150, 104, 36)
+local WOOD = Color3.fromRGB(46, 32, 24)
+local MEDIEVAL = Enum.Font.Fantasy
+
+-- dark plank with a gold frame (Half Punch's top buttons)
+local function goldFrame(g: GuiObject, thickness: number?)
+	g.BackgroundColor3 = WOOD
+	g.BackgroundTransparency = 0.05
+	for _, c in g:GetChildren() do
+		if c:IsA("UIStroke") then
+			c:Destroy()
+		end
+	end
+	local stroke = UI.stroke(GOLD, thickness or 2)
+	UI.new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 226, 140)),
+			ColorSequenceKeypoint.new(0.5, GOLD),
+			ColorSequenceKeypoint.new(1, GOLD_DARK),
+		}),
+		Rotation = 90,
+		Parent = stroke,
+	})
+	stroke.Parent = g
+end
+
+function HUD.ToggleHelp()
+	if helpPanel then
+		helpPanel.Visible = not helpPanel.Visible
+	end
+end
+
+function HUD.Flash(strength: number)
+	local f = flashFrame
+	if not f then
+		return
+	end
+	f.BackgroundTransparency = 1 - math.clamp(strength, 0, 0.9)
+	TweenService:Create(f, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
+end
 
 function HUD.Toast(text: string, color: Color3?)
 	if not toastHolder then
@@ -215,6 +262,118 @@ local function damageNumber(pos: Vector3, damage: number, color: Color3)
 	Debris:AddItem(a, 0.9)
 end
 
+-- Half Punch hit debris: little red squares fly out of every hit and stay on the floor for a
+-- while (client-side only, capped).
+local CHIP_LIFE = 20
+local CHIP_MAX = 160
+local chipFolder: Folder? = nil
+local chips: { BasePart } = {}
+local chipRng = Random.new()
+
+local function chipBurst(pos: Vector3, count: number, speed: number)
+	local folder = chipFolder
+	if not folder then
+		local f = Instance.new("Folder")
+		f.Name = "KD_Chips"
+		f.Parent = Workspace
+		chipFolder = f
+		folder = f
+	end
+	for _ = 1, count do
+		local size = chipRng:NextNumber(0.22, 0.42)
+		local c = Instance.new("Part")
+		c.Name = "Chip"
+		c.Size = Vector3.new(size, 0.1, size)
+		c.Color = Color3.fromRGB(chipRng:NextInteger(150, 205), 18, 22)
+		c.Material = Enum.Material.SmoothPlastic
+		c.CanQuery = false
+		c.CanTouch = false
+		c.CastShadow = false
+		c.CollisionGroup = "KD_Chip"
+		c.CFrame = CFrame.new(pos) * CFrame.Angles(chipRng:NextNumber(0, 6.3), chipRng:NextNumber(0, 6.3), 0)
+		local dir = chipRng:NextUnitVector()
+		c.AssemblyLinearVelocity = Vector3.new(dir.X, math.abs(dir.Y) + 0.4, dir.Z) * speed * chipRng:NextNumber(0.5, 1)
+		c.AssemblyAngularVelocity = chipRng:NextUnitVector() * 12
+		c.Parent = folder
+		table.insert(chips, c)
+		-- settle, then freeze (no physics cost while it lies there), then fade out
+		task.delay(2.5, function()
+			if c.Parent then
+				c.Anchored = true
+			end
+		end)
+		task.delay(CHIP_LIFE, function()
+			if c.Parent then
+				TweenService:Create(c, TweenInfo.new(1), { Transparency = 1 }):Play()
+				Debris:AddItem(c, 1.1)
+			end
+		end)
+	end
+	while #chips > CHIP_MAX do
+		local old = table.remove(chips, 1)
+		if old then
+			old:Destroy()
+		end
+	end
+	for i = #chips, 1, -1 do
+		if not chips[i].Parent then
+			table.remove(chips, i)
+		end
+	end
+end
+
+-- Body-silhouette damage icon (bottom-left): tinted by balance, the part you were hit on flashes.
+type Silhouette = { frame: Frame, parts: { [string]: Frame } }
+local silhouette: Silhouette? = nil
+
+local SIL_PARTS = {
+	-- name, x, y, w, h (pixels in a 44 x 66 box)
+	{ "Head", 15, 0, 14, 13 },
+	{ "Torso", 11, 14, 22, 22 },
+	{ "LeftArm", 0, 14, 10, 22 },
+	{ "RightArm", 34, 14, 10, 22 },
+	{ "LeftLeg", 11, 37, 10, 29 },
+	{ "RightLeg", 23, 37, 10, 29 },
+}
+
+local function silhouettePart(partName: string): string
+	if partName == "Head" then
+		return "Head"
+	elseif string.find(partName, "Torso") or partName == "HumanoidRootPart" then
+		return "Torso"
+	end
+	local side = if string.sub(partName, 1, 4) == "Left" then "Left" else "Right"
+	if string.find(partName, "Arm") or string.find(partName, "Hand") then
+		return side .. "Arm"
+	end
+	return side .. "Leg"
+end
+
+local function flashSilhouette(pos: Vector3)
+	local sil = silhouette
+	local char = player.Character
+	if not sil or not char then
+		return
+	end
+	local best, bestDist = nil :: BasePart?, 2.5
+	for _, c in char:GetChildren() do
+		if c:IsA("BasePart") and c.Name ~= "HumanoidRootPart" then
+			local d = (c.Position - pos).Magnitude
+			if d < bestDist then
+				best, bestDist = c, d
+			end
+		end
+	end
+	if not best then
+		return
+	end
+	local f = sil.parts[silhouettePart(best.Name)]
+	if f then
+		f.BackgroundColor3 = Color3.new(1, 1, 1)
+		f:SetAttribute("FlashUntil", os.clock() + 0.25)
+	end
+end
+
 -- Build -----------------------------------------------------------------------------------
 
 function HUD.Start()
@@ -226,33 +385,69 @@ function HUD.Start()
 		Parent = player:WaitForChild("PlayerGui"),
 	})
 
-	-- bottom-left: balance / stamina / style
+	-- bottom-left: body silhouette, then balance / stamina / style
+	local silFrame = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 18, 1, -20),
+		Size = UDim2.fromOffset(44, 66),
+		Parent = gui,
+	})
+	local silParts: { [string]: Frame } = {}
+	for _, sp in SIL_PARTS do
+		silParts[sp[1]] = UI.new("Frame", {
+			BackgroundColor3 = T.Good,
+			BackgroundTransparency = 0.15,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(sp[2], sp[3]),
+			Size = UDim2.fromOffset(sp[4], sp[5]),
+			Parent = silFrame,
+		}, { UI.corner(2), UI.stroke(Color3.new(0, 0, 0), 1, 0.4) })
+	end
+	silhouette = { frame = silFrame, parts = silParts }
+
 	local stats = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 18, 1, -18),
-		Size = UDim2.fromOffset(280, 70),
+		Position = UDim2.new(0, 74, 1, -18),
+		Size = UDim2.fromOffset(260, 70),
 		Parent = gui,
 	})
 	local styleLabel = UI.label("BRAWLER", { Font = T.Title, TextSize = 18, TextColor3 = T.Accent, Parent = stats })
 	local balFill, balText = bar(stats, 24, T.Accent, "Balance")
 	local stamFill, stamText = bar(stats, 46, Color3.fromRGB(150, 215, 90), "Stamina")
 
-	-- top-left buttons
+	-- top centre: gold-framed button bar (Half Punch style)
 	local buttons = UI.new("Frame", {
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(18, 12),
-		Size = UDim2.fromOffset(400, 36),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 8),
+		Size = UDim2.fromOffset(520, 38),
 		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Horizontal, 8) })
-	local menuBtn = UI.button("Menu [M]", { Size = UDim2.fromOffset(104, 34), Parent = buttons }, function()
+	}, { UI.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center) })
+	local function topButton(text: string, width: number, order: number): TextButton
+		local b = UI.button(text, {
+			Size = UDim2.fromOffset(width, 34),
+			Font = MEDIEVAL,
+			TextSize = 18,
+			TextColor3 = Color3.fromRGB(255, 240, 210),
+			TextStrokeTransparency = 0.5,
+			LayoutOrder = order,
+			Parent = buttons,
+		})
+		goldFrame(b)
+		return b
+	end
+	topButton("Menu [M]", 110, 1).Activated:Connect(function()
 		HUD.OnMenu()
 	end)
-	UI.accent(menuBtn)
-	UI.button("Move Editor", { Size = UDim2.fromOffset(140, 34), Parent = buttons }, function()
+	topButton("Move Editor", 140, 2).Activated:Connect(function()
 		HUD.OnEditor()
 	end)
-	local trainBtn = UI.button("Training", { Size = UDim2.fromOffset(110, 34), Parent = buttons })
+	local trainBtn = topButton("Training", 140, 3)
+	topButton("Controls [H]", 140, 4).Activated:Connect(function()
+		HUD.ToggleHelp()
+	end)
 	trainBtn.Activated:Connect(function()
 		Remotes.Event("Training"):FireServer(player:GetAttribute("InTraining") ~= true)
 	end)
@@ -265,10 +460,13 @@ function HUD.Start()
 	-- top centre: round
 	local roundPanel = UI.panel({
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 10),
+		Position = UDim2.new(0.5, 0, 0, 52),
 		Size = UDim2.fromOffset(330, 62),
+		BackgroundTransparency = 0.25,
 		Parent = gui,
 	})
+	goldFrame(roundPanel, 1)
+	roundPanel.BackgroundTransparency = 0.25
 	local roundTitle = UI.label("", {
 		Size = UDim2.new(1, 0, 0, 26),
 		Position = UDim2.fromOffset(0, 6),
@@ -299,11 +497,74 @@ function HUD.Start()
 
 	local feed = UI.new("Frame", {
 		BackgroundTransparency = 1,
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -14, 0, 250),
+		Position = UDim2.fromOffset(14, 12),
 		Size = UDim2.fromOffset(330, 260),
 		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Vertical, 4, Enum.HorizontalAlignment.Right) })
+	}, { UI.list(Enum.FillDirection.Vertical, 4, Enum.HorizontalAlignment.Left) })
+
+	-- right: controls panel (H hides it), like Half Punch's
+	local help = UI.new("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -14, 0.55, 0),
+		Size = UDim2.fromOffset(300, 40),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Color3.fromRGB(14, 12, 12),
+		BackgroundTransparency = 0.4,
+		BorderSizePixel = 0,
+		Parent = gui,
+	}, { UI.corner(8), UI.pad(10), UI.list(Enum.FillDirection.Vertical, 3) })
+	helpPanel = help
+	UI.label("KNUCKLEDUST — bare-knuckle fighting", { Font = MEDIEVAL, TextSize = 17, TextColor3 = GOLD, LayoutOrder = 0, Parent = help })
+	UI.label("(controls)", { TextSize = 12, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 1, Parent = help })
+	local helpRows = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 10), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = help }, {
+		UI.list(Enum.FillDirection.Vertical, 2),
+	})
+	local PC_HELP = {
+		"Hold LMB / RMB — raise left / right fist",
+		"Move the mouse — swing the raised fist",
+		"Double-click LMB / RMB — jab",
+		"LMB + RMB — high guard",
+		"Alt + mouse — straight punch",
+		"E R T C — class moves · Q kick",
+		"F guard · G grab · Space dodge",
+		"Shift run · Z lock-on · B taunt",
+		"On the ground: hold a direction to get up",
+		"M menu · H hide this panel",
+	}
+	local PAD_HELP = {
+		"Left stick move / Right stick look",
+		"RT / LT — right / left hand jab",
+		"X Y ◀ ▶ — class moves · B kick",
+		"L1 guard · R1 grab · A dodge",
+		"L3 run · R3 lock-on",
+		"On the ground: hold a direction to get up",
+		"Select — menu",
+	}
+	local shownPad: boolean? = nil
+	local function refreshHelp()
+		local pad = UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled
+		if pad == shownPad then
+			return
+		end
+		shownPad = pad
+		UI.clear(helpRows, true)
+		for i, line in (if pad then PAD_HELP else PC_HELP) do
+			UI.label(line, { TextSize = 13, Size = UDim2.new(1, 0, 0, 16), TextColor3 = T.Text, LayoutOrder = i, Parent = helpRows })
+		end
+	end
+	refreshHelp()
+	UserInputService.LastInputTypeChanged:Connect(refreshHelp)
+
+	-- white flash (knockdowns)
+	flashFrame = UI.new("Frame", {
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 50,
+		Active = false,
+		Parent = gui,
+	})
 
 	-- centre prompts and toasts
 	local prompt = UI.label("", {
@@ -317,10 +578,21 @@ function HUD.Start()
 		TextStrokeTransparency = 0.3,
 		Parent = gui,
 	})
+	local riseBack = UI.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.62, 24),
+		Size = UDim2.fromOffset(220, 8),
+		BackgroundColor3 = T.Bg,
+		BackgroundTransparency = 0.3,
+		BorderSizePixel = 0,
+		Visible = false,
+		Parent = gui,
+	}, { UI.corner(4) })
+	local riseFill = UI.new("Frame", { BackgroundColor3 = GOLD, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = riseBack }, { UI.corner(4) })
 	toastHolder = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 84),
+		Position = UDim2.new(0.5, 0, 0, 122),
 		Size = UDim2.fromOffset(600, 180),
 		Parent = gui,
 	}, { UI.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Center) })
@@ -424,7 +696,7 @@ function HUD.Start()
 	-- vote / results panel
 	local votePanel = UI.panel({
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 84),
+		Position = UDim2.new(0.5, 0, 0, 122),
 		Size = UDim2.fromOffset(420, 120),
 		Visible = false,
 		Parent = gui,
@@ -438,8 +710,9 @@ function HUD.Start()
 	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) })
 	local voteButtons: { [string]: TextButton } = {}
 	local myVote: string? = nil
+	local VOTE_LABEL = { Pit = "Courtyard", Rooftop = "Rooftop", Bar = "Bar" }
 	for _, name in { "Pit", "Rooftop", "Bar" } do
-		local b = UI.button(name, { Size = UDim2.fromOffset(124, 60), TextSize = 16, Parent = voteRow })
+		local b = UI.button(VOTE_LABEL[name], { Size = UDim2.fromOffset(124, 60), TextSize = 16, Parent = voteRow })
 		b.Activated:Connect(function()
 			myVote = name
 			Remotes.Event("VoteMap"):FireServer(name)
@@ -448,7 +721,7 @@ function HUD.Start()
 	end
 	local resultsPanel = UI.panel({
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 212),
+		Position = UDim2.new(0.5, 0, 0, 250),
 		Size = UDim2.fromOffset(420, 40),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		Visible = false,
@@ -487,7 +760,7 @@ function HUD.Start()
 			votePanel.Visible = true
 			for name, b in voteButtons do
 				local n = s.votes and s.votes[name] or 0
-				b.Text = `{name}\n{n} vote{if n == 1 then "" else "s"}`
+				b.Text = `{VOTE_LABEL[name]}\n{n} vote{if n == 1 then "" else "s"}`
 				b.BackgroundColor3 = if myVote == name then T.Accent else T.Panel2
 				b.TextColor3 = if myVote == name then T.Bg else T.Text
 			end
@@ -590,12 +863,21 @@ function HUD.Start()
 		end
 		if kind == "Hit" then
 			local c = if typeof(color) == "Color3" then color else T.Accent2
-			burst(pos, c, math.clamp((damage or 5) / 25, 0.3, 1.2))
-			if type(damage) == "number" and damage >= 1 then
-				damageNumber(pos, damage, c)
+			local dmg = if type(damage) == "number" then damage else 5
+			burst(pos, c, math.clamp(dmg / 25, 0.3, 1.2))
+			chipBurst(pos, math.clamp(math.floor(dmg / 4), 2, 9), 10 + dmg * 0.4)
+			flashSilhouette(pos)
+			if dmg >= 1 then
+				damageNumber(pos, dmg, c)
 			end
-		elseif kind == "Knockdown" then
+		elseif kind == "Knockdown" or kind == "DummyDown" then
 			burst(pos, Color3.fromRGB(230, 210, 170), 1.4)
+			chipBurst(pos, 12, 18)
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			local dist = if root and root:IsA("BasePart") then (root.Position - pos).Magnitude else math.huge
+			if kind == "Knockdown" and dist < 25 and dist > 2.5 then
+				HUD.Flash(0.3) -- someone went down next to you
+			end
 		elseif kind == "Fall" then
 			burst(pos, Color3.fromRGB(200, 180, 150), 1)
 			if type(damage) == "number" and damage >= 1 then
@@ -604,6 +886,7 @@ function HUD.Start()
 		end
 	end)
 
+	local wasDowned = false
 	RunService.RenderStepped:Connect(function()
 		local char = player.Character
 		if not char then
@@ -617,10 +900,35 @@ function HUD.Start()
 		stamText.Text = if stam < Config.LowStaminaThreshold then "Stamina — exhausted!" else `Stamina {math.floor(stam)}`
 		local styleId = (char:GetAttribute("Style") or Styles.Default) :: string
 		styleLabel.Text = string.upper(styleId) .. (if char:GetAttribute("Guarding") then "  ·  GUARD" else "")
+		-- silhouette: green -> amber -> red with balance; white where you were just hit
+		local frac = math.clamp(bal / Config.MaxBalance, 0, 1)
+		local tint = if frac > 0.6 then T.Good elseif frac > 0.3 then T.Accent2 else T.Bad
+		local downedNow = char:GetAttribute("Downed") == true
+		if downedNow then
+			tint = Color3.fromRGB(120, 110, 105)
+		end
+		local now = os.clock()
+		for _, f in silParts do
+			local untilT = f:GetAttribute("FlashUntil")
+			if not (type(untilT) == "number" and now < untilT) then
+				f.BackgroundColor3 = tint
+			end
+		end
+		if downedNow and not wasDowned then
+			HUD.Flash(0.8) -- your own knockdown: the screen whites out
+		end
+		wasDowned = downedNow
+		local riseT = char:GetAttribute("GetUpT")
+		local rising = downedNow and type(riseT) == "number" and riseT > 0
+		riseBack.Visible = rising
+		if rising then
+			local p = math.clamp((Workspace:GetServerTimeNow() - (riseT :: number)) / Config.GetUpDuration, 0, 1)
+			riseFill.Size = UDim2.fromScale(p, 1)
+		end
 		if char:GetAttribute("Grabbed") then
 			prompt.Text = "GRABBED! Mash X / tap attack to break free"
-		elseif char:GetAttribute("Downed") then
-			prompt.Text = if char:GetAttribute("CanGetUp") then "DOWN — hold W A S D to get up" else "KNOCKED DOWN"
+		elseif downedNow then
+			prompt.Text = if rising then "Getting up…" elseif char:GetAttribute("CanGetUp") then "DOWN — hold a direction" else "DOWN"
 		elseif char:GetAttribute("Grabbing") then
 			prompt.Text = "Attack to throw!"
 		else

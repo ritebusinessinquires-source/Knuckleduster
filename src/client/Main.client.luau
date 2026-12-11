@@ -54,6 +54,7 @@ local function toggleEditor()
 end
 
 InputController.OnMenu = toggleMenu
+InputController.OnHelp = HUD.ToggleHelp
 HUD.OnMenu = toggleMenu
 HUD.OnEditor = toggleEditor
 Menu.OnEditMove = openEditor
@@ -76,5 +77,5 @@ TextChatService.OnIncomingMessage = function(message: TextChatMessage)
 end
 
 task.delay(3, function()
-	HUD.Toast("Hold LMB / RMB to raise a fist, move the mouse to swing it · both = guard · double-click = jab · E R T C moves · Shift run · Z lock-on · M menu", Color3.fromRGB(255, 196, 92))
+	HUD.Toast("Hold LMB / RMB to raise a fist and swing it with the mouse · knocked down? hold a direction to get up · H controls", Color3.fromRGB(255, 196, 92))
 end)

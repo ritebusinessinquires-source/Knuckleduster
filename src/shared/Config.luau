@@ -18,6 +18,11 @@ Config.GetUpInvulnerability = 0.9 -- seconds after standing; stops endless juggl
 Config.MaxDownTime = 6
 Config.GroundHitDelay = 0.45 -- each ground hit pushes the get-up back this much
 Config.GroundHitBalanceDrain = 12 -- balance removed from the get-up pool per ground hit
+-- Half Punch-style knockdowns: the body ragdolls, then you hold a direction to get up
+Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get hit and you drop again
+Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
+Config.KnockdownFling = 1.6 -- knockback multiplier on the hit that knocks you down
+Config.KnockdownLift = 14 -- extra upward studs/s on that hit
 
 -- Damage --------------------------------------------------------------------
 Config.DamageScale = 0.3 -- damage = contact speed * part multiplier * scale
@@ -38,7 +43,7 @@ Config.TurnRateAttack = 120
 Config.TurnEase = 7 -- turn speed per degree still to go (eases in near the end)
 Config.RunSpeedMult = 1.45 -- Shift
 Config.RunStamina = 9 -- per second while running
-Config.AutoGetUp = 4 -- seconds after you could have got up before you're stood up anyway
+Config.AutoGetUp = 6 -- seconds after you could have got up before the get-up starts on its own
 Config.MaxHitDamage = 38
 Config.PartMultipliers = {
 	Head = 1.6,

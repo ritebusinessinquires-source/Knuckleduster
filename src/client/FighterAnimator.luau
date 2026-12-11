@@ -1,8 +1,8 @@
 --!strict
 -- Animates every fighter except your own (other players, bots, dummies). Joint transforms
 -- don't replicate, so each client poses everyone from replicated state: Style, Guarding,
--- Downed, root velocity, held-hand aims (KD_AimLeft / KD_AimRight) and the current move
--- (KD_Move / KD_MoveT set by the server).
+-- Downed / GetUpT (limp ragdolls aren't posed; get-ups are), root velocity, held-hand aims
+-- (KD_AimLeft / KD_AimRight) and the current move (KD_Move / KD_MoveT set by the server).
 
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
@@ -16,6 +16,7 @@ local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveCodec = require(Shared.MoveCodec)
 local MoveRunner = require(Shared.MoveRunner)
+local Ragdoll = require(Shared.Ragdoll)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
@@ -88,7 +89,16 @@ local function step(dt: number)
 			continue
 		end
 		local state = entry.state
-		state.downed = model:GetAttribute("Downed") == true
+		local change = FighterPoser.SyncDown(state, model, serverNow)
+		if change == "limp" then
+			Ragdoll.Engage(model) -- (the server's switch replicates too; this is just sooner)
+		elseif change == "released" then
+			Ragdoll.Release(model, nil)
+			entry.driver:Seed(if state.getUp then FighterPoser.LyingRoot(state.body, state.getUpFace) else nil)
+		end
+		if state.limp then
+			continue -- a ragdoll: its limbs come from the physics owner
+		end
 		state.style = styleFor(model)
 		state.guarding = model:GetAttribute("Guarding") == true
 		local v = root.AssemblyLinearVelocity
@@ -119,7 +129,7 @@ local function step(dt: number)
 			state.hands = nil
 		end
 		local pose, strength, _, body = FighterPoser.Compute(state, dt)
-		entry.driver:SetStrength(math.max(0.5, strength * state.style.stats.jointStrength))
+		entry.driver:SetStrength(if state.getUp then 2 else math.max(0.5, strength * state.style.stats.jointStrength))
 		entry.driver:SetPose(pose, body)
 	end
 	-- keep the decode cache small

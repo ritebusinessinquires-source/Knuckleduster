@@ -1,13 +1,15 @@
 --!strict
 -- Procedural rig driver. Fighters are built by Body.luau with our own Motor6Ds; every joint
 -- is animated by writing Motor6D.Transform each frame (stance, walk cycle, moves, held hands,
--- knockdown falls and get-ups). There is no physics ragdoll.
+-- get-ups). Knocked-down fighters are physics ragdolls instead (Ragdoll.luau): nothing is
+-- posed while limp, and Seed() picks the animation up from where the limbs came to rest.
 --
 -- Transforms don't replicate, so every machine poses the fighters it sees: your client poses
 -- you, each client poses everyone else from replicated attributes (FighterAnimator), and the
 -- server poses its own copies so hit validation sees the same limbs.
 
 local JointLimits = require(script.Parent.JointLimits)
+local Ragdoll = require(script.Parent.Ragdoll)
 local Types = require(script.Parent.Types)
 
 type Pose = Types.Pose
@@ -33,8 +35,10 @@ export type Driver = {
 	joints: { [string]: Joint },
 	rootJoint: Motor6D?,
 	strength: number,
+	rootCurrent: CFrame, -- smoothed body transform (Root joint)
 	info: BodyInfo, -- measurements for FighterPoser (lying depth, shoulders, arm lengths)
 	SetPose: (self: Driver, pose: Pose, body: CFrame?) -> (),
+	Seed: (self: Driver, root: CFrame?) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
 	PartSpeed: (self: Driver, part: BasePart) -> number,
@@ -86,6 +90,7 @@ function Rig.Build(character: Model)
 		warn(`[Knuckledust] only {found}/{#JointLimits.Joints} posable joints on`, character:GetFullName())
 	end
 	character:SetAttribute("KD_Joints", found)
+	Ragdoll.Setup(character) -- physics joints for knockdowns (disabled until then)
 	character:SetAttribute("KD_Rig", true)
 end
 
@@ -168,6 +173,7 @@ local function makeDriver(character: Model, humanoid: Humanoid): Driver
 		joints = getJoints(character),
 		rootJoint = childMotor(character, "LowerTorso", "Root"),
 		strength = 1,
+		rootCurrent = CFrame.identity,
 		info = Rig.Measure(character, humanoid),
 	} :: any
 
@@ -188,10 +194,27 @@ local function makeDriver(character: Model, humanoid: Humanoid): Driver
 			local a = j.current
 			j.motor.Transform = CFrame.fromEulerAnglesXYZ(math.rad(a.X), math.rad(a.Y), math.rad(a.Z))
 		end
+		self.rootCurrent = self.rootCurrent:Lerp(body or CFrame.identity, alpha)
 		local rj = self.rootJoint
 		if rj then
-			rj.Transform = body or CFrame.identity
+			rj.Transform = self.rootCurrent
 		end
+	end
+
+	-- Starts every joint from its Motor6D's current Transform (Ragdoll.Release leaves the
+	-- ragdoll's pose there). The body starts from the Root joint's Transform when the machine
+	-- that stood the root up set one, else from `root` (e.g. the lying pose).
+	function driver.Seed(self: Driver, root: CFrame?)
+		for _, j in self.joints do
+			local rx, ry, rz = j.motor.Transform:ToEulerAnglesXYZ()
+			local v = Vector3.new(math.deg(rx), math.deg(ry), math.deg(rz))
+			if v == v then
+				j.current = v
+			end
+		end
+		local rj = self.rootJoint
+		local placed = if rj and rj.Transform ~= CFrame.identity then rj.Transform else nil
+		self.rootCurrent = placed or root or CFrame.identity
 	end
 
 	-- 1 = normal; lower = limbs lag behind their targets (tired, just got hit)

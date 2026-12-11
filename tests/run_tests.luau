@@ -139,5 +139,49 @@ do
 	print("arm IK ok")
 end
 
+-- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose
+do
+	local FighterPoser = shim.require("FighterPoser")
+	local Styles2 = shim.require("Styles")
+	local style = Styles2.ById[Styles2.Default]
+	for _, face in { -1, 1 } do
+		local state = FighterPoser.NewState(style)
+		state.downed = true
+		state.getUpFace = face
+		for i = 0, 20 do
+			state.getUp = i / 20
+			local pose = FighterPoser.Compute(state, 0)
+			for joint, v in pose do
+				if v.X ~= v.X or v.Y ~= v.Y or v.Z ~= v.Z then
+					print("get-up NaN", face, i, joint)
+					failures += 1
+				elseif JointLimits.IsJoint(joint) then
+					local c = JointLimits.Clamp(joint, v)
+					if (c - v).Magnitude > 0.5 then
+						print("get-up pose outside joint limits", face, i / 20, joint, tostring(v))
+						failures += 1
+					end
+				elseif math.abs(v.X) > 70 or math.abs(v.Y) > 70 or math.abs(v.Z) > 70 then
+					print("get-up torso/neck beyond 70 degrees", face, i / 20, joint, tostring(v))
+					failures += 1
+				end
+			end
+		end
+		state.getUp = 1
+		local last = FighterPoser.Compute(state, 0)
+		state.getUp = nil
+		state.downed = false
+		local standing = FighterPoser.Compute(state, 0)
+		for joint, v in standing do
+			local l = last[joint]
+			if not l or (l - v).Magnitude > 0.01 then
+				print("get-up doesn't end standing", face, joint)
+				failures += 1
+			end
+		end
+	end
+	print("get-up ok")
+end
+
 if failures > 0 then error(failures .. " failures") end
 print("ALL TESTS PASSED")

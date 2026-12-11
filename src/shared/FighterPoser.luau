@@ -1,9 +1,12 @@
 --!strict
 -- Procedural animation for every fighter, computed the same way on every machine: style stance
 -- or guard, idle breathing, a walk cycle with arm swing, torso twist that follows the punching
--- arm, mouse-held hands, the current move layered on top, and knockdown falls / get-ups.
+-- arm, mouse-held hands, the current move layered on top, and the Half Punch-style get-up
+-- (push up off the floor, then rise). Knocked-down bodies themselves are physics ragdolls
+-- (Ragdoll.luau) and aren't posed at all while limp.
 -- Returns joint angles for the driver (Rig.luau) plus the body transform (Root joint).
 
+local Config = require(script.Parent.Config)
 local MoveRunner = require(script.Parent.MoveRunner)
 local Styles = require(script.Parent.Styles)
 local Types = require(script.Parent.Types)
@@ -25,7 +28,9 @@ export type State = {
 	breath: number, -- idle phase (radians)
 	hands: { [string]: Vector3 }?, -- held hands: "Left"/"Right" -> fist target in root space
 	downed: boolean,
-	down: number, -- 0 standing .. 1 lying (animated)
+	limp: boolean, -- ragdolled: don't pose
+	getUp: number?, -- 0..1 through the get-up, nil when not getting up
+	getUpFace: number, -- -1 rising from face down, 1 from face up
 	body: BodyInfo, -- the rig's measurements (Rig.Driver)
 	turnLead: number, -- degrees the upper body leads a turn (local player only)
 	turnSpeed: number, -- degrees/s the body is turning (feet shuffle)
@@ -49,29 +54,162 @@ function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 		phase = 0,
 		breath = math.random() * 6,
 		downed = false,
-		down = 0,
+		limp = false,
+		getUp = nil,
+		getUpFace = 1,
 		body = body or FighterPoser.DefaultBody,
 		turnLead = 0,
 		turnSpeed = 0,
 	}
 end
 
-local FALL_TIME = 0.32
-local GETUP_TIME = 0.5
--- lying on the back: torso rotated so it faces up, dropped (body.lieDrop) to the floor
-local LIE_TURN = CFrame.Angles(math.rad(90), 0, 0)
-local LYING_POSE: Pose = {
-	RightShoulder = Vector3.new(10, 0, 70),
-	RightElbow = Vector3.new(30, 0, 0),
-	LeftShoulder = Vector3.new(10, 0, -70),
-	LeftElbow = Vector3.new(30, 0, 0),
-	RightHip = Vector3.new(8, 0, 12),
-	RightKnee = Vector3.new(-25, 0, 0),
-	LeftHip = Vector3.new(8, 0, -12),
-	LeftKnee = Vector3.new(-10, 0, 0),
-	Waist = Vector3.zero,
-	Neck = Vector3.new(-15, 0, 0), -- head tipped forward, off the floor
+-- Get-up keyframes (Half Punch): `drop` is how far the pelvis sits below standing height, as a
+-- fraction of body.lieDrop (1 = lying on the floor); `pitch` turns the whole body about the
+-- pelvis (-90 face down with the head forward, 90 face up with the head back). The last key
+-- blends into the normal standing pose at 1.
+type Key = { t: number, drop: number, pitch: number, pose: Pose }
+
+local FACE_DOWN: { Key } = {
+	{ -- flat on the floor, hands by the shoulders
+		t = 0,
+		drop = 1,
+		pitch = -90,
+		pose = {
+			RightShoulder = Vector3.new(35, 0, 40),
+			LeftShoulder = Vector3.new(35, 0, -40),
+			RightElbow = Vector3.new(80, 0, 0),
+			LeftElbow = Vector3.new(80, 0, 0),
+			RightHip = Vector3.zero,
+			LeftHip = Vector3.zero,
+			RightKnee = Vector3.new(-5, 0, 0),
+			LeftKnee = Vector3.new(-5, 0, 0),
+			Waist = Vector3.zero,
+			Neck = Vector3.new(25, 0, 0),
+		},
+	},
+	{ -- push-up: chest off the floor on straight arms, legs still flat
+		t = 0.45,
+		drop = 0.97,
+		pitch = -90,
+		pose = {
+			RightShoulder = Vector3.new(25, 0, 12),
+			LeftShoulder = Vector3.new(25, 0, -12),
+			RightElbow = Vector3.new(5, 0, 0),
+			LeftElbow = Vector3.new(5, 0, 0),
+			RightHip = Vector3.zero,
+			LeftHip = Vector3.zero,
+			RightKnee = Vector3.zero,
+			LeftKnee = Vector3.zero,
+			Waist = Vector3.new(65, 0, 0),
+			Neck = Vector3.new(20, 0, 0),
+		},
+	},
+	{ -- swing the legs under and come up into a crouch
+		t = 0.75,
+		drop = 0.5,
+		pitch = -35,
+		pose = {
+			RightShoulder = Vector3.new(30, 0, 15),
+			LeftShoulder = Vector3.new(30, 0, -15),
+			RightElbow = Vector3.new(30, 0, 0),
+			LeftElbow = Vector3.new(30, 0, 0),
+			RightHip = Vector3.new(100, 0, 8),
+			LeftHip = Vector3.new(100, 0, -8),
+			RightKnee = Vector3.new(-110, 0, 0),
+			LeftKnee = Vector3.new(-110, 0, 0),
+			Waist = Vector3.new(15, 0, 0),
+			Neck = Vector3.new(10, 0, 0),
+		},
+	},
 }
+
+local FACE_UP: { Key } = {
+	{ -- flat on the back
+		t = 0,
+		drop = 1,
+		pitch = 90,
+		pose = {
+			RightShoulder = Vector3.new(10, 0, 60),
+			LeftShoulder = Vector3.new(10, 0, -60),
+			RightElbow = Vector3.new(30, 0, 0),
+			LeftElbow = Vector3.new(30, 0, 0),
+			RightHip = Vector3.new(5, 0, 10),
+			LeftHip = Vector3.new(5, 0, -10),
+			RightKnee = Vector3.new(-15, 0, 0),
+			LeftKnee = Vector3.new(-10, 0, 0),
+			Waist = Vector3.zero,
+			Neck = Vector3.new(-20, 0, 0),
+		},
+	},
+	{ -- sit up, hands on the floor beside the hips
+		t = 0.4,
+		drop = 0.97,
+		pitch = 90,
+		pose = {
+			RightShoulder = Vector3.new(-20, 0, 25),
+			LeftShoulder = Vector3.new(-20, 0, -25),
+			RightElbow = Vector3.new(10, 0, 0),
+			LeftElbow = Vector3.new(10, 0, 0),
+			RightHip = Vector3.new(10, 0, 5),
+			LeftHip = Vector3.new(10, 0, -5),
+			RightKnee = Vector3.new(-20, 0, 0),
+			LeftKnee = Vector3.new(-10, 0, 0),
+			Waist = Vector3.new(-65, 0, 0),
+			Neck = Vector3.new(-10, 0, 0),
+		},
+	},
+	{ -- feet under, lean forward into a crouch
+		t = 0.72,
+		drop = 0.55,
+		pitch = 30,
+		pose = {
+			RightShoulder = Vector3.new(60, 0, 15),
+			LeftShoulder = Vector3.new(60, 0, -15),
+			RightElbow = Vector3.new(40, 0, 0),
+			LeftElbow = Vector3.new(40, 0, 0),
+			RightHip = Vector3.new(70, 0, 8),
+			LeftHip = Vector3.new(70, 0, -8),
+			RightKnee = Vector3.new(-120, 0, 0),
+			LeftKnee = Vector3.new(-120, 0, 0),
+			Waist = Vector3.new(-45, 0, 0),
+			Neck = Vector3.new(-10, 0, 0),
+		},
+	},
+}
+
+local function keyRoot(body: BodyInfo, k: Key): CFrame
+	return CFrame.new(0, -body.lieDrop * k.drop, 0) * CFrame.Angles(math.rad(k.pitch), 0, 0)
+end
+
+-- The body transform a get-up starts from (lying flat, face down or up).
+function FighterPoser.LyingRoot(body: BodyInfo, face: number): CFrame
+	return keyRoot(body, if face < 0 then FACE_DOWN[1] else FACE_UP[1])
+end
+
+-- Reads a fighter's knockdown attributes (Downed, GetUpT, GetUpFace) into the state. Returns
+-- "limp" on the frame the body goes limp, "released" on the frame it stops being limp (seed
+-- the driver then), else nil. Don't pose while state.limp.
+function FighterPoser.SyncDown(state: State, model: Model, serverNow: number): string?
+	local downed = model:GetAttribute("Downed") == true
+	local t0 = model:GetAttribute("GetUpT")
+	local rising = downed and type(t0) == "number" and t0 > 0
+	local limp = downed and not rising
+	state.downed = downed
+	if rising then
+		state.getUp = math.clamp((serverNow - (t0 :: number)) / Config.GetUpDuration, 0, 1)
+		state.getUpFace = if model:GetAttribute("GetUpFace") == -1 then -1 else 1
+	else
+		state.getUp = nil
+	end
+	local was = state.limp
+	state.limp = limp
+	if limp and not was then
+		return "limp"
+	elseif was and not limp then
+		return "released"
+	end
+	return nil
+end
 
 -- Two-bone IK: shoulder/elbow angles that put the centre of `hand` at `point` (root space,
 -- -Z forward, +X right). The elbow is placed with a pole (hanging down, a little out and back),
@@ -141,13 +279,6 @@ end
 
 -- Returns the pose, a stiffness multiplier, whether a move is live, and the body transform.
 function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean, CFrame)
-	-- knockdown blend
-	if state.downed then
-		state.down = math.min(1, state.down + dt / FALL_TIME)
-	else
-		state.down = math.max(0, state.down - dt / GETUP_TIME)
-	end
-
 	local pose: Pose = {}
 	local base = if state.guarding then state.style.guard else state.style.stance
 	for joint, v in base do
@@ -208,13 +339,32 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean,
 	pose.Waist = Vector3.new(waistX, twist, 0)
 	pose.Neck = Vector3.new(-waistX * 0.6, -armTwist * 0.6 + lead * 0.4, 0)
 
-	-- body: walk bob, then the knockdown fall on top
+	-- body: walk bob, then the get-up on top (blending into this standing pose at the end)
 	local body = CFrame.new(0, -math.abs(s) * 0.07 * k + breath * 0.015, 0)
-	if state.down > 0 then
-		local e = smooth(state.down)
-		body = body:Lerp(CFrame.new(0, -state.body.lieDrop, 0) * LIE_TURN, e)
-		for joint, v in LYING_POSE do
-			pose[joint] = (pose[joint] or Vector3.zero):Lerp(v, e)
+	local p = state.getUp
+	if p then
+		local keys = if state.getUpFace < 0 then FACE_DOWN else FACE_UP
+		local a, b = keys[#keys], nil :: Key?
+		for i = 1, #keys - 1 do
+			if p < keys[i + 1].t then
+				a, b = keys[i], keys[i + 1]
+				break
+			end
+		end
+		local fromRoot = keyRoot(state.body, a)
+		if b then
+			local e = smooth((p - a.t) / (b.t - a.t))
+			for joint, v in a.pose do
+				pose[joint] = v:Lerp(b.pose[joint] or v, e)
+			end
+			body = fromRoot:Lerp(keyRoot(state.body, b), e)
+		else
+			-- last key -> standing
+			local e = smooth(math.clamp((p - a.t) / (1 - a.t), 0, 1))
+			for joint, v in a.pose do
+				pose[joint] = v:Lerp(pose[joint] or Vector3.zero, e)
+			end
+			body = fromRoot:Lerp(body, e)
 		end
 		live = false
 	end
