@@ -1,6 +1,6 @@
 --!strict
--- Fighter bodies: a stretched-out R6 figure on R15 joints. Every fighter is built from plain
--- blocks in R6's look (a 2-stud-wide torso, 1-stud-thick arms and legs, sharp edges) made taller
+-- Fighter bodies: a stretched-out R6 figure on R15 joints. Every fighter is built from blocks in
+-- R6's look (a 2-stud-wide torso, 1-stud-thick arms and legs) with rounded edges, made taller
 -- (about 6.4 studs), split at every R15 joint except the wrists and ankles: head, chest, hips,
 -- upper and lower arms (the hand is the end of the forearm), upper and lower legs (the foot is the
 -- end of the shin). Players keep their own avatar's head, face, hats and hair, body colours and
@@ -100,6 +100,55 @@ end
 -- Where the fist is on a forearm (part space).
 function Body.FistOffset(forearm: BasePart): CFrame
 	return CFrame.new(0, -forearm.Size.Y / 2 + Body.FistInset, 0)
+end
+
+-- Rounded blocks -----------------------------------------------------------------------------
+-- Each block wears a rounded-box mesh (SpecialMesh) at its own size; physics still sees the plain
+-- box. The chest is square where it meets the hips (and the hips where they meet the chest), so
+-- the torso reads as one block; every other edge is rounded. The meshes were made by
+-- tools/make_body_meshes.py and uploaded to the game's group: `native` is each mesh's own size.
+
+export type RoundMesh = { id: string, native: Vector3, radius: number, roundTop: boolean, roundBottom: boolean }
+
+Body.RoundMeshes = {
+	UpperTorso = { id = "rbxassetid://82730470536049", native = Vector3.new(2, 1.7, 1), radius = 0.22, roundTop = true, roundBottom = false },
+	LowerTorso = { id = "rbxassetid://131781787257422", native = Vector3.new(2, 0.7, 1), radius = 0.22, roundTop = false, roundBottom = true },
+	Arm = { id = "rbxassetid://71407204395324", native = Vector3.new(1, 1.3, 1), radius = 0.2, roundTop = true, roundBottom = true },
+	Leg = { id = "rbxassetid://106943396377010", native = Vector3.new(0.94, 1.4, 1), radius = 0.2, roundTop = true, roundBottom = true },
+} :: { [string]: RoundMesh }
+
+-- Which rounded mesh a body part (or a hand wrap) wears, if any.
+function Body.RoundMeshFor(p: BasePart): RoundMesh?
+	local n = p.Name
+	if n == "UpperTorso" or n == "LowerTorso" then
+		return Body.RoundMeshes[n]
+	elseif n == "KD_Wrap" or string.find(n, "Arm", 1, true) then
+		return Body.RoundMeshes.Arm
+	elseif string.find(n, "Leg", 1, true) then
+		return Body.RoundMeshes.Leg
+	end
+	return nil
+end
+
+-- Rounds a block's edges (or refits the rounding after a resize). The mesh sits a hair inside
+-- the block's faces so painted clothing never flickers against it.
+function Body.Round(p: BasePart)
+	local info = Body.RoundMeshFor(p)
+	if not info then
+		return
+	end
+	local found = p:FindFirstChild("KD_Round")
+	local mesh: SpecialMesh
+	if found and found:IsA("SpecialMesh") then
+		mesh = found
+	else
+		mesh = Instance.new("SpecialMesh")
+		mesh.Name = "KD_Round"
+		mesh.MeshType = Enum.MeshType.FileMesh
+		mesh.MeshId = info.id
+		mesh.Parent = p
+	end
+	mesh.Scale = (p.Size - Vector3.new(0.01, 0.01, 0.01)) / info.native
 end
 
 -- Options ------------------------------------------------------------------------------------
@@ -300,6 +349,13 @@ function Body.Build(o: Options): Model
 	motor("Waist", lower, upper, v(0, LOWER_TORSO_H / 2, 0), v(0, -UPPER_TORSO_H / 2, 0))
 	motor("Neck", upper, head, v(0, UPPER_TORSO_H / 2, 0), neckC1)
 
+	for name in SIZES do
+		local p = model:FindFirstChild(name)
+		if p and p:IsA("BasePart") then
+			Body.Round(p)
+		end
+	end
+
 	for _, a in BODY_ATTACHMENTS do
 		local p = model:FindFirstChild(a[1])
 		if p then
@@ -355,7 +411,9 @@ end
 -- Clothing -----------------------------------------------------------------------------------
 -- Classic clothing templates (585 x 559) painted onto the blocks the way R6 shows them: each face
 -- of the torso, arms and legs shows its square of the template, split between the two parts of
--- a limb at the joint. Pants go on first, the shirt over them, a T-shirt on the chest last.
+-- a limb at the joint. Pants go on first, the shirt over them, a T-shirt on the chest last. On a
+-- rounded block the picture is fitted inside the face, stopping halfway round each rounded edge
+-- (a flat picture can't bend round the curve; any further out it would stand off it).
 
 local TEMPLATE = Vector2.new(585, 559)
 type Rect = { number } -- x, y, w, h in template pixels
@@ -390,11 +448,36 @@ local SIDE_FACES = { "Front", "Back", "Left", "Right" }
 
 type Layer = { image: string, rects: { [string]: Rect }, sheet: Vector2 }
 
-local function faceGui(p: BasePart, face: string): SurfaceGui
+-- How far in from each edge of a face the picture stops (studs): left, right, top, bottom as the
+-- face is seen, then the face's width and height.
+local function faceInset(p: BasePart, face: string): (number, number, number, number, number, number)
+	local size = p.Size
+	local w, h = size.X, size.Y
+	if face == "Left" or face == "Right" then
+		w = size.Z
+	elseif face == "Top" or face == "Bottom" then
+		h = size.Z
+	end
+	local info = Body.RoundMeshFor(p)
+	if not info then
+		return 0, 0, 0, 0, w, h
+	end
+	local m = info.radius / 2
+	if face == "Top" or face == "Bottom" then
+		local rounded = if face == "Top" then info.roundTop else info.roundBottom
+		local e = if rounded then m else 0
+		return e, e, e, e, w, h
+	end
+	return m, m, if info.roundTop then m else 0, if info.roundBottom then m else 0, w, h
+end
+
+-- The picture area of a face: a frame in the face's SurfaceGui, fitted to its flat part.
+local function faceGui(p: BasePart, face: string): GuiObject
 	local name = `KD_Cloth{face}`
 	local g = p:FindFirstChild(name)
-	if g and g:IsA("SurfaceGui") then
-		return g
+	local area = g and g:FindFirstChild("Area")
+	if g and g:IsA("SurfaceGui") and area and area:IsA("Frame") then
+		return area
 	end
 	local s = Instance.new("SurfaceGui")
 	s.Name = name
@@ -403,12 +486,21 @@ local function faceGui(p: BasePart, face: string): SurfaceGui
 	s.PixelsPerStud = 48
 	s.LightInfluence = 1
 	s.ClipsDescendants = true
+	local l, r, t, b, w, h = faceInset(p, face)
+	local f = Instance.new("Frame")
+	f.Name = "Area"
+	f.BackgroundTransparency = 1
+	f.BorderSizePixel = 0
+	f.ClipsDescendants = true
+	f.Position = UDim2.fromScale(l / w, t / h)
+	f.Size = UDim2.fromScale(1 - (l + r) / w, 1 - (t + b) / h)
+	f.Parent = s
 	s.Parent = p
-	return s
+	return f
 end
 
--- Shows rows v0..v1 (0 = top, 1 = bottom) of a rectangle of an image across the whole face.
-local function crop(g: SurfaceGui, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
+-- Shows rows v0..v1 (0 = top, 1 = bottom) of a rectangle of an image across a face's picture area.
+local function crop(g: GuiObject, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
 	local x, w, h = r[1], r[3], r[4] * (v1 - v0)
 	local top = r[2] + r[4] * v0
 	local img = Instance.new("ImageLabel")
@@ -483,8 +575,8 @@ function Body.Dress(model: Model, clothing: Clothing)
 	end
 end
 
--- Hand wraps (a cosmetic) and the icon dummy's boxing gloves: a band around each fist. `color`
--- nil takes them off.
+-- Hand wraps (a cosmetic) and the icon dummy's boxing gloves: a rounded band around each fist.
+-- `color` nil takes them off.
 function Body.SetWraps(model: Model, color: Color3?, scale: number?)
 	for _, side in { "Left", "Right" } do
 		local arm = child(model, `{side}LowerArm`)
@@ -510,6 +602,7 @@ function Body.SetWraps(model: Model, color: Color3?, scale: number?)
 		band.CanTouch = false
 		band.Massless = true
 		band.CollisionGroup = Body.GhostGroup
+		Body.Round(band) -- (a squashed arm block: a rounded band)
 		local offset = CFrame.new(0, -arm.Size.Y / 2 + band.Size.Y / 2 - 0.02 - (k - 1) * 0.3, 0)
 		band.CFrame = arm.CFrame * offset
 		local w = Instance.new("Weld")
