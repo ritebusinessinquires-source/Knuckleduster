@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 17 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 18 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -24,9 +24,11 @@ Config.FootFriction = 0.9 -- shins: their bottoms are the soles
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
 
 -- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
--- Who may change the physics live for a whole server: in a group-owned game, members at this
--- rank or above (254 = Admin, 255 = Owner by default); in a user-owned game, the owner. Anyone in
--- AdminUserIds too, and everyone in Studio.
+-- Who may change the physics live for a whole server. TuningForEveryone: everybody (fine while the
+-- experience is private; turn it off before it goes public). Otherwise: in a group-owned game,
+-- members at AdminGroupRank or above (254 = Admin, 255 = Owner by default); in a user-owned game,
+-- the owner; anyone in AdminUserIds; everyone in Studio.
+Config.TuningForEveryone = true
 Config.AdminGroupRank = 254
 Config.AdminUserIds = {} :: { number }
 

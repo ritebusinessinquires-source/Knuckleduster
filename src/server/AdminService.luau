@@ -1,6 +1,7 @@
 --!strict
--- Admin physics tuning (the F2 menu, client/AdminPanel): decides who may tune, and applies their
--- changes for the whole server (shared/Tuning). Admins get the player attribute KD_Admin.
+-- Admin physics tuning (the F2 menu, client/AdminPanel): decides who may tune (everyone while
+-- Config.TuningForEveryone is on), and applies their changes for the whole server (shared/Tuning).
+-- Admins get the player attribute KD_Admin.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,7 +19,7 @@ local RateLimiter = require(script.Parent.RateLimiter)
 local AdminService = {}
 
 local function isAdmin(player: Player): boolean
-	if RunService:IsStudio() or table.find(Config.AdminUserIds, player.UserId) then
+	if Config.TuningForEveryone or RunService:IsStudio() or table.find(Config.AdminUserIds, player.UserId) then
 		return true
 	end
 	if game.CreatorType == Enum.CreatorType.User then

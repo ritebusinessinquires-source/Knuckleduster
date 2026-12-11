@@ -24,6 +24,7 @@ end)
 
 require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tuning")).Follow() -- live physics tuning (admins)
 State.Start()
+task.spawn(AdminPanel.Start) -- (on its own: nothing else can hold up or break the tuning menu)
 CameraController.Start()
 FighterController.Start()
 HUD.Start()
@@ -31,7 +32,6 @@ Menu.Start()
 Editor.Start()
 InputController.Start()
 ClassPicker.Start()
-AdminPanel.Start()
 
 local function toggleMenu()
 	if Editor.IsOpen() then

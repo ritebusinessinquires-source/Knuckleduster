@@ -303,11 +303,11 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 - **Moves:** every saved or loaded move runs through the validator; the server never trusts a move sent at fight time, only the stored validated copy.
 - **Physics:** checks for impossible character speed (>140 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge grace windows; repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
 - **Remotes:** typed payload checks, rejected on bad shape, token-bucket rate limits on every remote.
-- **Admin tuning:** only admins (group rank `Config.AdminGroupRank` and up, the owner of a user-owned game, `Config.AdminUserIds`, or anyone in Studio) may change physics values; the server checks it on every change and clamps each value to its slider's range. While any value is tuned away from its default, the physics check only logs (speeds and gravity may legitimately be off).
+- **Admin tuning:** while the experience is private, everyone may tune (`Config.TuningForEveryone`; turn it off before going public). Otherwise only admins (group rank `Config.AdminGroupRank` and up, the owner of a user-owned game, `Config.AdminUserIds`, or anyone in Studio) may change physics values; the server checks it on every change and clamps each value to its slider's range. While any value is tuned away from its default, the physics check only logs (speeds and gravity may legitimately be off).
 
 ### Admin physics tuning (F2)
 
-Admins get a **Tuning [F2]** button and a side panel of sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for about 46 physics values: muscle strength and speed (all, and per region: arms, legs, waist and neck), hit reactions and knockback, ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
+Admins (for now, while the experience is private, everyone: `Config.TuningForEveryone`) get a **Tuning [F2]** button and a side panel of sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for about 46 physics values: muscle strength and speed (all, and per region: arms, legs, waist and neck), hit reactions and knockback, ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
 
 ### Project layout
 
@@ -356,7 +356,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Half Punch-style presentation: castle courtyard arena, gold-framed top buttons, controls panel (H), body-silhouette damage icon, red hit chips that stay on the floor, white knockdown flash | Implemented, not yet playtested in Roblox |
 | Class picker, E R T C hotbar with 34 pose icons, 4 classes × 9–10 moves, guard, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
-| Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes | Implemented (build 17), not yet playtested in Roblox |
+| Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes; open to everyone while private | Implemented (builds 17–18), not yet playtested in Roblox |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
 | Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |
