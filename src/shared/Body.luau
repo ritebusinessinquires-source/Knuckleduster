@@ -1,12 +1,39 @@
 --!strict
--- Builds Knuckledust's fighter body: smooth blocks in human proportions (no avatar meshes, so
--- no ridged hands or legs), laid out like R15 (upper/lower arms and legs, hands, feet) and
--- joined by our own Motor6Ds. Every joint is animated procedurally through Motor6D.Transform.
+-- Fighter bodies. Every fighter is the classic blocky Roblox figure on R15 joints: players keep
+-- their own avatar's clothes, face, hair, hats and colours, but the body parts are forced to the
+-- default blocky R15 body at classic proportions (no body packages, so no ridged hands or legs
+-- and everyone has the same reach).
 --
--- Height 5.4 studs. Legs are half the height, arms reach mid-thigh, the head is ~1/6.5 of the
--- body. Only the HumanoidRootPart collides; every other part is visual (and queryable for hits).
+-- Roblox's Avatar Joint Upgrade gives avatar models AnimationConstraint joints; Motorize swaps
+-- them for our own Motor6Ds so every joint can be animated procedurally through
+-- Motor6D.Transform. Only the HumanoidRootPart collides with the world; every other part is in
+-- the KD_Body collision group (visual, but still found by hit queries that use KD_Hit).
+
+local Players = game:GetService("Players")
 
 local Body = {}
+
+Body.Group = "KD_Body" -- body parts: no collisions with the world or each other
+Body.HitGroup = "KD_Hit" -- spatial queries that must find body parts use this group
+
+-- R15 joints: name, parent part, child part (the Motor6D lives in the child, as on R15)
+Body.Joints = {
+	{ "Root", "HumanoidRootPart", "LowerTorso" },
+	{ "Waist", "LowerTorso", "UpperTorso" },
+	{ "Neck", "UpperTorso", "Head" },
+	{ "RightShoulder", "UpperTorso", "RightUpperArm" },
+	{ "RightElbow", "RightUpperArm", "RightLowerArm" },
+	{ "RightWrist", "RightLowerArm", "RightHand" },
+	{ "LeftShoulder", "UpperTorso", "LeftUpperArm" },
+	{ "LeftElbow", "LeftUpperArm", "LeftLowerArm" },
+	{ "LeftWrist", "LeftLowerArm", "LeftHand" },
+	{ "RightHip", "LowerTorso", "RightUpperLeg" },
+	{ "RightKnee", "RightUpperLeg", "RightLowerLeg" },
+	{ "RightAnkle", "RightLowerLeg", "RightFoot" },
+	{ "LeftHip", "LowerTorso", "LeftUpperLeg" },
+	{ "LeftKnee", "LeftUpperLeg", "LeftLowerLeg" },
+	{ "LeftAnkle", "LeftLowerLeg", "LeftFoot" },
+}
 
 export type Options = {
 	name: string,
@@ -20,20 +47,21 @@ export type Options = {
 	face: string?, -- decal texture for the default head
 }
 
-Body.Height = 5.4
-Body.RootHeight = 3.025 -- HumanoidRootPart centre above the ground when standing
-Body.HipHeight = 2.325
+-- Fallback body built from plain parts (used only if the avatar body can't be created), in the
+-- same classic blocky proportions: 5.2 studs tall, 2-stud torso, 1-stud-thick limbs.
+Body.RootHeight = 3 -- HumanoidRootPart centre above the ground when standing
+Body.HipHeight = 2
 
-local ROOT = Vector3.new(1.4, 1.4, 0.8)
-local LOWER_TORSO = Vector3.new(1.4, 0.65, 0.75)
-local UPPER_TORSO = Vector3.new(1.5, 1.2, 0.78)
-local HEAD = Vector3.new(0.8, 0.85, 0.8)
-local UPPER_ARM = Vector3.new(0.4, 1.1, 0.4)
-local LOWER_ARM = Vector3.new(0.36, 0.95, 0.36)
-local HAND = Vector3.new(0.38, 0.45, 0.38)
-local UPPER_LEG = Vector3.new(0.6, 1.3, 0.6)
-local LOWER_LEG = Vector3.new(0.5, 1.25, 0.5)
-local FOOT = Vector3.new(0.5, 0.25, 0.9)
+local ROOT = Vector3.new(2, 2, 1)
+local LOWER_TORSO = Vector3.new(2, 0.4, 1)
+local UPPER_TORSO = Vector3.new(2, 1.6, 1)
+local HEAD = Vector3.new(1.2, 1.2, 1.2)
+local UPPER_ARM = Vector3.new(1, 0.95, 1)
+local LOWER_ARM = Vector3.new(1, 0.75, 1)
+local HAND = Vector3.new(1, 0.3, 1)
+local UPPER_LEG = Vector3.new(1, 0.95, 1)
+local LOWER_LEG = Vector3.new(1, 0.8, 1)
+local FOOT = Vector3.new(1, 0.25, 1)
 
 local HEAD_ATTACHMENTS = {
 	HatAttachment = function(size: Vector3)
@@ -123,23 +151,24 @@ function Body.Build(o: Options): Model
 	local handColor = o.hands or o.skin
 	for _, side in { "Right", "Left" } do
 		local sx = if side == "Right" then 1 else -1
+		-- arms hang beside the torso, top flush with the shoulders; pivot near the top
 		local ua = part(model, `{side}UpperArm`, UPPER_ARM, o.skin)
 		local la = part(model, `{side}LowerArm`, LOWER_ARM, o.skin)
 		local hand = part(model, `{side}Hand`, handSize, handColor)
-		motor(`{side}Shoulder`, upper, ua, v(0.95 * sx, 0.38, 0), v(0, 0.35, 0))
-		motor(`{side}Elbow`, ua, la, v(0, -0.55, 0), v(0, 0.45, 0))
-		motor(`{side}Wrist`, la, hand, v(0, -0.45, 0), v(0, handSize.Y / 2 - 0.025, 0))
+		motor(`{side}Shoulder`, upper, ua, v(1.5 * sx, 0.45, 0), v(0, 0.125, 0))
+		motor(`{side}Elbow`, ua, la, v(0, -0.475, 0), v(0, 0.375, 0))
+		motor(`{side}Wrist`, la, hand, v(0, -0.375, 0), v(0, handSize.Y / 2, 0))
 
 		local ul = part(model, `{side}UpperLeg`, UPPER_LEG, o.pants)
 		local ll = part(model, `{side}LowerLeg`, LOWER_LEG, o.pants)
 		local foot = part(model, `{side}Foot`, FOOT, o.shoes)
-		motor(`{side}Hip`, lower, ul, v(0.36 * sx, -0.325, 0), v(0, 0.625, 0))
-		motor(`{side}Knee`, ul, ll, v(0, -0.625, 0), v(0, 0.6, 0))
-		motor(`{side}Ankle`, ll, foot, v(0, -0.6, 0), v(0, 0.125, 0.15))
+		motor(`{side}Hip`, lower, ul, v(0.5 * sx, -0.2, 0), v(0, 0.475, 0))
+		motor(`{side}Knee`, ul, ll, v(0, -0.475, 0), v(0, 0.4, 0))
+		motor(`{side}Ankle`, ll, foot, v(0, -0.4, 0), v(0, 0.125, 0))
 	end
-	motor("Root", root, lower, CFrame.identity, CFrame.identity)
-	motor("Waist", lower, upper, v(0, 0.325, 0), v(0, -0.6, 0))
-	motor("Neck", upper, head, v(0, 0.6, 0), v(0, -head.Size.Y / 2, 0))
+	motor("Root", root, lower, v(0, -0.8, 0), CFrame.identity)
+	motor("Waist", lower, upper, v(0, 0.2, 0), v(0, -0.8, 0))
+	motor("Neck", upper, head, v(0, 0.8, 0), v(0, -head.Size.Y / 2, 0))
 
 	-- place every part at its rest position (Motor6Ds would do this once simulated, but
 	-- viewport copies and PivotTo need sensible CFrames straight away)
@@ -171,40 +200,155 @@ function Body.Build(o: Options): Model
 	humanoid.RequiresNeck = false
 	humanoid.BreakJointsOnDeath = false
 	humanoid.Parent = model
+	Body.Prepare(model)
 	return model
 end
 
--- Scales a head (and its accessory attachments) to body proportions. Returns the factor.
-function Body.FitHead(head: BasePart): number
-	local f = HEAD.Y / math.max(0.1, head.Size.Y)
-	head.Size *= f
-	for _, d in head:GetDescendants() do
-		if d:IsA("Attachment") then
-			d.Position *= f
+-- Server only: body parts don't collide with the world or each other (the HumanoidRootPart
+-- does all the colliding), but queries in KD_Hit still find them.
+function Body.SetupCollisionGroups()
+	local PhysicsService = game:GetService("PhysicsService")
+	for _, g in { Body.Group, Body.HitGroup } do
+		if not PhysicsService:IsCollisionGroupRegistered(g) then
+			PhysicsService:RegisterCollisionGroup(g)
 		end
 	end
-	return f
+	PhysicsService:CollisionGroupSetCollidable(Body.Group, "Default", false)
+	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.Group, false)
+	PhysicsService:CollisionGroupSetCollidable(Body.Group, Body.HitGroup, true)
 end
 
--- Scales an accessory by `f` so it still fits a head scaled by the same factor.
-function Body.ScaleAccessory(acc: Accessory, f: number)
-	local handle = acc:FindFirstChild("Handle")
-	if not handle or not handle:IsA("BasePart") then
-		return
-	end
-	handle.Size *= f
-	for _, d in handle:GetDescendants() do
-		if d:IsA("Attachment") then
-			d.Position *= f
-		elseif d:IsA("SpecialMesh") then
-			d.Scale *= f
-			d.Offset *= f
+-- Collision and mass setup shared by every fighter body. The Humanoid forces CanCollide on
+-- the head and torso, so the collision group is what really keeps limbs out of the world.
+function Body.Prepare(model: Model)
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			if d.Name == "HumanoidRootPart" and d.Parent == model then
+				d.Transparency = 1
+				d.CanCollide = true
+				d.Massless = false
+				d.CollisionGroup = "Default"
+				model.PrimaryPart = d
+			else
+				d.CanCollide = false
+				d.CanTouch = false
+				d.Massless = true
+				d.CollisionGroup = Body.Group
+				if d.Parent ~= model then
+					d.CanQuery = false -- accessory handles: never hit targets
+				end
+			end
 		end
 	end
-	handle.CanCollide = false
-	handle.CanTouch = false
-	handle.CanQuery = false
-	handle.Massless = true
+end
+
+-- Replaces the avatar's joints (AnimationConstraints from the Avatar Joint Upgrade, or old
+-- Motor6Ds) with fresh Motor6Ds built from the R15 rig attachments. Returns how many it made.
+function Body.Motorize(model: Model): number
+	local made = 0
+	for _, j in Body.Joints do
+		local name, p0Name, p1Name = j[1], j[2], j[3]
+		local p0 = model:FindFirstChild(p0Name)
+		local p1 = model:FindFirstChild(p1Name)
+		if not (p0 and p0:IsA("BasePart") and p1 and p1:IsA("BasePart")) then
+			continue
+		end
+		local a0 = p0:FindFirstChild(`{name}RigAttachment`)
+		local a1 = p1:FindFirstChild(`{name}RigAttachment`)
+		local c0, c1
+		if a0 and a0:IsA("Attachment") and a1 and a1:IsA("Attachment") then
+			c0, c1 = a0.CFrame, a1.CFrame
+		else
+			-- no rig attachments: keep the offset the parts already have
+			c0, c1 = p0.CFrame:ToObjectSpace(p1.CFrame), CFrame.identity
+		end
+		for _, d in p1:GetChildren() do
+			if d.Name == name and (d:IsA("JointInstance") or d:IsA("Constraint")) then
+				d:Destroy()
+			end
+		end
+		motor(name, p0, p1, c0, c1)
+		made += 1
+	end
+	-- anything left over from the physics joint rig (ball sockets, stray animation constraints)
+	for _, d in model:GetDescendants() do
+		if d:IsA("AnimationConstraint") or d:IsA("BallSocketConstraint") or d:IsA("HingeConstraint") then
+			if not d:FindFirstAncestorOfClass("Accessory") then
+				d:Destroy()
+			end
+		end
+	end
+	return made
+end
+
+-- Forces the classic blocky body on a description: default R15 body parts and head, classic
+-- proportions at standard size. Clothing, face, accessories and colours are kept.
+function Body.Classic(desc: HumanoidDescription)
+	desc.Head = 0
+	desc.Torso = 0
+	desc.LeftArm = 0
+	desc.RightArm = 0
+	desc.LeftLeg = 0
+	desc.RightLeg = 0
+	desc.HeightScale = 1
+	desc.WidthScale = 1
+	desc.DepthScale = 1
+	desc.HeadScale = 1
+	desc.BodyTypeScale = 0
+	desc.ProportionScale = 0
+	-- newer descriptions also keep body parts as BodyPartDescription children
+	for _, c in desc:GetChildren() do
+		if c:IsA("BodyPartDescription") then
+			pcall(function()
+				(c :: any).AssetId = 0
+			end)
+		end
+	end
+end
+
+-- Builds a fighter from a HumanoidDescription (forced to the classic body). Returns nil if
+-- Roblox can't build it right now; callers fall back to Body.Build.
+function Body.FromDescription(desc: HumanoidDescription, name: string): Model?
+	Body.Classic(desc)
+	local ok, result = pcall(function()
+		return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
+	end)
+	if not ok or not result then
+		warn("[Knuckledust] couldn't build avatar body:", result)
+		return nil
+	end
+	local model = result :: Model
+	model.Name = name
+	for _, d in model:GetDescendants() do
+		if d:IsA("BaseScript") or d:IsA("Animator") then
+			d:Destroy() -- Animate would play animation tracks over our transforms
+		end
+	end
+	if Body.Motorize(model) < #Body.Joints then
+		warn("[Knuckledust] avatar body is missing joints; using the block body")
+		model:Destroy()
+		return nil
+	end
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.AutomaticScalingEnabled = false
+		humanoid.RequiresNeck = false
+		humanoid.BreakJointsOnDeath = false
+	end
+	Body.Prepare(model)
+	return model
+end
+
+-- A description with plain body colours and no clothing (bots and the icon dummy).
+function Body.Plain(skin: Color3, top: Color3, pants: Color3): HumanoidDescription
+	local desc = Instance.new("HumanoidDescription")
+	desc.HeadColor = skin
+	desc.LeftArmColor = skin
+	desc.RightArmColor = skin
+	desc.TorsoColor = top
+	desc.LeftLegColor = pants
+	desc.RightLegColor = pants
+	return desc
 end
 
 return Body

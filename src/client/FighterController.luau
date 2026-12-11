@@ -302,6 +302,7 @@ local STRIKERS = {
 
 local overlap = OverlapParams.new()
 overlap.FilterType = Enum.RaycastFilterType.Exclude
+overlap.CollisionGroup = "KD_Hit" -- body parts sit in KD_Body, which only KD_Hit queries see
 
 local function detectHits(cur: Current, live: boolean)
 	local d = driver
@@ -422,7 +423,7 @@ local function onCharacter(model: Model)
 	align.Responsiveness = 40
 	align.Parent = r
 	char, driver, humanoid, root, facing = model, d, h, r, align
-	poser = FighterPoser.NewState(Styles.ById[(model:GetAttribute("Style") or Styles.Default) :: string] or Styles.ById[Styles.Default])
+	poser = FighterPoser.NewState(Styles.ById[(model:GetAttribute("Style") or Styles.Default) :: string] or Styles.ById[Styles.Default], d.lieDrop)
 	model:GetAttributeChangedSignal("Downed"):Connect(function()
 		setDowned(model:GetAttribute("Downed") == true)
 	end)

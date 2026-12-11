@@ -117,6 +117,11 @@ local function buildDummy()
 	if not clone then
 		return
 	end
+	for _, d in clone:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.CollisionGroup = "Default" -- so clicks (raycasts) find the pedestal copy's limbs
+		end
+	end
 	fkRig = PoseFK.Prepare(clone)
 	clone.Parent = world
 	dummy = clone

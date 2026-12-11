@@ -25,16 +25,28 @@ export type State = {
 	hands: { [string]: Vector3 }?, -- held hands: "Left"/"Right" -> aim direction in UpperTorso space
 	downed: boolean,
 	down: number, -- 0 standing .. 1 lying (animated)
+	lieDrop: number, -- how far the body drops to lie on the floor (from the rig, Rig.Driver)
 }
 
-function FighterPoser.NewState(style: Style): State
-	return { style = style, guarding = false, move = nil, moveTime = 0, speed = 0, phase = 0, breath = math.random() * 6, downed = false, down = 0 }
+function FighterPoser.NewState(style: Style, lieDrop: number?): State
+	return {
+		style = style,
+		guarding = false,
+		move = nil,
+		moveTime = 0,
+		speed = 0,
+		phase = 0,
+		breath = math.random() * 6,
+		downed = false,
+		down = 0,
+		lieDrop = lieDrop or 1.65,
+	}
 end
 
 local FALL_TIME = 0.32
 local GETUP_TIME = 0.5
--- lying on the back: torso rotated so it faces up, dropped to the floor
-local LYING = CFrame.new(0, -2.6, 0) * CFrame.Angles(math.rad(90), 0, 0)
+-- lying on the back: torso rotated so it faces up, dropped (state.lieDrop) to the floor
+local LIE_TURN = CFrame.Angles(math.rad(90), 0, 0)
 local LYING_POSE: Pose = {
 	RightShoulder = Vector3.new(10, 0, 70),
 	RightElbow = Vector3.new(30, 0, 0),
@@ -136,7 +148,7 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean,
 	local body = CFrame.new(0, -math.abs(s) * 0.07 * k + breath * 0.015, 0)
 	if state.down > 0 then
 		local e = smooth(state.down)
-		body = body:Lerp(LYING, e)
+		body = body:Lerp(CFrame.new(0, -state.lieDrop, 0) * LIE_TURN, e)
 		for joint, v in LYING_POSE do
 			pose[joint] = (pose[joint] or Vector3.zero):Lerp(v, e)
 		end

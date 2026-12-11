@@ -96,7 +96,7 @@ local function buildScene(id: string): Model?
 			local cf
 			if icon.target == "Down" then
 				-- lying face up, head toward the attacker (seen side-on by the camera)
-				cf = CFrame.new(0, 0.42, -dist) * CFrame.Angles(math.rad(90), 0, 0)
+				cf = CFrame.new(0, 0.52, -dist) * CFrame.Angles(math.rad(90), 0, 0)
 			else
 				local recoil = if icon.hit then 12 else 0
 				cf = CFrame.new(0, ROOT_Y, -dist) * CFrame.Angles(0, math.rad(180), 0) * CFrame.Angles(math.rad(-recoil), 0, 0)

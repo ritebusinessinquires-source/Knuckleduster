@@ -52,14 +52,13 @@ local PALETTES = {
 
 local function makeModel(name: string, dummy: boolean): Model
 	local pal = PALETTES[math.random(1, #PALETTES)]
-	local sack = Color3.fromRGB(150, 110, 70)
-	return Body.Build({
-		name = name,
-		skin = if dummy then Color3.fromRGB(200, 160, 110) else pal[1],
-		top = if dummy then sack else pal[2],
-		pants = if dummy then sack else pal[3],
-		shoes = if dummy then sack else Color3.fromRGB(35, 35, 40),
-	})
+	-- training dummies are plain pale-tan figures; sparring bots wear coloured shirts
+	local pale = Color3.fromRGB(226, 196, 150)
+	local skin = if dummy then pale else pal[1]
+	local top = if dummy then pale else pal[2]
+	local pants = if dummy then pale else pal[3]
+	return Body.FromDescription(Body.Plain(skin, top, pants), name)
+		or Body.Build({ name = name, skin = skin, top = top, pants = pants, shoes = if dummy then pale else Color3.fromRGB(35, 35, 40) })
 end
 
 local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, styleId: string?, parent: Instance): Bot?
@@ -109,7 +108,7 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 		model = model,
 		fighter = f,
 		driver = driver,
-		poser = FighterPoser.NewState(Styles.ById[style]),
+		poser = FighterPoser.NewState(Styles.ById[style], driver.lieDrop),
 		facing = facing,
 		kind = kind,
 		home = at,
@@ -142,6 +141,7 @@ local function overlapParams(exclude: Model): OverlapParams
 	local p = OverlapParams.new()
 	p.FilterType = Enum.RaycastFilterType.Exclude
 	p.FilterDescendantsInstances = { exclude }
+	p.CollisionGroup = Body.HitGroup
 	return p
 end
 

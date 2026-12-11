@@ -953,7 +953,7 @@ posePlayers = function(dt: number)
 			if not driver then
 				continue
 			end
-			sp = { driver = driver, state = FighterPoser.NewState(styleOf(f)) }
+			sp = { driver = driver, state = FighterPoser.NewState(styleOf(f), driver.lieDrop) }
 			serverPoses[model] = sp
 		end
 		local state = sp.state

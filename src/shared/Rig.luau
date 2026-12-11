@@ -32,6 +32,7 @@ export type Driver = {
 	joints: { [string]: Joint },
 	rootJoint: Motor6D?,
 	strength: number,
+	lieDrop: number, -- body drop that lays the torso on the floor (FighterPoser state.lieDrop)
 	SetPose: (self: Driver, pose: Pose, body: CFrame?) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
@@ -129,7 +130,16 @@ local function makeDriver(character: Model, humanoid: Humanoid): Driver
 		joints = getJoints(character),
 		rootJoint = childMotor(character, "LowerTorso", "Root"),
 		strength = 1,
+		lieDrop = 1.65,
 	} :: any
+	-- turned 90 degrees about the Root joint, the torso's back should rest on the floor
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	local lower = character:FindFirstChild("LowerTorso")
+	local rj = driver.rootJoint :: Motor6D?
+	if rootPart and rootPart:IsA("BasePart") and lower and lower:IsA("BasePart") and rj then
+		local pivotHeight = humanoid.HipHeight + rootPart.Size.Y / 2 + rj.C0.Y
+		driver.lieDrop = math.max(0, pivotHeight - lower.Size.Z / 2 - 0.05)
+	end
 
 	local lastPose = os.clock()
 	function driver.SetPose(self: Driver, pose: Pose, body: CFrame?)

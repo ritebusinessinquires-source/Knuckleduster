@@ -75,7 +75,7 @@ local function step(dt: number)
 			if not driver then
 				continue
 			end
-			e = { driver = driver, state = FighterPoser.NewState(styleFor(model)), nextMaintain = 0 }
+			e = { driver = driver, state = FighterPoser.NewState(styleFor(model), driver.lieDrop), nextMaintain = 0 }
 			entries[model] = e
 		end
 		local entry = e :: Entry
