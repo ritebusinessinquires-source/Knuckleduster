@@ -3,6 +3,10 @@
 -- its joint, or use the steppers), arrange keyframes on the timeline, mark the active window,
 -- preview with a ghost trail of the striking limb, then test in Training or save. Every edit is
 -- checked by the same MoveValidator the server uses, so problems show inline before saving.
+-- "Start from a class move" loads an editable copy of any class's preset (saving adds it to your
+-- library as your own). Joints a move never moves off the stance aren't saved, so in a fight
+-- the arm or leg it doesn't use does what it normally does (hangs, guards, steps), exactly like
+-- the class moves.
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -14,6 +18,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local JointLimits = require(Shared.JointLimits)
+local MoveDraft = require(Shared.MoveDraft)
 local MoveMath = require(Shared.MoveMath)
 local MoveRunner = require(Shared.MoveRunner)
 local MoveValidator = require(Shared.MoveValidator)
@@ -44,6 +49,7 @@ type DraftKf = { t: number, pose: Pose, active: boolean, strength: number, ease:
 type Draft = { id: string?, code: string?, name: string, hand: string, striker: string?, cooldown: number, lunge: number, icon: string?, keyframes: { DraftKf } }
 
 local draft: Draft
+local stanceFill: Pose = {} -- what fromMove filled the joints the source move doesn't key with
 local selKf = 1
 local selJoint = "RightShoulder"
 local playing: { start: number, speed: number }? = nil
@@ -142,10 +148,27 @@ local function baseStance(): Pose
 	return pose
 end
 
-local function toMove(): Move
+-- The draft as a Move. Joints still at the stance they were filled with in every keyframe are
+-- left out (the move doesn't use them: MoveDraft), unless `full` (the editor's own preview poses
+-- the whole dummy).
+local function toMove(full: boolean?): Move
+	local keep: { [string]: boolean }? = nil
+	if not full then
+		local poses: { Pose } = {}
+		for _, k in draft.keyframes do
+			table.insert(poses, k.pose)
+		end
+		keep = MoveDraft.Used(poses, stanceFill, draft.hand)
+	end
 	local kfs = {}
 	for _, k in draft.keyframes do
-		table.insert(kfs, { t = k.t, pose = table.clone(k.pose), active = k.active, strength = k.strength, ease = k.ease :: any })
+		local pose: Pose = {}
+		for j, v in k.pose do
+			if not keep or keep[j] then
+				pose[j] = v
+			end
+		end
+		table.insert(kfs, { t = k.t, pose = pose, active = k.active, strength = k.strength, ease = k.ease :: any })
 	end
 	return {
 		id = draft.id or "",
@@ -170,14 +193,11 @@ local function fromMove(move: Move?): Draft
 	end
 	local m = src :: Move
 	local stance = baseStance()
+	stanceFill = stance
+	local filled = MoveDraft.Fill(m, stance)
 	local kfs: { DraftKf } = {}
-	for _, k in m.keyframes do
-		local sampled = MoveRunner.Sample(m, k.t)
-		local pose: Pose = {}
-		for _, j in JointLimits.Joints do
-			pose[j] = sampled[j] or stance[j]
-		end
-		table.insert(kfs, { t = k.t, pose = pose, active = k.active == true, strength = k.strength or 1, ease = k.ease or "Sine" })
+	for i, k in m.keyframes do
+		table.insert(kfs, { t = k.t, pose = filled[i], active = k.active == true, strength = k.strength or 1, ease = k.ease or "Sine" })
 	end
 	local isOwn = move ~= nil and move.author == player.UserId and State.Profile ~= nil and State.Profile.moves[move.id] ~= nil
 	return {
@@ -225,7 +245,7 @@ local function rebuildTrail()
 	if not showTrail or not dummy then
 		return
 	end
-	local move = toMove()
+	local move = toMove(true)
 	local strikerName = STRIKER_PART[draft.striker or draft.hand] or "RightLowerArm"
 	local part = dummy:FindFirstChild(strikerName)
 	if not part or not part:IsA("BasePart") then
@@ -359,6 +379,84 @@ openIconPicker = function()
 	end
 end
 
+-- Every class's moves; picking one loads an editable copy (saving adds it to your library).
+local presetPicker: Frame? = nil
+local function openPresetPicker()
+	if presetPicker then
+		presetPicker:Destroy()
+		presetPicker = nil
+		return
+	end
+	local overlay = UI.panel({
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(420, 480),
+		ZIndex = 20,
+		Parent = gui,
+	})
+	presetPicker = overlay
+	UI.pad(12).Parent = overlay
+	UI.label("Start from a class move", { Font = T.Title, TextSize = 18, Size = UDim2.new(1, -100, 0, 24), Parent = overlay })
+	UI.label("Loads a copy to edit. Save adds it to your library; the class move stays as it is.", {
+		Position = UDim2.fromOffset(0, 24),
+		Size = UDim2.new(1, 0, 0, 32),
+		TextWrapped = true,
+		TextSize = 12,
+		TextColor3 = T.Sub,
+		Parent = overlay,
+	})
+	UI.button("Close", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(80, 26), Parent = overlay }, function()
+		overlay:Destroy()
+		presetPicker = nil
+	end)
+	local list = UI.scroll({ Position = UDim2.fromOffset(0, 60), Size = UDim2.new(1, 0, 1, -60), Parent = overlay })
+	UI.list(Enum.FillDirection.Vertical, 4).Parent = list
+	local order = 0
+	for _, style in Styles.List do
+		order += 1
+		UI.label(style.name, { Font = T.Title, TextSize = 14, TextColor3 = T.Accent, Size = UDim2.new(1, -8, 0, 22), LayoutOrder = order, Parent = list })
+		-- the class's keys first (as on the hotbar), then anything else it has
+		local ids: { string } = {}
+		local seen: { [string]: boolean } = {}
+		for _, binding in Styles.Bindings do
+			local id = style.bindings[binding]
+			if id and style.moves[id] and not seen[id] then
+				seen[id] = true
+				table.insert(ids, id)
+			end
+		end
+		local rest: { string } = {}
+		for id in style.moves do
+			if not seen[id] then
+				table.insert(rest, id)
+			end
+		end
+		table.sort(rest)
+		for _, id in rest do
+			table.insert(ids, id)
+		end
+		for _, id in ids do
+			local move = style.moves[id]
+			order += 1
+			local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 40), LayoutOrder = order, Parent = list })
+			local icon = IconRenderer.Create(Icons.For(move), { Size = UDim2.fromOffset(38, 38), Parent = row })
+			icon.Active = false
+			UI.corner(6).Parent = icon
+			local kind = if move.hand == "Kick" then "kick" else `{string.lower(move.hand)} hand`
+			UI.label(`{move.name}  ·  {kind}`, { Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -130, 1, 0), TextSize = 14, Parent = row })
+			UI.button("Edit copy", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(80, 28), TextSize = 12, Parent = row }, function()
+				draft = fromMove(move)
+				selKf = 1
+				playing = nil
+				overlay:Destroy()
+				presetPicker = nil
+				changed()
+				Editor.Toast(`Editing a copy of {move.name}. Save to add it to your library.`, T.Accent2)
+			end)
+		end
+	end
+end
+
 local function buildProps(parent: Frame)
 	local list = UI.scroll({ Size = UDim2.new(1, 0, 1, -112), Parent = parent })
 	UI.list(Enum.FillDirection.Vertical, 6).Parent = list
@@ -385,6 +483,9 @@ local function buildProps(parent: Frame)
 		Parent = list,
 	})
 	UI.corner(6).Parent = nameBox
+	UI.button("Start from a class move…", { Size = UDim2.new(1, 0, 0, 28), TextSize = 13, LayoutOrder = nextOrder(), Parent = list }, function()
+		openPresetPicker()
+	end)
 	nameBox.FocusLost:Connect(function()
 		draft.name = string.sub(nameBox.Text, 1, V.MaxNameLength)
 		changed()
@@ -884,6 +985,10 @@ function Editor.Close()
 		iconPicker:Destroy()
 		iconPicker = nil
 	end
+	if presetPicker then
+		presetPicker:Destroy()
+		presetPicker = nil
+	end
 	gui.Enabled = false
 	State.InEditor = false
 	State.SetUIOpen(false)
@@ -1039,7 +1144,7 @@ function Editor.Start()
 				playing = nil
 				playhead.Visible = false
 			else
-				local pose = MoveRunner.Sample(toMove(), t)
+				local pose = MoveRunner.Sample(toMove(true), t)
 				applyPose(pose)
 				playhead.Visible = true
 				playhead.Position = UDim2.new(math.min(t, duration()) / maxT(), 0, 0, 0)

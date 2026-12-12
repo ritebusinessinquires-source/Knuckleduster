@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 24 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 25 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -32,6 +32,7 @@ Config.PunchCoil = 0.3 -- how far the body winds away first, as a fraction of th
 Config.PunchHipTurn = 22 -- degrees the hips turn into the punch
 Config.PunchChestTurn = 26 -- degrees the chest twists on top of that
 Config.PunchLean = 9 -- degrees the chest leans forward into it
+Config.KickLean = 14 -- degrees the chest leans back against a kick at hip height (more for higher kicks)
 Config.PunchStep = 7 -- studs/s step forward as the fist goes out (moves with their own lunge use that)
 
 -- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
@@ -185,11 +186,16 @@ Config.DodgeCooldown = 0.6
 
 -- Jump flip (Space) ---------------------------------------------------------
 -- Straight up, in the plain default pose with the legs a little bent; WASD spins the body in the
--- air (W/S flip forward / back, A/D cartwheel left / right; let go to stop). Land on your feet or
+-- air (W/S flip forward / back, A/D cartwheel left / right; let go to stop) and the legs hinge
+-- apart with the spin. Kicks and punches still work up there (jump kicks). Land on your feet or
 -- fall over.
 Config.JumpVelocity = 40 -- studs/s straight up (about 7 studs high at gravity 108)
 Config.FlipSpeed = 540 -- degrees/s the body spins while a direction is held
 Config.FlipKneeBend = 28 -- degrees the knees bend in the air (the hips bend half as much)
+Config.FlipLegSpread = 75 -- degrees the legs swing apart with the spin (W/S split front and back, A/D straddle)
+Config.AirLegTone = 0.45 -- leg muscle strength in the air (lower = the legs swing freer on their hinges)
+Config.AirKickPush = 16 -- studs/s forward a kick in the air throws you (more with the move's own lunge)
+Config.AirMaxSpeed = 36 -- cap on the horizontal speed moves in the air can throw you to
 Config.JumpStamina = 10
 Config.JumpCooldown = 0.5
 Config.JumpLandGrace = 0.6 -- s past the expected landing before the server counts a fall

@@ -73,6 +73,7 @@ export type Fighter = {
 	breakPresses: number,
 	dodgeCooldownUntil: number,
 	jumpCooldownUntil: number,
+	jumpAirUntil: number, -- a jump's expected landing plus its grace (moves started before then are jump kicks)
 	allowFastUntil: number,
 	inTraining: boolean,
 	peakY: number,
@@ -250,6 +251,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		breakPresses = 0,
 		dodgeCooldownUntil = 0,
 		jumpCooldownUntil = 0,
+		jumpAirUntil = 0,
 		allowFastUntil = t + 2,
 		inTraining = false,
 		peakY = root.Position.Y,
@@ -431,6 +433,12 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 	publishMove(f, move, start)
 	if move.lunge and move.lunge ~= 0 then
 		f.allowFastUntil = t + stats.duration + 0.5
+	end
+	if t < f.jumpAirUntil then
+		-- a jump kick (or punch): it throws the body forward and may come down mid-move, so it
+		-- gets the move's time to land too
+		f.allowFastUntil = math.max(f.allowFastUntil, t + stats.duration + 0.5)
+		f.fallGrace = math.max(f.fallGrace, t + stats.duration + 0.3)
 	end
 	syncAttributes(f)
 	return true, nil
@@ -956,6 +964,7 @@ function CombatService.Jump(f: Fighter): boolean
 	f.jumpCooldownUntil = t + Config.JumpCooldown * 0.8 -- (a little slack for network jitter)
 	local air = 2 * math.max(0, Config.JumpVelocity) / math.max(1, workspace.Gravity)
 	f.fallGrace = math.max(f.fallGrace, t + air + Config.JumpLandGrace)
+	f.jumpAirUntil = t + air + Config.JumpLandGrace
 	f.allowFastUntil = math.max(f.allowFastUntil, t + air + 0.5)
 	syncAttributes(f)
 	return true

@@ -74,31 +74,43 @@ local function build(id: string, name: string, hand: Types.Hand, frames: { Frame
 end
 
 -- Reusable move shapes ---------------------------------------------------------------------
+-- Every preset is big and readable: a deep wind-up before the hit and a follow-through after it.
+-- Those frames aren't live (the power budget only counts the active window), so they cost no
+-- power; they make the move slower to come out and to recover, and easier to read and dodge.
 
 local function straight(id, name, hand, stance: { Vector3 }, windup: number, extendAt: number, holdTo: number, endAt: number, extra)
+	-- cock back (the elbow pulls back past the ribs), snap all the way out, hold, back to stance
 	return build(id, name, hand, {
 		{ t = 0, sh = stance[1], el = stance[2] },
-		{ t = windup, sh = V(55, 0, -12), el = V(125), active = true, ease = "Quad" },
-		{ t = extendAt, sh = V(92, 0, -6), el = V(5), active = true, ease = "Linear" },
-		{ t = holdTo, sh = V(90, 0, -6), el = V(10) },
+		{ t = windup * 0.6, sh = V(25, 0, -22), el = V(140) },
+		{ t = windup, sh = V(50, 0, -14), el = V(128), active = true, ease = "Quad" },
+		{ t = extendAt, sh = V(96, 0, -4), el = V(0), active = true, ease = "Linear" },
+		{ t = holdTo, sh = V(94, 0, -4), el = V(6) },
 		{ t = endAt, sh = stance[1], el = stance[2] },
 	}, extra)
 end
 
 local function hook(id, name, hand, stance: { Vector3 }, windup: number, hitAt: number, endAt: number, wide: number, extra)
+	-- load the elbow out and back, whip across level with the shoulder and carry on past the
+	-- centre line
 	return build(id, name, hand, {
 		{ t = 0, sh = stance[1], el = stance[2] },
-		{ t = windup, sh = V(0, -wide, 85), el = V(80), active = true, ease = "Quad" },
+		{ t = windup * 0.65, sh = V(10, -wide - 25, 90), el = V(70) },
+		{ t = windup, sh = V(0, -wide, 88), el = V(80), active = true, ease = "Quad" },
 		{ t = hitAt, sh = V(0, 100, 85), el = V(85) },
+		{ t = hitAt + (endAt - hitAt) * 0.4, sh = V(0, 118, 80), el = V(95) },
 		{ t = endAt, sh = stance[1], el = stance[2] },
 	}, extra)
 end
 
 local function uppercut(id, name, hand, stance: { Vector3 }, windup: number, hitAt: number, endAt: number, extra)
+	-- dip (the fist drops by the hip), drive up through the chin line and on above the head
 	return build(id, name, hand, {
 		{ t = 0, sh = stance[1], el = stance[2] },
-		{ t = windup, sh = V(10, 0, -10), el = V(100), active = true, ease = "Quad" },
+		{ t = windup * 0.6, sh = V(-15, 0, -12), el = V(95) },
+		{ t = windup, sh = V(10, 0, -10), el = V(105), active = true, ease = "Quad" },
 		{ t = hitAt, sh = V(150, 0, -15), el = V(95) },
+		{ t = hitAt + (endAt - hitAt) * 0.35, sh = V(170, 0, -15), el = V(80) },
 		{ t = endAt, sh = stance[1], el = stance[2] },
 	}, extra)
 end
@@ -129,23 +141,28 @@ local boxerStance = { V(60, 0, -18), V(118) }
 local kickerStance = { V(45, 0, -5), V(95) }
 local grapplerStance = { V(70, 0, -5), V(55) }
 
+-- knee up to the chest, snap the foot out at chest height, hold, pull the knee back in, down
 local frontKick = function(prefix: string, name: string, lunge: number)
 	return kick(`{prefix}.FrontKick`, name, {
 		{ 0, LEG_REST[1], LEG_REST[2] },
-		{ 0.16, V(85, 0, 5), V(-110), true, "Quad" },
-		{ 0.3, V(82, 0, 5), V(-5), true, "Linear" },
-		{ 0.36, V(80, 0, 5), V(-8) },
-		{ 0.58, LEG_REST[1], LEG_REST[2] },
+		{ 0.12, V(105, 0, 5), V(-135) },
+		{ 0.18, V(100, 0, 5), V(-120), true, "Quad" },
+		{ 0.3, V(100, 0, 5), V(-2), true, "Linear" },
+		{ 0.38, V(98, 0, 5), V(-5) },
+		{ 0.46, V(100, 0, 5), V(-115) },
+		{ 0.66, LEG_REST[1], LEG_REST[2] },
 	}, { cooldown = 0.7, lunge = lunge })
 end
 
+-- knee right up, then drive the heel straight down
 local stomp = function(prefix: string)
 	return kick(`{prefix}.Stomp`, "Stomp", {
 		{ 0, LEG_REST[1], LEG_REST[2] },
-		{ 0.16, V(70, 0, 5), V(-100) },
-		{ 0.2, V(72, 0, 5), V(-100), true, "Quad" },
-		{ 0.34, V(15, 0, 0), V(-5) },
-		{ 0.5, LEG_REST[1], LEG_REST[2] },
+		{ 0.14, V(100, 0, 5), V(-125) },
+		{ 0.2, V(102, 0, 5), V(-125), true, "Quad" },
+		{ 0.34, V(10, 0, 0), V(0) },
+		{ 0.4, V(12, 0, 0), V(-4) },
+		{ 0.56, LEG_REST[1], LEG_REST[2] },
 	}, { cooldown = 0.8 })
 end
 
@@ -174,23 +191,29 @@ local brawler = style({
 		reach = 0,
 	},
 	moves = {
-		straight("Brawler.Jab", "Brawler Jab", "Left", brawlerStance, 0.14, 0.25, 0.31, 0.48, { cooldown = 0.4 }),
-		hook("Brawler.WildHook", "Wild Hook", "Left", brawlerStance, 0.18, 0.36, 0.58, 35, { cooldown = 0.7 }),
+		straight("Brawler.Jab", "Brawler Jab", "Left", brawlerStance, 0.14, 0.25, 0.31, 0.5, { cooldown = 0.4 }),
+		hook("Brawler.WildHook", "Wild Hook", "Left", brawlerStance, 0.2, 0.38, 0.64, 40, { cooldown = 0.7 }),
 		build("Brawler.ShoulderCharge", "Shoulder Charge", "Left", {
 			{ t = 0, sh = brawlerStance[1], el = brawlerStance[2], both = true },
-			{ t = 0.15, sh = V(40, 0, -30), el = V(130), both = true, active = true },
-			{ t = 0.4, sh = V(40, 0, -30), el = V(130), both = true },
-			{ t = 0.6, sh = brawlerStance[1], el = brawlerStance[2], both = true },
+			{ t = 0.1, sh = V(15, 0, -40), el = V(145), both = true },
+			{ t = 0.16, sh = V(40, 0, -32), el = V(135), both = true, active = true },
+			{ t = 0.42, sh = V(45, 0, -30), el = V(130), both = true },
+			{ t = 0.5, sh = V(60, 0, -15), el = V(110), both = true },
+			{ t = 0.68, sh = brawlerStance[1], el = brawlerStance[2], both = true },
 		}, { striker = "Torso", lunge = 30, cooldown = 1.5 }),
-		straight("Brawler.Straight", "Straight", "Right", brawlerStance, 0.16, 0.28, 0.34, 0.52, { cooldown = 0.5, lunge = 5 }),
-		hook("Brawler.Haymaker", "Haymaker", "Right", brawlerStance, 0.22, 0.42, 0.66, 45, { cooldown = 0.85, lunge = 8 }),
+		straight("Brawler.Straight", "Straight", "Right", brawlerStance, 0.17, 0.29, 0.36, 0.56, { cooldown = 0.5, lunge = 6 }),
+		hook("Brawler.Haymaker", "Haymaker", "Right", brawlerStance, 0.26, 0.45, 0.74, 55, { cooldown = 0.85, lunge = 9 }),
+		-- the fist loops up and back over the shoulder, crashes down through the target and on
+		-- down past the hip
 		build("Brawler.Overhand", "Overhand", "Right", {
 			{ t = 0, sh = brawlerStance[1], el = brawlerStance[2] },
-			{ t = 0.2, sh = V(165, 0, -10), el = V(40), active = true, ease = "Quad" },
-			{ t = 0.38, sh = V(70, 0, -10), el = V(10) },
-			{ t = 0.6, sh = brawlerStance[1], el = brawlerStance[2] },
+			{ t = 0.13, sh = V(140, 0, 20), el = V(95) },
+			{ t = 0.22, sh = V(170, 0, -10), el = V(45), active = true, ease = "Quad" },
+			{ t = 0.4, sh = V(65, 0, -10), el = V(5) },
+			{ t = 0.5, sh = V(25, 0, -18), el = V(20) },
+			{ t = 0.68, sh = brawlerStance[1], el = brawlerStance[2] },
 		}, { cooldown = 0.8 }),
-		frontKick("Brawler", "Front Kick", 4),
+		frontKick("Brawler", "Front Kick", 5),
 		stomp("Brawler"),
 	},
 	bindings = {
@@ -227,24 +250,27 @@ local boxer = style({
 		reach = 0,
 	},
 	moves = {
-		straight("Boxer.Jab", "Jab", "Left", boxerStance, 0.12, 0.21, 0.27, 0.4, { cooldown = 0.32 }),
-		hook("Boxer.LeadHook", "Lead Hook", "Left", boxerStance, 0.14, 0.29, 0.46, 20, { cooldown = 0.55 }),
-		uppercut("Boxer.LeadUppercut", "Lead Uppercut", "Left", boxerStance, 0.14, 0.28, 0.46, { cooldown = 0.6 }),
-		straight("Boxer.Cross", "Cross", "Right", boxerStance, 0.15, 0.26, 0.32, 0.48, { cooldown = 0.45, lunge = 6 }),
-		hook("Boxer.Hook", "Hook", "Right", boxerStance, 0.16, 0.31, 0.5, 25, { cooldown = 0.6 }),
-		uppercut("Boxer.Uppercut", "Uppercut", "Right", boxerStance, 0.15, 0.3, 0.5, { cooldown = 0.65 }),
+		straight("Boxer.Jab", "Jab", "Left", boxerStance, 0.12, 0.21, 0.27, 0.42, { cooldown = 0.32 }),
+		hook("Boxer.LeadHook", "Lead Hook", "Left", boxerStance, 0.15, 0.3, 0.5, 25, { cooldown = 0.55 }),
+		uppercut("Boxer.LeadUppercut", "Lead Uppercut", "Left", boxerStance, 0.15, 0.29, 0.5, { cooldown = 0.6 }),
+		straight("Boxer.Cross", "Cross", "Right", boxerStance, 0.15, 0.26, 0.33, 0.5, { cooldown = 0.45, lunge = 7 }),
+		hook("Boxer.Hook", "Hook", "Right", boxerStance, 0.17, 0.32, 0.55, 30, { cooldown = 0.6 }),
+		uppercut("Boxer.Uppercut", "Uppercut", "Right", boxerStance, 0.16, 0.31, 0.54, { cooldown = 0.65 }),
+		-- knee up, flick the toes out, snap the foot back
 		kick("Boxer.ToeKick", "Toe Kick", {
 			{ 0, LEG_REST[1], LEG_REST[2] },
-			{ 0.14, V(40, 0, 5), V(-70), true, "Quad" },
-			{ 0.26, V(65, 0, 5), V(-5) },
-			{ 0.44, LEG_REST[1], LEG_REST[2] },
+			{ 0.1, V(60, 0, 5), V(-110) },
+			{ 0.14, V(62, 0, 5), V(-100), true, "Quad" },
+			{ 0.26, V(88, 0, 5), V(0) },
+			{ 0.34, V(70, 0, 5), V(-80) },
+			{ 0.48, LEG_REST[1], LEG_REST[2] },
 		}, { cooldown = 0.6 }),
 		build("Boxer.Slip", "Slip", "Right", {
 			{ t = 0, sh = boxerStance[1], el = boxerStance[2], both = true },
-			{ t = 0.1, sh = V(80, 0, -32), el = V(135), both = true, strength = 1 },
-			{ t = 0.3, sh = V(80, 0, -32), el = V(135), both = true, strength = 1 },
-			{ t = 0.42, sh = boxerStance[1], el = boxerStance[2], both = true },
-		}, { lunge = -18, cooldown = 0.8 }),
+			{ t = 0.1, sh = V(85, 0, -34), el = V(138), both = true, strength = 1 },
+			{ t = 0.3, sh = V(85, 0, -34), el = V(138), both = true, strength = 1 },
+			{ t = 0.44, sh = boxerStance[1], el = boxerStance[2], both = true },
+		}, { lunge = -22, cooldown = 0.8 }),
 		stomp("Boxer"),
 	},
 	bindings = {
@@ -281,39 +307,54 @@ local kicker = style({
 		reach = 1.5,
 	},
 	moves = {
-		straight("Kicker.Jab", "Long Jab", "Left", kickerStance, 0.13, 0.23, 0.29, 0.44, { cooldown = 0.38 }),
+		straight("Kicker.Jab", "Long Jab", "Left", kickerStance, 0.13, 0.23, 0.29, 0.46, { cooldown = 0.38 }),
+		-- the fist winds across to the far shoulder and whips back out the side, past the target
 		build("Kicker.Backfist", "Backfist", "Left", {
 			{ t = 0, sh = kickerStance[1], el = kickerStance[2] },
-			{ t = 0.13, sh = V(0, 100, 80), el = V(120), active = true, ease = "Quad" },
-			{ t = 0.27, sh = V(0, 10, 85), el = V(10) },
-			{ t = 0.45, sh = kickerStance[1], el = kickerStance[2] },
+			{ t = 0.08, sh = V(15, 100, 65), el = V(145) },
+			{ t = 0.14, sh = V(0, 100, 80), el = V(120), active = true, ease = "Quad" },
+			{ t = 0.28, sh = V(0, 10, 85), el = V(10) },
+			{ t = 0.34, sh = V(0, -12, 85), el = V(15) },
+			{ t = 0.5, sh = kickerStance[1], el = kickerStance[2] },
 		}, { cooldown = 0.55 }),
-		uppercut("Kicker.LeadUppercut", "Lead Uppercut", "Left", kickerStance, 0.15, 0.3, 0.5, { cooldown = 0.65 }),
-		straight("Kicker.Cross", "Cross", "Right", kickerStance, 0.16, 0.27, 0.33, 0.5, { cooldown = 0.5 }),
+		uppercut("Kicker.LeadUppercut", "Lead Uppercut", "Left", kickerStance, 0.15, 0.3, 0.52, { cooldown = 0.65 }),
+		straight("Kicker.Cross", "Cross", "Right", kickerStance, 0.16, 0.27, 0.34, 0.52, { cooldown = 0.5 }),
+		-- the leg loads back and out, then chops round through the thigh and carries on across
 		kick("Kicker.LowKick", "Low Kick", {
 			{ 0, LEG_REST[1], LEG_REST[2] },
-			{ 0.18, V(-10, -20, 40), V(-60), true, "Quad" },
-			{ 0.32, V(15, 60, 35), V(-5) },
-			{ 0.5, LEG_REST[1], LEG_REST[2] },
+			{ 0.12, V(-25, -40, 45), V(-80) },
+			{ 0.18, V(-15, -30, 45), V(-65), true, "Quad" },
+			{ 0.32, V(18, 65, 35), V(-5) },
+			{ 0.4, V(22, 85, 25), V(-15) },
+			{ 0.56, LEG_REST[1], LEG_REST[2] },
 		}, { cooldown = 0.6 }),
+		-- chamber the knee high, kick straight up to head height, come back down
 		kick("Kicker.HighKick", "High Kick", {
 			{ 0, LEG_REST[1], LEG_REST[2] },
-			{ 0.2, V(40, 0, 20), V(-120), true, "Quad" },
-			{ 0.36, V(115, 0, 10), V(-5) },
-			{ 0.62, LEG_REST[1], LEG_REST[2] },
+			{ 0.14, V(65, 0, 25), V(-140) },
+			{ 0.2, V(72, 0, 20), V(-125), true, "Quad" },
+			{ 0.36, V(125, 0, 10), V(0) },
+			{ 0.44, V(118, 0, 10), V(-12) },
+			{ 0.68, LEG_REST[1], LEG_REST[2] },
 		}, { cooldown = 1.0 }),
+		-- knee to the chest, drive the sole through, pull it back
 		kick("Kicker.PushKick", "Push Kick", {
 			{ 0, LEG_REST[1], LEG_REST[2] },
-			{ 0.18, V(90, 0, 5), V(-120), true, "Quad" },
-			{ 0.32, V(88, 0, 5), V(-4), true, "Linear" },
-			{ 0.4, V(85, 0, 5), V(-6) },
-			{ 0.62, LEG_REST[1], LEG_REST[2] },
-		}, { cooldown = 0.8, lunge = 8 }),
+			{ 0.12, V(100, 0, 5), V(-140) },
+			{ 0.18, V(96, 0, 5), V(-126), true, "Quad" },
+			{ 0.32, V(92, 0, 5), V(-2), true, "Linear" },
+			{ 0.4, V(90, 0, 5), V(-6) },
+			{ 0.48, V(96, 0, 5), V(-110) },
+			{ 0.68, LEG_REST[1], LEG_REST[2] },
+		}, { cooldown = 0.8, lunge = 9 }),
+		-- the knee turns over, the shin whips round level and the leg carries on round
 		kick("Kicker.Roundhouse", "Roundhouse", {
 			{ 0, LEG_REST[1], LEG_REST[2] },
-			{ 0.2, V(30, -30, 80), V(-90), true, "Quad" },
-			{ 0.38, V(10, 80, 85), V(-10) },
-			{ 0.62, LEG_REST[1], LEG_REST[2] },
+			{ 0.13, V(55, -50, 65), V(-130) },
+			{ 0.2, V(30, -30, 80), V(-95), true, "Quad" },
+			{ 0.38, V(10, 80, 88), V(-8) },
+			{ 0.46, V(5, 90, 75), V(-25) },
+			{ 0.7, LEG_REST[1], LEG_REST[2] },
 		}, { cooldown = 0.9 }),
 		stomp("Kicker"),
 	},
@@ -351,32 +392,45 @@ local grappler = style({
 		reach = -0.5,
 	},
 	moves = {
-		straight("Grappler.Palm", "Palm Strike", "Left", grapplerStance, 0.15, 0.26, 0.32, 0.5, { cooldown = 0.45 }),
-		hook("Grappler.ShortHook", "Short Hook", "Left", grapplerStance, 0.14, 0.28, 0.46, 10, { cooldown = 0.55 }),
+		straight("Grappler.Palm", "Palm Strike", "Left", grapplerStance, 0.15, 0.26, 0.33, 0.52, { cooldown = 0.45 }),
+		hook("Grappler.ShortHook", "Short Hook", "Left", grapplerStance, 0.15, 0.29, 0.5, 15, { cooldown = 0.55 }),
+		-- reach for the collar, rear back, drive the forehead in
 		build("Grappler.Headbutt", "Headbutt", "Left", {
 			{ t = 0, sh = grapplerStance[1], el = grapplerStance[2], both = true },
-			{ t = 0.15, sh = V(80, 0, -10), el = V(40), both = true, active = true },
-			{ t = 0.35, sh = V(80, 0, -10), el = V(40), both = true },
-			{ t = 0.52, sh = grapplerStance[1], el = grapplerStance[2], both = true },
-		}, { striker = "Head", lunge = 22, cooldown = 1.2 }),
+			{ t = 0.1, sh = V(88, 0, -15), el = V(65), both = true },
+			{ t = 0.16, sh = V(80, 0, -10), el = V(40), both = true, active = true },
+			{ t = 0.36, sh = V(80, 0, -10), el = V(40), both = true },
+			{ t = 0.44, sh = V(70, 0, -10), el = V(48), both = true },
+			{ t = 0.58, sh = grapplerStance[1], el = grapplerStance[2], both = true },
+		}, { striker = "Head", lunge = 24, cooldown = 1.2 }),
+		-- the elbow swings out wide and the forearm smashes across and through
 		build("Grappler.ForearmSmash", "Forearm Smash", "Right", {
 			{ t = 0, sh = grapplerStance[1], el = grapplerStance[2] },
-			{ t = 0.16, sh = V(90, 0, 70), el = V(100), active = true, ease = "Quad" },
-			{ t = 0.3, sh = V(90, 0, -20), el = V(100) },
-			{ t = 0.48, sh = grapplerStance[1], el = grapplerStance[2] },
+			{ t = 0.1, sh = V(100, 0, 95), el = V(115) },
+			{ t = 0.17, sh = V(92, 0, 75), el = V(100), active = true, ease = "Quad" },
+			{ t = 0.31, sh = V(90, 0, -20), el = V(100) },
+			{ t = 0.38, sh = V(62, 0, -22), el = V(88) },
+			{ t = 0.52, sh = grapplerStance[1], el = grapplerStance[2] },
 		}, { cooldown = 0.6 }),
+		-- the arm swings back, out straight like a bar for the run in, then sweeps on across
 		build("Grappler.Clothesline", "Clothesline", "Right", {
 			{ t = 0, sh = grapplerStance[1], el = grapplerStance[2] },
-			{ t = 0.15, sh = V(0, 0, 88), el = V(0), active = true },
+			{ t = 0.08, sh = V(0, -55, 85), el = V(0) },
+			{ t = 0.13, sh = V(0, 0, 88), el = V(0) },
+			{ t = 0.16, sh = V(0, 0, 88), el = V(0), active = true },
 			{ t = 0.4, sh = V(0, 0, 88), el = V(0) },
-			{ t = 0.58, sh = grapplerStance[1], el = grapplerStance[2] },
+			{ t = 0.48, sh = V(0, 55, 85), el = V(15) },
+			{ t = 0.64, sh = grapplerStance[1], el = grapplerStance[2] },
 		}, { lunge = 26, cooldown = 1.4 }),
-		uppercut("Grappler.Uppercut", "Uppercut", "Right", grapplerStance, 0.16, 0.31, 0.5, { cooldown = 0.65 }),
+		uppercut("Grappler.Uppercut", "Uppercut", "Right", grapplerStance, 0.16, 0.31, 0.54, { cooldown = 0.65 }),
+		-- the leg swings back, then the knee drives up to the chest and holds there
 		kick("Grappler.Knee", "Knee", {
 			{ 0, LEG_REST[1], LEG_REST[2] },
-			{ 0.14, V(20, 0, 0), V(-30), true, "Quad" },
-			{ 0.28, V(110, 0, 0), V(-140) },
-			{ 0.45, LEG_REST[1], LEG_REST[2] },
+			{ 0.1, V(-25, 0, 0), V(-60) },
+			{ 0.15, V(15, 0, 0), V(-40), true, "Quad" },
+			{ 0.29, V(125, 0, 0), V(-145) },
+			{ 0.36, V(118, 0, 0), V(-140) },
+			{ 0.5, LEG_REST[1], LEG_REST[2] },
 		}, { cooldown = 0.6 }),
 		stomp("Grappler"),
 	},

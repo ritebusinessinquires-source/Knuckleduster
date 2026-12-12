@@ -217,6 +217,11 @@ local function canAct(): boolean
 	return char ~= nil and not downed and not airborne and attr("Grabbed") ~= true and not State.InEditor
 end
 
+-- Moves also work in the air (jump kicks); guarding, grabbing, dodging and held fists don't.
+local function canAttack(): boolean
+	return char ~= nil and not downed and attr("Grabbed") ~= true and not State.InEditor
+end
+
 local function startNow(binding: string, move: Move): boolean
 	local t = os.clock()
 	local stats = statsFor(move)
@@ -263,7 +268,7 @@ local function downedNearby(): boolean
 end
 
 function FighterController.Use(binding: string)
-	if not canAct() then
+	if not canAttack() then
 		return
 	end
 	if attr("Grabbing") == true and binding ~= "Taunt" then
@@ -308,6 +313,11 @@ end
 function FighterController.SetHand(hand: string, on: boolean)
 	local t = os.clock()
 	if on then
+		if airborne and not handsHeld[hand] then
+			-- no holding fists out mid-jump: a click throws that hand's punch instead
+			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
+			return
+		end
 		if handsHeld[hand] or not canAct() then
 			return
 		end
@@ -717,6 +727,7 @@ local function step(dt: number)
 				bodyYaw = b.getUpYaw -- stand up facing the way we rose
 			end
 			d:SetStrength(2)
+			d:SetLegTone(1)
 			d:SetPose(pose)
 		end
 		-- Half Punch-style: hold any direction to get up; let go and you drop again
@@ -764,7 +775,17 @@ local function step(dt: number)
 				if (not lunge or lunge == 0) and FighterPoser.IsPunch(cur.move) then
 					lunge = Config.PunchStep -- step in behind the punch
 				end
-				if lunge and lunge ~= 0 and b then
+				if airborne and b then
+					-- in the air nothing pushes off the floor: the move throws the whole body
+					-- forward instead (a kick always does: jump kicks fly)
+					local push = lunge or 0
+					if cur.move.hand == "Kick" then
+						push = math.max(push, Config.AirKickPush)
+					end
+					if push ~= 0 then
+						Balance.AirPush(b, facingLook() * push, Config.AirMaxSpeed)
+					end
+				elseif lunge and lunge ~= 0 and b then
 					Balance.Dash(b, facingLook() * lunge, 0.22)
 				end
 			end
@@ -832,6 +853,7 @@ local function step(dt: number)
 		poser.turnSpeed = math.abs(rate)
 	end
 	poser.air = airborne and not grabbed
+	poser.airSpin = if poser.air then flipInput() else Vector2.zero
 	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
 	live = isLive
 	-- strength: the move's keyframe stiffness, the style, stamina, a moment of looseness after a
@@ -879,6 +901,8 @@ local function step(dt: number)
 		end
 	end
 	d:SetStrength(math.max(0.05, strength * style.stats.jointStrength * tired * loose * awake * balanced))
+	-- in the air the legs hang loose on their hinges and swing with the spin (a kick tenses them)
+	d:SetLegTone(if airborne and not (cur and cur.move.hand == "Kick") then Config.AirLegTone else 1)
 	d:SetPose(pose)
 	if cur and current == cur then
 		detectHits(cur, live)

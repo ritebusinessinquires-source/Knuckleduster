@@ -1,5 +1,6 @@
 
 local shim = loadmodule("tests/shim.luau", setmetatable({}, { __index = _G }))("src/shared")
+local Vector2 = shim.Vector2
 local Vector3 = shim.Vector3
 local Styles = shim.require("Styles")
 local MoveValidator = shim.require("MoveValidator")
@@ -67,15 +68,17 @@ local function expectFail(label, raw)
 end
 local base = MoveCodec.Encode(Styles.FindMove("Boxer.Jab"))
 local function copy() return MoveCodec.Decode(base) end
-local m = copy(); m.keyframes[2].t = 0.05; expectFail("short windup", m)
+-- (the jab: stance, cock back, active wind-up, extend, hold, stance)
+local m = copy(); m.keyframes[2].t = 0.03; m.keyframes[3].t = 0.06; expectFail("short windup", m)
 m = copy(); m.cooldown = 0.1; expectFail("cooldown", m)
 m = copy(); m.keyframes = { m.keyframes[1] }; expectFail("1 keyframe", m)
-m = copy(); m.keyframes[5].t = 2.5; expectFail("too long", m)
+m = copy(); m.keyframes[#m.keyframes].t = 2.5; expectFail("too long", m)
 m = copy(); m.name = "   "; expectFail("blank name", m)
 m = copy(); m.hand = "Tail"; expectFail("bad hand", m)
 m = copy(); m.keyframes[3].pose.Spine = Vector3.new(1, 2, 3); expectFail("bad joint", m)
-m = copy(); for i = 2, 4 do m.keyframes[i].active = true end; m.keyframes[4].t = 0.6; m.keyframes[5].t = 1.0; expectFail("long active", m)
-m = MoveCodec.Decode(MoveCodec.Encode(Styles.FindMove("Grappler.Clothesline"))); m.lunge = 40; m.keyframes[3].t = 0.5; m.keyframes[4].t = 0.7; expectFail("power budget", m)
+m = copy(); for i = 3, 4 do m.keyframes[i].active = true end; m.keyframes[4].t = 0.6; m.keyframes[5].t = 1.0; m.keyframes[6].t = 1.2; expectFail("long active", m)
+-- (the clothesline: stance, swing back, out, active, hold to 0.4, sweep, stance)
+m = MoveCodec.Decode(MoveCodec.Encode(Styles.FindMove("Grappler.Clothesline"))); m.lunge = 40; m.keyframes[5].t = 0.5; m.keyframes[6].t = 0.58; m.keyframes[7].t = 0.74; expectFail("power budget", m)
 -- clamping
 m = copy(); m.keyframes[3].pose.LeftElbow = Vector3.new(500, 0, 0)
 local ok = MoveValidator.Validate(m)
@@ -505,48 +508,137 @@ do
 end
 
 -- jump flips: in the air the pose is the plain default pose with the legs a little bent (arms
--- straight down, chest and head square, even if a move or the guard was up), and the spin signs
--- Balance uses tip the head the way the key says (W forward = -Z, D right = +X)
+-- straight down, chest and head square, even if the guard was up), the legs hinge apart with the
+-- spin, a move played up there moves only what it keys (jump kicks: the other leg tucks), and the
+-- spin signs Balance uses tip the head the way the key says (W forward = -Z, D right = +X)
 do
 	local FighterPoser = shim.require("FighterPoser")
 	local Styles2 = shim.require("Styles")
+	local MoveRunner = shim.require("MoveRunner")
 	local bad = 0
+	local function check(ok, ...)
+		if not ok then
+			print(...)
+			bad += 1
+		end
+	end
+	local function inLimits(pose, what)
+		for joint, v in pose do
+			if JointLimits.IsJoint(joint) and (JointLimits.Clamp(joint, v) - v).Magnitude > 0.5 then
+				print(what .. ": outside joint limits", joint, tostring(v))
+				bad += 1
+			end
+		end
+	end
+	check(math.abs(FighterPoser.LegLift(Vector3.zero)) < 1e-6, "leg lift: hanging straight down is 0")
+	check(math.abs(FighterPoser.LegLift(Vector3.new(90, 0, 0)) - 90) < 1e-6, "leg lift: hip X 90 is level")
+	check(math.abs(FighterPoser.LegLift(Vector3.new(0, 0, 90)) - 90) < 1e-6, "leg lift: hip Z 90 is level")
+	check(math.abs(FighterPoser.LegLift(Vector3.new(0, 0, -45)) - 45) < 1e-6, "leg lift: either side")
 	local state = FighterPoser.NewState(Styles2.ById[Styles2.Default])
 	state.air = true
 	state.guarding = true
-	state.move = Styles2.FindMove("Boxer.Jab")
-	state.moveTime = 0.1
 	state.hipYaw = 12
 	local pose, _, live = FighterPoser.Compute(state, 1 / 60)
 	local knee = Config.FlipKneeBend
 	for _, joint in { "RightShoulder", "LeftShoulder", "RightElbow", "LeftElbow", "Waist", "Neck" } do
 		local v = pose[joint]
-		if not v or v.Magnitude > 1e-6 then
-			print("air pose: " .. joint .. " should be in the default pose", v and tostring(v))
-			bad += 1
-		end
+		check(v and v.Magnitude < 1e-6, "air pose: " .. joint .. " should be in the default pose", v and tostring(v))
 	end
 	for _, side in { "Right", "Left" } do
 		local hip, kn = pose[side .. "Hip"], pose[side .. "Knee"]
-		if not hip or not kn or math.abs(hip.X - knee * 0.5) > 1e-6 or math.abs(kn.X + knee) > 1e-6 or hip.Y ~= 0 or hip.Z ~= 0 then
-			print("air pose: " .. side .. " leg should bend slightly", hip and tostring(hip), kn and tostring(kn))
-			bad += 1
+		check(hip and kn and math.abs(hip.X - knee * 0.5) < 1e-6 and math.abs(kn.X + knee) < 1e-6 and hip.Y == 0 and hip.Z == 0,
+			"air pose: " .. side .. " leg should bend slightly", hip and tostring(hip), kn and tostring(kn))
+	end
+	inLimits(pose, "air pose")
+	check(knee > 0 and knee <= 45, "air knee bend should be slight", knee)
+	check(not live and state.hipYaw == 0 and state.moveLegs == nil, "air pose: no live move, no hip turn, legs not animated by a move")
+
+	-- the legs swing apart with the spin and straighten as they open; letting go closes them
+	local S = Config.FlipLegSpread
+	local function spin(v, secs)
+		state.airSpin = v
+		local p
+		for _ = 1, math.floor(secs * 60) do
+			p = FighterPoser.Compute(state, 1 / 60)
+		end
+		return p
+	end
+	local front = spin(Vector2.new(1, 0), 1)
+	check(front.RightHip.X > S * 0.8 and front.LeftHip.X < -20 and front.RightKnee.X > -3 and front.LeftKnee.X > -3,
+		"W: the legs should split, right leg forward, knees straight", tostring(front.RightHip), tostring(front.LeftHip), tostring(front.RightKnee))
+	inLimits(front, "front flip legs")
+	local back = spin(Vector2.new(-1, 0), 1)
+	check(back.LeftHip.X > S * 0.8 and back.RightHip.X < -20, "S: the split should swap legs", tostring(back.RightHip), tostring(back.LeftHip))
+	inLimits(back, "back flip legs")
+	local cart = spin(Vector2.new(0, 1), 1)
+	check(cart.RightHip.Z > S * 0.5 and cart.LeftHip.Z < -S * 0.5 and cart.RightHip.Z > -cart.LeftHip.Z,
+		"D: the legs should straddle, right a little wider", tostring(cart.RightHip), tostring(cart.LeftHip))
+	inLimits(cart, "cartwheel legs")
+	local both = spin(Vector2.new(-0.71, -0.71), 1)
+	inLimits(both, "diagonal spin legs")
+	local opening = FighterPoser.Compute(state, 1 / 60) -- (already open: steady)
+	check((opening.RightHip - both.RightHip).Magnitude < 1, "the legs should hold their spread while the spin is held")
+	local closed = spin(Vector2.zero, 1)
+	check(math.abs(closed.RightHip.X - knee * 0.5) < 1 and math.abs(closed.RightKnee.X + knee) < 1 and math.abs(closed.RightHip.Z) < 1,
+		"letting go should close the legs again", tostring(closed.RightHip), tostring(closed.RightKnee))
+	state.airSpin = Vector2.new(1, 0)
+	local first = FighterPoser.Compute(state, 1 / 60)
+	check(first.RightHip.X < knee * 0.5 + S * 0.5, "the legs should swing open over a moment, not snap", tostring(first.RightHip))
+	state.airSpin = Vector2.zero
+	spin(Vector2.zero, 1)
+
+	-- a punch in the air: the punching arm moves, the other stays down, the hips don't turn
+	state.guarding = false
+	local jab = Styles2.FindMove("Boxer.Jab")
+	state.move = jab
+	local a0 = MoveRunner.FirstActive(jab) or 0
+	state.moveTime = a0 + 0.01
+	local jp, _, jlive = FighterPoser.Compute(state, 1 / 60)
+	local keyed = {}
+	for _, kf in jab.keyframes do
+		for joint in kf.pose do
+			keyed[joint] = true
 		end
 	end
-	for joint, v in pose do
-		if JointLimits.IsJoint(joint) and (JointLimits.Clamp(joint, v) - v).Magnitude > 0.5 then
-			print("air pose outside joint limits", joint, tostring(v))
-			bad += 1
+	local arm = if keyed.LeftShoulder then "Left" else "Right"
+	local other = if arm == "Left" then "Right" else "Left"
+	check(jlive, "a punch in the air should be live in its active window")
+	check(jp[arm .. "Shoulder"].X > 45, "air punch: the punching arm should come up", tostring(jp[arm .. "Shoulder"]))
+	check(jp[other .. "Shoulder"].Magnitude < 1e-6, "air punch: the other arm stays down", tostring(jp[other .. "Shoulder"]))
+	check(state.hipYaw == 0 and state.moveLegs == nil, "air punch: no hip turn, the balance doesn't own the legs up there")
+	inLimits(jp, "air punch")
+
+	-- a jump kick: the kicking leg goes out as keyed, the other tucks up under the body
+	for _, id in { "Brawler.FrontKick", "Kicker.HighKick", "Kicker.Roundhouse", "Boxer.ToeKick" } do
+		local kick = Styles2.FindMove(id)
+		state.move = kick
+		local peak, peakT = -math.huge, 0
+		for i = 0, 60 do
+			local t = i / 60 * MoveRunner.Duration(kick)
+			local mp = MoveRunner.Sample(kick, t)
+			local lift = mp.RightHip and FighterPoser.LegLift(mp.RightHip) or -math.huge
+			if lift > peak then
+				peak, peakT = lift, t
+			end
 		end
+		state.moveTime = peakT
+		local kp = FighterPoser.Compute(state, 1 / 60)
+		local mp = MoveRunner.Sample(kick, peakT)
+		check((kp.RightHip - mp.RightHip).Magnitude < 1e-6, id .. " in the air: the kicking leg follows the move")
+		check(kp.LeftHip.X > 30 and kp.LeftKnee.X < -60, id .. " in the air: the other leg should tuck", tostring(kp.LeftHip), tostring(kp.LeftKnee))
+		check(kp.Waist.X > 0, id .. " in the air: lean back into the kick")
+		inLimits(kp, id .. " in the air")
+		-- spinning keeps the legs open instead (a split kick)
+		local sk = spin(Vector2.new(1, 0), 0.5)
+		state.moveTime = peakT
+		sk = FighterPoser.Compute(state, 1 / 60)
+		check(sk.LeftHip.X < 0, id .. " while flipping: the other leg should split back, not tuck", tostring(sk.LeftHip))
+		inLimits(sk, id .. " split kick")
+		spin(Vector2.zero, 1)
 	end
-	if knee <= 0 or knee > 45 then
-		print("air knee bend should be slight", knee)
-		bad += 1
-	end
-	if live or state.hipYaw ~= 0 or state.moveLegs ~= nil then
-		print("air pose: no live move, no hip turn, legs not animated by a move")
-		bad += 1
-	end
+	state.move = jab
+	state.moveTime = 0.1
+	state.guarding = true
 	-- landing: back to the normal pose
 	state.air = false
 	state.move = nil
@@ -591,6 +683,82 @@ do
 	failures += bad
 	if bad == 0 then
 		print(string.format("jump flip ok (%.1f studs, %.2f s up, %d deg/s spin)", height, air, Config.FlipSpeed))
+	end
+end
+
+-- copying a class move into the editor: the draft holds every joint (the stance where the move
+-- keys nothing), and saving it unchanged gives back a move that keys the same joints and plays
+-- the same, whichever class's stance the editor filled it with
+do
+	local MoveDraft = shim.require("MoveDraft")
+	local MoveRunner = shim.require("MoveRunner")
+	local Styles2 = shim.require("Styles")
+	local bad, n = 0, 0
+	for _, owner in Styles2.List do
+		local stance = {}
+		for _, j in JointLimits.Joints do
+			stance[j] = owner.stance[j] or Styles2.LegRest[j] or Vector3.zero
+		end
+		for _, style in Styles2.List do
+			for id, move in style.moves do
+				n += 1
+				local filled = MoveDraft.Fill(move, stance)
+				local keep = MoveDraft.Used(filled, stance, move.hand)
+				local kfs = {}
+				for i, k in move.keyframes do
+					local pose = {}
+					for j, v in filled[i] do
+						if keep[j] then
+							pose[j] = v
+						end
+					end
+					table.insert(kfs, { t = k.t, pose = pose, active = k.active, strength = k.strength, ease = k.ease })
+				end
+				local copy = table.clone(move)
+				copy.keyframes = kfs
+				local want, got = {}, {}
+				for _, j in MoveRunner.Joints(move) do
+					want[j] = true
+				end
+				for _, j in MoveRunner.Joints(copy) do
+					got[j] = true
+				end
+				for j in got do
+					if not want[j] and not MoveDraft.StrikeJoints(move.hand)[j] then
+						print(`{id} copied under {owner.id} stance: keys {j}, which the class move doesn't`)
+						bad += 1
+					end
+				end
+				for j in want do
+					if not got[j] then
+						print(`{id} copied under {owner.id} stance: lost {j}`)
+						bad += 1
+					end
+				end
+				local dur = MoveRunner.Duration(move)
+				for i = 0, 40 do
+					local t = dur * i / 40
+					local a = MoveRunner.Sample(move, t)
+					local b = MoveRunner.Sample(copy, t)
+					for j, v in a do
+						if not b[j] or (b[j] - v).Magnitude > 1e-6 then
+							print(`{id} copied under {owner.id} stance: {j} plays differently at {t}`)
+							bad += 1
+							break
+						end
+					end
+				end
+				local ok, why = MoveValidator.Validate(copy)
+				if not ok then
+					print(`{id} copy no longer valid: {why}`)
+					bad += 1
+				end
+			end
+		end
+	end
+	failures += bad
+	if bad == 0 then
+		print(`class move copies ok ({n} copies)`)
 	end
 end
 

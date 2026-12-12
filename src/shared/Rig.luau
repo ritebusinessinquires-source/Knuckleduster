@@ -39,11 +39,13 @@ export type Driver = {
 	humanoid: Humanoid,
 	joints: { [string]: Joint },
 	strength: number,
+	legTone: number, -- extra multiplier on the hips' and knees' muscles (loose legs in the air)
 	simulate: boolean,
 	info: BodyInfo, -- measurements for FighterPoser and Balance (lying depth, arms, legs)
 	SetPose: (self: Driver, pose: Pose) -> (),
 	Reset: (self: Driver) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
+	SetLegTone: (self: Driver, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
 	PartSpeed: (self: Driver, part: BasePart) -> number,
 	PartVelocity: (self: Driver, part: BasePart) -> Vector3,
@@ -268,6 +270,7 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 		humanoid = humanoid,
 		joints = getJoints(character),
 		strength = 1,
+		legTone = 1,
 		simulate = simulate,
 		info = Rig.Measure(character, humanoid),
 	} :: any
@@ -311,6 +314,11 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 						mu.target.CFrame = j.motor.C0 * CFrame.fromEulerAnglesXYZ(math.rad(target.X), math.rad(target.Y), math.rad(target.Z))
 					end
 					local regionTorque, regionSpeed = Ragdoll.RegionTone(name)
+					local legTone = self.legTone
+					if legTone ~= 1 and (string.find(name, "Hip", 1, true) or string.find(name, "Knee", 1, true)) then
+						regionTorque *= legTone
+						regionSpeed *= math.sqrt(legTone)
+					end
 					local want = mu.base * torqueMult * regionTorque
 					local align = mu.align
 					if math.abs(align.MaxTorque - want) > want * 0.03 then
@@ -338,6 +346,11 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 	-- 1 = normal; lower = weaker, laggier muscles (tired, just got hit); higher = snappier
 	function driver.SetStrength(self: Driver, mult: number)
 		self.strength = math.clamp(mult, 0.05, 3)
+	end
+
+	-- The legs' muscles on top of that: 1 normal, lower = the legs swing freer on their hinges.
+	function driver.SetLegTone(self: Driver, mult: number)
+		self.legTone = math.clamp(mult, 0.05, 2)
 	end
 
 	-- Re-finds joints and muscles if the character's parts were replaced or arrived late.

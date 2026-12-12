@@ -127,21 +127,46 @@ local BINDING_LABELS = {
 }
 
 function Menu.ShowPresetPicker(style: any)
-	local overlay = UI.panel({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(360, 380), ZIndex = 5, Parent = window })
+	local overlay = UI.panel({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(400, 400), ZIndex = 5, Parent = window })
 	UI.pad(12).Parent = overlay
 	UI.label(`{style.name} moves`, { Font = T.Title, TextSize = 18, Parent = overlay })
-	UI.label("Copy one into your library to edit it.", { Position = UDim2.fromOffset(0, 22), TextColor3 = T.Sub, TextSize = 13, Parent = overlay })
+	UI.label("Copy one into your library, or edit a copy in the move editor.", { Position = UDim2.fromOffset(0, 22), TextColor3 = T.Sub, TextSize = 13, Parent = overlay })
 	local list = UI.scroll({ Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 1, -90), Parent = overlay })
 	UI.list(Enum.FillDirection.Vertical, 4).Parent = list
-	for i, binding in Styles.Bindings do
+	-- the class's keys first, then any move it has that isn't on a key
+	local rows: { { id: string, label: string } } = {}
+	local seen: { [string]: boolean } = {}
+	for _, binding in Styles.Bindings do
 		local id = style.bindings[binding]
+		if id and style.moves[id] and not seen[id] then
+			seen[id] = true
+			table.insert(rows, { id = id, label = BINDING_LABELS[binding] or binding })
+		end
+	end
+	local rest: { string } = {}
+	for id in style.moves do
+		if not seen[id] then
+			table.insert(rest, id)
+		end
+	end
+	table.sort(rest)
+	for _, id in rest do
+		table.insert(rows, { id = id, label = "no key" })
+	end
+	for i, r in rows do
+		local id = r.id
 		local move = style.moves[id]
 		local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 44), LayoutOrder = i, Parent = list })
 		local icon = IconRenderer.Create(Icons.For(move), { Size = UDim2.fromOffset(42, 42), Parent = row })
 		UI.corner(6).Parent = icon
-		UI.label(`{move.name}  ({BINDING_LABELS[binding] or binding})`, { Position = UDim2.fromOffset(50, 0), Size = UDim2.new(1, -130, 1, 0), TextSize = 14, Parent = row })
-		UI.button("Copy", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 8), Size = UDim2.fromOffset(70, 28), TextSize = 13, Parent = row }, function()
+		UI.label(`{move.name}  ({r.label})`, { Position = UDim2.fromOffset(50, 0), Size = UDim2.new(1, -196, 1, 0), TextSize = 14, TextWrapped = true, Parent = row })
+		UI.button("Copy", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -72, 0, 8), Size = UDim2.fromOffset(62, 28), TextSize = 13, Parent = row }, function()
 			report(invoke("CopyPreset", id), `Copied {move.name}.`)
+		end)
+		UI.button("Edit", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 8), Size = UDim2.fromOffset(62, 28), TextSize = 13, Parent = row }, function()
+			-- (a copy: saving it adds it to the library; the class move stays as it is)
+			overlay:Destroy()
+			Menu.OnEditMove(move)
 		end)
 	end
 	UI.button("Close", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 0), Parent = overlay }, function()

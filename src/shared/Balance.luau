@@ -421,6 +421,20 @@ function Balance.Jump(c: Controller, up: number, yaw: number)
 	c.touchdown = false
 end
 
+-- In the air (a move's lunge, a jump kick): throws the whole body along `velocity` (horizontal),
+-- never past `maxSpeed` studs/s across the ground.
+function Balance.AirPush(c: Controller, velocity: Vector3, maxSpeed: number)
+	local add = flat(velocity)
+	for _, p in c.parts do
+		local v = p.AssemblyLinearVelocity
+		local h = flat(v) + add
+		if h.Magnitude > maxSpeed then
+			h = h.Unit * maxSpeed
+		end
+		p.AssemblyLinearVelocity = Vector3.new(h.X, v.Y, h.Z)
+	end
+end
+
 -- Knocks the whole body by `velocity` (knockback): it has to step or brake to stay up. Call on
 -- the machine that simulates the body.
 function Balance.Push(model: Model, velocity: Vector3)

@@ -5,7 +5,8 @@
 -- body lies limp. Returns joint angles (the muscle targets, Rig.luau); the legs' angles are
 -- replaced by Balance.luau's stepping, except for legs a move animates (kicks, stomps). The
 -- get-up's pelvis height and body pitch go to Balance through the state. In the air after a jump
--- the fighter holds the plain default pose with the legs a little bent (FighterPoser.AirPose).
+-- the fighter holds the plain default pose with the legs a little bent, and the legs hinge apart
+-- with the spin (FighterPoser.AirPose); a move started up there plays over it (jump kicks).
 
 local Config = require(script.Parent.Config)
 local JointLimits = require(script.Parent.JointLimits)
@@ -42,6 +43,8 @@ export type State = {
 	getUpPitch: number, -- get-up: the body's pitch (degrees; -90 face down, 90 face up)
 	moveLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
 	air: boolean, -- jumping / flipping: the default pose, legs a little bent
+	airSpin: Vector2, -- in the air: the spin being held (X: W/S flip, Y: A/D cartwheel; -1..1)
+	airLegs: Vector2, -- airSpin smoothed: how far the legs have swung apart
 }
 
 -- Classic blocky R15 measurements, used until a rig reports its own.
@@ -81,6 +84,8 @@ function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 		getUpPitch = 0,
 		moveLegs = nil,
 		air = false,
+		airSpin = Vector2.zero,
+		airLegs = Vector2.zero,
 	}
 end
 
@@ -481,9 +486,28 @@ function FighterPoser.SwingArm(joint: string, angles: Vector3, yaw: number): Vec
 end
 
 -- In the air: the standard default pose (arms straight down at the sides, head and chest square)
--- with the knees bent by Config.FlipKneeBend and the hips half that.
-function FighterPoser.AirPose(): Pose
+-- with the knees bent by Config.FlipKneeBend and the hips half that. `spread` (the spin held,
+-- smoothed; -1..1 on each axis) swings the legs apart on their hip hinges, straightening as they
+-- open: flipping (X: + forward, W) splits them front and back, the leading leg up (the right one
+-- on a front flip, the left on a back flip); cartwheeling (Y) opens them sideways in a straddle,
+-- the leg on the side you roll toward a little wider. Config.FlipLegSpread is the full swing.
+function FighterPoser.AirPose(spread: Vector2?): Pose
 	local knee = Config.FlipKneeBend
+	local sp = spread or Vector2.zero
+	local p = math.clamp(sp.X, -1, 1)
+	local r = math.clamp(sp.Y, -1, 1)
+	local open = math.min(1, math.abs(p) + math.abs(r))
+	local bend = knee * (1 - open)
+	local S = Config.FlipLegSpread
+	-- split: the leading leg forward, the trailing one back (hips go back less far)
+	local fwd = math.abs(p) * S
+	local back = -math.abs(p) * math.min(S * 0.6, 45)
+	local rightX = if p >= 0 then fwd else back
+	local leftX = if p >= 0 then back else fwd
+	-- straddle: both legs out to the sides (+Z raises the right leg outward, -Z the left)
+	local wide = math.abs(r) * S * 0.85
+	local rightZ = wide * (1 + 0.2 * r)
+	local leftZ = -wide * (1 - 0.2 * r)
 	return {
 		RightShoulder = Vector3.zero,
 		LeftShoulder = Vector3.zero,
@@ -491,23 +515,91 @@ function FighterPoser.AirPose(): Pose
 		LeftElbow = Vector3.zero,
 		Waist = Vector3.zero,
 		Neck = Vector3.zero,
-		RightHip = Vector3.new(knee * 0.5, 0, 0),
-		LeftHip = Vector3.new(knee * 0.5, 0, 0),
-		RightKnee = Vector3.new(-knee, 0, 0),
-		LeftKnee = Vector3.new(-knee, 0, 0),
+		RightHip = Vector3.new(bend * 0.5 + rightX, 0, rightZ),
+		LeftHip = Vector3.new(bend * 0.5 + leftX, 0, leftZ),
+		RightKnee = Vector3.new(-bend, 0, 0),
+		LeftKnee = Vector3.new(-bend, 0, 0),
 	}
+end
+
+-- Jumping: the air pose with the legs swung apart by the spin, and any move played over it. A
+-- kick in the air is a flying kick: unless the spin is opening the legs, the other leg tucks up
+-- under the body as the kicking leg goes out. Kicks lean back, punches lean in.
+local TUCK_HIP, TUCK_KNEE = 60, -105
+
+-- How far a hip pose lifts the leg from hanging straight down (degrees; 90 = level), forward
+-- or out to the side alike: the leg's direction is R * (0, -1, 0) with R = Rx * Ry * Rz.
+function FighterPoser.LegLift(hip: Vector3): number
+	local x, y, z = math.rad(hip.X), math.rad(hip.Y), math.rad(hip.Z)
+	local dy = -math.cos(z) * math.cos(x) + math.sin(z) * math.sin(y) * math.sin(x)
+	return math.deg(math.acos(math.clamp(-dy, -1, 1)))
+end
+
+-- Kicks lean the chest back against the raised leg: the higher the kick, the further back
+-- (degrees of waist X; Config.KickLean at hip height).
+local function kickLean(keyed: Pose?): number
+	local lift = 0
+	for _, side in { "Right", "Left" } do
+		local h = keyed and keyed[`{side}Hip`]
+		if h then
+			lift = math.max(lift, FighterPoser.LegLift(h))
+		end
+	end
+	return 6 + Config.KickLean * math.clamp(lift / 90, 0, 1.3)
+end
+local function airCompute(state: State, dt: number): (Pose, number, boolean)
+	-- the legs follow the spin with a little lag (quick to open, slower to close)
+	local want = state.airSpin
+	local legs = state.airLegs
+	local tau = if want.Magnitude > legs.Magnitude then 0.08 else 0.18
+	legs = legs:Lerp(want, 1 - math.exp(-dt / tau))
+	state.airLegs = legs
+	local pose = FighterPoser.AirPose(legs)
+	local strength, live = 1, false
+	local move = state.move
+	if move then
+		local mp, st, active = MoveRunner.Sample(move, state.moveTime)
+		for joint, v in mp do
+			pose[joint] = v
+		end
+		strength = st
+		live = active
+		if move.hand == "Kick" then
+			local open = math.min(1, math.abs(legs.X) + math.abs(legs.Y))
+			for _, side in { "Right", "Left" } do
+				local other = if side == "Right" then "Left" else "Right"
+				local kickHip = mp[`{side}Hip`]
+				if kickHip and not mp[`{other}Hip`] then
+					local up = math.clamp((FighterPoser.LegLift(kickHip) - 15) / 60, 0, 1) * (1 - open)
+					local hip = pose[`{other}Hip`] or Vector3.zero
+					local knee = pose[`{other}Knee`] or Vector3.zero
+					pose[`{other}Hip`] = hip:Lerp(Vector3.new(TUCK_HIP, hip.Y, hip.Z), up)
+					pose[`{other}Knee`] = knee:Lerp(Vector3.new(TUCK_KNEE, 0, 0), up)
+				end
+			end
+			local lean = kickLean(mp)
+			pose.Waist = Vector3.new(lean, 0, 0)
+			pose.Neck = Vector3.new(-lean * 0.6, 0, 0)
+		elseif FighterPoser.IsPunch(move) then
+			local drive = math.max(0, FighterPoser.PunchDrive(move, state.moveTime))
+			pose.Waist = Vector3.new(-drive * Config.PunchLean, 0, 0)
+			pose.Neck = Vector3.new(drive * Config.PunchLean * 0.6, 0, 0)
+		end
+	end
+	state.moveLegs = nil
+	state.hipYaw = 0
+	state.getUpDrop = 0
+	state.getUpPitch = 0
+	return pose, strength, live
 end
 
 -- Returns the pose, a stiffness multiplier and whether a move is live. Get-ups also set
 -- state.getUpDrop / getUpPitch (the pelvis height and body pitch Balance lifts the body to).
 function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 	if state.air and not state.downed then
-		state.moveLegs = nil
-		state.hipYaw = 0
-		state.getUpDrop = 0
-		state.getUpPitch = 0
-		return FighterPoser.AirPose(), 1, false
+		return airCompute(state, dt)
 	end
+	state.airLegs = Vector2.zero
 	local pose: Pose = {}
 	-- arms: hands down at the sides, also while attacking (a move moves only the joints it
 	-- animates; a held fist goes where the mouse puts it); the guard (F) raises both
@@ -579,8 +671,8 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 	local twist = math.clamp(bodyTwist + lead * 0.7, -60, 60)
 	-- (+X on the waist tilts the chest back: a slight forward hunch, leaning back on kicks,
 	-- forward into punches)
-	local kickLean = if move and move.hand == "Kick" and not state.downed then 10 else 0
-	local waistX = kickLean - 4 + breath * 1.2 - math.max(0, drive) * Config.PunchLean
+	local lean = if move and move.hand == "Kick" and not state.downed then kickLean(keyed) else 0
+	local waistX = lean - 4 + breath * 1.2 - math.max(0, drive) * Config.PunchLean
 	pose.Waist = Vector3.new(waistX, twist, 0)
 	-- the head stays on the target while the hips and chest turn under it
 	pose.Neck = Vector3.new(-waistX * 0.6, -(bodyTwist + state.hipYaw) * 0.7 + lead * 0.4, 0)

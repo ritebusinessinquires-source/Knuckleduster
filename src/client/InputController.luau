@@ -3,8 +3,8 @@
 -- PC (Half Sword-style hands): hold LMB / RMB to raise your left / right fist and move it with
 -- the mouse; both = high guard; double-click = jab; Alt + mouse = straight punch.
 -- Mouse (no button held) turns. E/R/T/C hotbar, Q kick (stomp on a downed foe), F guard,
--- G grab, Space jump (WASD flips you in the air), V dodge, Shift run, Z lock-on, B taunt, M menu,
--- H controls panel, K collapse. Knocked down: hold any direction to push up and rise (let go and
+-- G grab, Space jump (WASD flips you in the air; Q, a click or the hotbar attacks up there: jump
+-- kicks), V dodge, Shift run, Z lock-on, B taunt, M menu, H controls panel, K collapse. Knocked down: hold any direction to push up and rise (let go and
 -- you drop again). Controller: A jump, L1 + A dodge.
 
 local Players = game:GetService("Players")
