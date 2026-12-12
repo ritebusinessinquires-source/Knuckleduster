@@ -8,12 +8,15 @@
 -- The server decides who holds what and publishes it as two ObjectValues:
 --   on the grabber:  KD_Holding = the held model
 --   on the held one: KD_HeldBy  = the grabber's model
--- each carrying, for every hand that holds, <Hand>Part (the held part's name) and <Hand>Point
--- (where on that part, in its own space).
+-- each carrying, for every hand that holds, <Hand>Part (the held part's name), <Hand>Point
+-- (where on that part, in its own space) and <Hand>Anchor (where the holder's fist stays, in its
+-- HumanoidRootPart's space: the hand holds firm where it caught, it doesn't follow you around).
 --
 -- The pull is capped. A one-handed grip drags you across the floor (or down), never up: it
 -- can't pick you up, standing or limp. Drag hard enough and you're pulled off balance, and
--- fall over like any other fall. Only a grip with both hands lifts.
+-- fall over like any other fall. Only a grip with both hands lifts. While you're held your legs
+-- can't drive you as hard (Grip.Held: the grip wins a tug of war), and an arm someone holds has
+-- weak muscles (and the server makes its hits weak): it can't swing freely.
 
 local Workspace = game:GetService("Workspace")
 
@@ -109,6 +112,23 @@ function Grip.Link(model: Model, name: string): (Instance?, Model?, number)
 		return link, nil, 0
 	end
 	return link, other, Grip.Count(link)
+end
+
+-- Held: how much of its drive the body keeps (Balance's `restrain`; 1 when nobody holds it),
+-- and which of its arms ("Left"/"Right") a hand holds.
+function Grip.Held(model: Model): (number, { [string]: boolean })
+	local link, grabber, hands = Grip.Link(model, Grip.HeldByName)
+	local arms: { [string]: boolean } = {}
+	if not link or not grabber or hands == 0 then
+		return 1, arms
+	end
+	for _, hand in Grip.Hands do
+		local partName = link:GetAttribute(hand .. "Part")
+		if type(partName) == "string" and string.find(partName, "Arm", 1, true) then
+			arms[if string.sub(partName, 1, 4) == "Left" then "Left" else "Right"] = true
+		end
+	end
+	return if hands >= 2 then Config.GripHeldDrive2 else Config.GripHeldDrive, arms
 end
 
 -- One hand's grip: the held part, the held point (world), the fist (the forearm) and the fist
@@ -247,9 +267,10 @@ function Grip.Step(model: Model, state: State)
 	(vf :: VectorForce).Force = back
 end
 
--- Where the holding hands reach (root space, for FighterPoser's hand targets): one hand to the
--- point it holds; with both, the arms draw what they hold in to the chest (that's how a body
--- gets picked up).
+-- Where the holding hands reach (root space, for FighterPoser's hand targets): one hand stays
+-- where it caught (its anchor: the arm holds firm, so moving away stretches the grip and it
+-- pulls); with both, the arms draw what they hold in to the chest (that's how a body gets picked
+-- up).
 function Grip.HandTargets(model: Model, root: BasePart, body: BodyInfo): { [string]: Vector3 }?
 	local hold, held, n = Grip.Link(model, Grip.HoldingName)
 	if not hold or not held or n == 0 then
@@ -260,9 +281,12 @@ function Grip.HandTargets(model: Model, root: BasePart, body: BodyInfo): { [stri
 	for _, hand in Grip.Hands do
 		local part, p = Grip.HandPoints(hold, held, model, hand)
 		if part then
+			local anchor = hold:GetAttribute(hand .. "Anchor")
 			if n >= 2 then
 				local side = if hand == "Left" then -1 else 1
 				out[hand] = Vector3.new(side * 0.35, 1.0, -reach * Config.GripCarryReach)
+			elseif typeof(anchor) == "Vector3" then
+				out[hand] = anchor
 			else
 				out[hand] = root.CFrame:PointToObjectSpace(p)
 			end

@@ -60,6 +60,7 @@ export type Input = {
 	getUpPitch: number?, -- the get-up's body pitch (degrees)
 	freeLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
 	flip: Vector2?, -- in the air: spin input, X forward (+1 = W, a front flip), Y right (+1 = D)
+	restrain: number?, -- 0..1: share of the drive left to the body (someone holds it: Grip.Restrain); 1 when free
 }
 
 type Swing = { from: Vector3, t0: number, dur: number, land: Vector3 }
@@ -721,7 +722,8 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 
 	-- drive --------------------------------------------------------------------------------
 	local kv = if dash then 30 else B.DriveGain
-	local amax = if dash then 600 else B.DriveAccel * (0.5 + 0.5 * firm)
+	-- (held by a grab the legs can't drive the body as hard: the grip's pull wins, and drags it)
+	local amax = if dash then 600 else B.DriveAccel * (0.5 + 0.5 * firm) * (input.restrain or 1)
 	local aH = (vDes - flat(vPel)) * kv
 	if not moving and grounded then
 		-- standing still: settle the hips back over the feet

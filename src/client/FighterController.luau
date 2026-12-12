@@ -812,8 +812,14 @@ local function step(dt: number)
 		return
 	end
 	local t = os.clock()
-	-- grips: pulled toward whoever holds us, and back toward whatever we hold
+	-- grips: pulled toward whoever holds us, and back toward whatever we hold. Held, the legs
+	-- drive weaker (the grip wins a tug of war) and a held arm's muscles go weak, so it can't
+	-- swing freely.
 	Grip.Step(c, gripState)
+	local restrain, heldArms = Grip.Held(c)
+	for _, side in Grip.Hands do
+		d:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
+	end
 	if t >= nextMaintain then
 		nextMaintain = t + 0.5
 		d:Maintain()
@@ -1048,6 +1054,7 @@ local function step(dt: number)
 		local inAir = airborne
 		balanced = Balance.Step(b, dt, {
 			mode = if inAir then "air" else "stand",
+			restrain = restrain,
 			move = wish * speed,
 			yaw = (bodyYaw or 0) + poser.hipYaw, -- (+ the hips turning into a punch)
 			strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),

@@ -41,8 +41,9 @@ export type Hold = { aim: Vector3, swing: Vector2?, hits: { [Model]: number } } 
 
 export type MoveInfo = { name: string, code: string?, presetId: string?, author: number }
 
--- One hand's hold: which of the held body's parts, and where on it (in its space).
-type GripHand = { part: BasePart, point: Vector3, slip: number }
+-- One hand's hold: which of the held body's parts, where on it (in its space), and where the
+-- holder's fist stays (in the holder's root space).
+type GripHand = { part: BasePart, point: Vector3, anchor: Vector3, slip: number }
 type Grab = {
 	target: any, -- Fighter
 	hands: { [string]: GripHand },
@@ -768,6 +769,22 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 end
 
 -- Shared by validated player claims and trusted server bots.
+-- Is `side`'s arm ("Left"/"Right") held by whoever grabbed `f`? (Its hits are weak.)
+local function armHeld(f: Fighter, side: string): boolean
+	local by = f.grabbedBy
+	local g = by and by.grab
+	if not g or g.target ~= f then
+		return false
+	end
+	for _, h in g.hands do
+		local name = h.part.Name
+		if name == side .. "UpperArm" or name == side .. "LowerArm" then
+			return true
+		end
+	end
+	return false
+end
+
 function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number): number?
 	local cur = attacker.current
 	if not cur then
@@ -782,6 +799,9 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	local damage = HitMath.Damage(speed, mult) -- faster punches hurt more (shared/HitMath)
 	if victim.guarding and Config.ArmParts[part.Name] then
 		damage *= 1 - styleOf(victim).stats.guardReduction
+	end
+	if (move.hand == "Left" or move.hand == "Right") and armHeld(attacker, move.hand) then
+		damage *= Config.GripArmDamage -- (thrown with an arm someone holds)
 	end
 	-- hitting an arm that holds you knocks that hand off
 	local grabber = victim.grab
@@ -809,6 +829,9 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	local damage = HitMath.Damage(speed, mult)
 	if victim.guarding and Config.ArmParts[part.Name] then
 		damage *= 1 - styleOf(victim).stats.guardReduction
+	end
+	if armHeld(attacker, hand) then
+		damage *= Config.GripArmDamage -- (swung with an arm someone holds)
 	end
 	attacker.stamina = math.max(0, attacker.stamina - Config.HandStamina)
 	attacker.lastStaminaUse = now()
@@ -985,6 +1008,7 @@ local function setGripHand(g: Grab, hand: string, h: GripHand?)
 	for _, link in { g.holding, g.heldBy } do
 		link:SetAttribute(hand .. "Part", if h then h.part.Name else nil)
 		link:SetAttribute(hand .. "Point", if h then h.point else nil)
+		link:SetAttribute(hand .. "Anchor", if h then h.anchor else nil)
 	end
 end
 
@@ -1071,8 +1095,22 @@ function CombatService.TryGrab(f: Fighter, target: Fighter, hand: string): (bool
 		setAttr(f, "Grabbing", true)
 		setAttr(target, "Grabbed", true)
 	end
+	-- the fist holds firm where it caught (in our root's space), no further out than the arm
+	-- reaches from the shoulder: the held body moving away stretches the grip, and it pulls
+	local held = (best :: BasePart).CFrame * bestPoint
+	local anchorWorld = held
+	local upper = f.model:FindFirstChild(hand .. "UpperArm")
+	local motor = upper and upper:FindFirstChild(hand .. "Shoulder")
+	if upper and upper:IsA("BasePart") and motor and motor:IsA("Motor6D") then
+		local shoulder = (chest.CFrame * motor.C0).Position
+		local reach = (upper.Size.Y + arm.Size.Y) * 0.9
+		local out = held - shoulder
+		if out.Magnitude > reach then
+			anchorWorld = shoulder + out.Unit * reach
+		end
+	end
 	local grab = g :: Grab
-	setGripHand(grab, hand, { part = best :: BasePart, point = bestPoint, slip = 0 })
+	setGripHand(grab, hand, { part = best :: BasePart, point = bestPoint, anchor = f.root.CFrame:PointToObjectSpace(anchorWorld), slip = 0 })
 	f.grabHands = gripCount(grab)
 	setAttr(f, "GrabHands", f.grabHands)
 	setAttr(target, "GrabHands", f.grabHands)
@@ -1496,10 +1534,15 @@ posePlayers = function(dt: number)
 		state.handSwing = swings
 		local pose, strength = FighterPoser.Compute(state, dt)
 		local awake = Balance.Strength(f.consciousness)
+		local restrain, heldArms = Grip.Held(model)
+		for _, side in Grip.Hands do
+			s.driver:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
+		end
 		local balanced = 1
 		if b then
 			balanced = Balance.Step(b, dt, {
 				mode = if state.getUp then "getup" else "stand",
+				restrain = restrain,
 				move = Vector3.zero,
 				yaw = s.yaw + state.hipYaw,
 				strength = if state.getUp then 1 else awake,

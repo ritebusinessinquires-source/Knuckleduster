@@ -362,10 +362,16 @@ local function step(dt: number)
 		elseif cur then
 			speed *= 0.55
 		end
+		-- held by a grab: the legs drive weaker, and a held arm's muscles go weak
+		local restrain, heldArms = Grip.Held(f.model)
+		for _, side in Grip.Hands do
+			bot.driver:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
+		end
 		local balanced = 1
 		if b then
 			balanced = Balance.Step(b, dt, {
 				mode = "stand",
+				restrain = restrain,
 				move = bot.moveDir * speed,
 				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch)
 				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),

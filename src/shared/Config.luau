@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 29 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 30 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -230,13 +230,17 @@ Config.GripDrain = 4 -- stamina per second per holding hand
 Config.GripReachTime = 1.5 -- s a grab press keeps the hand reaching for something to hold
 Config.GripCatch = 1.2 -- studs from a reaching fist to a body part that count as touching it
 Config.GripReach = 1 -- studs a hold may lie past the class's grab range from the chest (network slack)
-Config.GripStiffness = 40 -- spring: studs/s² of pull per stud the hold is stretched...
+Config.GripStiffness = 90 -- spring: studs/s² of pull per stud the hold is stretched...
 Config.GripSlack = 0.35 -- ...past this
-Config.GripDamping = 6 -- 1/s: how hard it resists the hold and the fist moving apart
+Config.GripDamping = 8 -- 1/s: how hard it resists the hold and the fist moving apart
 Config.GripPull = 60 -- studs/s² most one hand pulls the whole body (sideways or down; never up)
 Config.GripTwoHands = 1.6 -- both hands pull this much harder...
 Config.GripLift = 1.4 -- ...and can lift, up to this many times the body's weight
 Config.GripReaction = 0.5 -- share of the pull the holder feels back on its own chest
+Config.GripHeldDrive = 0.35 -- share of its walking / bracing drive a body keeps while one hand holds it...
+Config.GripHeldDrive2 = 0.15 -- ...and while both do (so the grip wins: it can't just walk off)
+Config.GripArmTone = 0.3 -- an arm someone holds: its shoulder and elbow muscles at this strength...
+Config.GripArmDamage = 0.35 -- ...and its hits (moves and mouse swings) do this share of the damage
 Config.GripSlip = 4.5 -- studs a hand stretched from its hold for 0.3 s slips off
 Config.GripCarryReach = 0.6 -- both hands draw the hold in to this fraction of arm's reach in front of the chest
 Config.GrabShove = 0.5 -- attacking with one hand holding shoves (this share of a two-handed throw)

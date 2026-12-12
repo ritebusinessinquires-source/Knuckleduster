@@ -62,7 +62,11 @@ do
 	assert(math.abs(farTwo.X * 2 - Config.GripPull * Config.GripTwoHands * mass) < 1e-6, "both hands pull GripTwoHands harder")
 	local slack = Grip.Pull(p, Vector3.zero, Vector3.new(Config.GripSlack * 0.5, 0, 0), Vector3.zero, mass, 1)
 	assert(slack.Magnitude < 1e-9, "inside the slack nothing pulls")
-	print(string.format("grips ok (one hand: drag %.0f, lift 0; two hands: lift %.2fx body weight)", far.X / mass, two.Y * 2 / (108 * mass)))
+	-- held, the legs can't out-drive the grip (a tug of war the grip wins), with one hand or two
+	assert(Config.Balance.DriveAccel * Config.GripHeldDrive < Config.GripPull, "one hand must out-pull a held body's legs")
+	assert(Config.Balance.DriveAccel * Config.GripHeldDrive2 < Config.GripPull * Config.GripTwoHands, "both hands must out-pull a held body's legs")
+	assert(Config.GripArmTone < 1 and Config.GripArmDamage < 1, "a held arm is weaker")
+	print(string.format("grips ok (one hand: drag %.0f vs held legs %.0f, lift 0; two hands: lift %.2fx body weight)", far.X / mass, Config.Balance.DriveAccel * Config.GripHeldDrive, two.Y * 2 / (108 * mass)))
 end
 
 -- icons

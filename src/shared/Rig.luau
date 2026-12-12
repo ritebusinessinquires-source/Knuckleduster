@@ -40,12 +40,14 @@ export type Driver = {
 	joints: { [string]: Joint },
 	strength: number,
 	legTone: number, -- extra multiplier on the hips' and knees' muscles (loose legs in the air)
+	armTone: { [string]: number }, -- per side ("Left"/"Right"): the shoulder's and elbow's muscles (an arm someone holds)
 	simulate: boolean,
 	info: BodyInfo, -- measurements for FighterPoser and Balance (lying depth, arms, legs)
 	SetPose: (self: Driver, pose: Pose) -> (),
 	Reset: (self: Driver) -> (),
 	SetStrength: (self: Driver, mult: number) -> (),
 	SetLegTone: (self: Driver, mult: number) -> (),
+	SetArmTone: (self: Driver, side: string, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
 	PartSpeed: (self: Driver, part: BasePart) -> number,
 	PartVelocity: (self: Driver, part: BasePart) -> Vector3,
@@ -271,6 +273,7 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 		joints = getJoints(character),
 		strength = 1,
 		legTone = 1,
+		armTone = { Left = 1, Right = 1 },
 		simulate = simulate,
 		info = Rig.Measure(character, humanoid),
 	} :: any
@@ -319,6 +322,13 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 						regionTorque *= legTone
 						regionSpeed *= math.sqrt(legTone)
 					end
+					if string.find(name, "Shoulder", 1, true) or string.find(name, "Elbow", 1, true) then
+						local armTone = self.armTone[if string.sub(name, 1, 4) == "Left" then "Left" else "Right"] or 1
+						if armTone ~= 1 then
+							regionTorque *= armTone
+							regionSpeed *= math.sqrt(armTone)
+						end
+					end
 					local want = mu.base * torqueMult * regionTorque
 					local align = mu.align
 					if math.abs(align.MaxTorque - want) > want * 0.03 then
@@ -351,6 +361,11 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 	-- The legs' muscles on top of that: 1 normal, lower = the legs swing freer on their hinges.
 	function driver.SetLegTone(self: Driver, mult: number)
 		self.legTone = math.clamp(mult, 0.05, 2)
+	end
+
+	-- One arm's muscles on top of that: 1 normal, lower = weaker and slower (someone holds it).
+	function driver.SetArmTone(self: Driver, side: string, mult: number)
+		self.armTone[side] = math.clamp(mult, 0.05, 2)
 	end
 
 	-- Re-finds joints and muscles if the character's parts were replaced or arrived late.
