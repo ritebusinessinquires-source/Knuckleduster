@@ -325,7 +325,7 @@ Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `s
 
 - Rojo project with strict Luau, Wally manifest, Selene and StyLua configs (`default.project.json`, `selene.toml`, `stylua.toml`, `wally.toml`).
 - `tests/run_tests.luau` runs the pure shared modules under plain Luau: validates every preset move and checks the validator rejects bad moves.
-- Profiles use session locking (`UpdateAsync` lock with JobId, 10-minute stale timeout), autosave every 60 s and `BindToClose`, with schema migration on load, so moves and Cash are never lost or duplicated.
+- Profiles use session locking (`UpdateAsync` lock with JobId, 10-minute stale timeout), autosave every 60 s and `BindToClose`, with schema migration on load, so moves and Cash are never lost or duplicated. In Studio with **Enable Studio Access to API Services** off, every DataStore call fails with a 403: the server stops at the first one and plays on a fresh profile that isn't saved (one warning in the Output says how to turn access on), instead of retrying for two minutes and kicking you.
 - Maps are generated from code at server start, so the place file stays small and reviewable.
 
 ## Production roadmap

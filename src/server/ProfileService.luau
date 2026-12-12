@@ -103,6 +103,20 @@ local function lockId(): string
 	return if game.JobId ~= "" then game.JobId else "studio"
 end
 
+-- Studio with Game Settings > Security > "Enable Studio Access to API Services" off: every
+-- DataStore call fails at once with a 403. Retrying can't help, so Studio plays on a fresh
+-- profile that isn't saved.
+local studioOffline = false
+local function studioBlocked(err: any): boolean
+	if not RunService:IsStudio() then
+		return false
+	end
+	local text = tostring(err)
+	return string.find(text, "StudioAccessToApisNotAllowed", 1, true) ~= nil
+		or string.find(text, "API access is not enabled", 1, true) ~= nil
+		or string.find(text, "403", 1, true) == 1
+end
+
 local function retry<T>(fn: () -> T, attempts: number): (boolean, T | string)
 	local lastErr
 	for i = 1, attempts do
@@ -111,6 +125,9 @@ local function retry<T>(fn: () -> T, attempts: number): (boolean, T | string)
 			return true, result
 		end
 		lastErr = result
+		if studioBlocked(result) then
+			break
+		end
 		task.wait(math.min(2 ^ i, 8))
 	end
 	return false, tostring(lastErr)
@@ -124,7 +141,7 @@ local function loadProfile(player: Player): Session?
 	while releasing[player.UserId] and waited < 30 do
 		waited += task.wait(0.2)
 	end
-	if not store then
+	if not store or studioOffline then
 		return { data = defaults(), dirty = false, persistent = false, released = false }
 	end
 	local ds = store :: DataStore
@@ -144,6 +161,14 @@ local function loadProfile(player: Player): Session?
 				return old
 			end)
 		end, 3)
+		if not ok and studioBlocked(err) then
+			studioOffline = true
+			warn(
+				"[Knuckledust] Studio can't reach DataStores, so you're playing on a fresh profile that won't be saved. "
+					.. "To load and save real profiles here, turn on Game Settings > Security > Enable Studio Access to API Services."
+			)
+			return { data = defaults(), dirty = false, persistent = false, released = false }
+		end
 		if not ok then
 			warn("[Knuckledust] profile load failed", player.UserId, err)
 		end
