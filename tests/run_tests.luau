@@ -33,7 +33,37 @@ for _, style in Styles.List do
 		assert(move.icon and Icons.ById[move.icon], id .. " has no valid icon")
 	end
 end
-assert(#Styles.SlotKeys == 4 and Styles.SlotKeys[1] == "E" and Styles.SlotKeys[4] == "C", "hotbar keys are E R T C")
+assert(#Styles.SlotKeys == 4 and Styles.SlotKeys[1] == "R" and Styles.SlotKeys[4] == "X", "hotbar keys are R T C X")
+for _, key in Styles.SlotKeys do
+	assert(key ~= "Q" and key ~= "E", "Q and E are the grab keys only")
+end
+
+-- grips (shared/Grip.luau): one hand drags but never lifts, both hands lift
+do
+	_G.game = { -- (Grip reads gravity from Workspace)
+		GetService = function(_, name)
+			return { Gravity = 108, Name = name }
+		end,
+	}
+	local Grip = shim.require("Grip")
+	_G.game = nil
+	local mass = 10
+	local p = Vector3.new(0, 0, 0)
+	local above = Vector3.new(0.5, 4, 0) -- a body on the floor, the fist up above it
+	local one = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 1)
+	assert(one.Y <= 0, "one hand must never pull a body up")
+	assert(Grip.Pull(p, Vector3.new(0, -20, 0), above, Vector3.zero, mass, 1).Y <= 0, "not even damping a fall")
+	local two = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 2)
+	assert(two.Y * 2 > 108 * mass, "both hands should lift more than the body weighs")
+	assert(two.Y * 2 <= Config.GripLift * 108 * mass + 1e-6, "the lift is capped")
+	local far = Grip.Pull(p, Vector3.zero, Vector3.new(30, 0, 0), Vector3.zero, mass, 1)
+	assert(math.abs(far.X - Config.GripPull * mass) < 1e-6, "a one-hand drag is capped at GripPull")
+	local farTwo = Grip.Pull(p, Vector3.zero, Vector3.new(30, 0, 0), Vector3.zero, mass, 2)
+	assert(math.abs(farTwo.X * 2 - Config.GripPull * Config.GripTwoHands * mass) < 1e-6, "both hands pull GripTwoHands harder")
+	local slack = Grip.Pull(p, Vector3.zero, Vector3.new(Config.GripSlack * 0.5, 0, 0), Vector3.zero, mass, 1)
+	assert(slack.Magnitude < 1e-9, "inside the slack nothing pulls")
+	print(string.format("grips ok (one hand: drag %.0f, lift 0; two hands: lift %.2fx body weight)", far.X / mass, two.Y * 2 / (108 * mass)))
+end
 
 -- icons
 assert(#Icons.List >= 30, "need at least 30 pose icons, have " .. #Icons.List)

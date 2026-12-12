@@ -79,7 +79,7 @@ local function card(parent: Instance, style: Types.Style, order: number)
 		busy = false
 		if ok and type(res) == "table" and res.ok then
 			close()
-			ClassPicker.Toast(`You are a {style.name}! E R T C use your moves.`, T.Good)
+			ClassPicker.Toast(`You are a {style.name}! R T C X use your moves.`, T.Good)
 		else
 			ClassPicker.Toast(if ok and type(res) == "table" and res.reason then res.reason else "Couldn't pick that class, try again.", T.Bad)
 		end
@@ -95,7 +95,7 @@ local function open()
 	State.SetUIOpen(true)
 	local bg = UI.new("Frame", { BackgroundColor3 = T.Bg, BackgroundTransparency = 0.1, Size = UDim2.fromScale(1, 1), Parent = g })
 	UI.label("CHOOSE YOUR CLASS", { Font = T.Bold, TextSize = 36, TextColor3 = T.Accent, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 44), Position = UDim2.fromOffset(0, 24), Parent = bg })
-	UI.label("Your class sets your stance and fills your E R T C hotbar. You can unlock the others and swap in your own moves later.", {
+	UI.label("Your class sets your stance and fills your R T C X hotbar. You can unlock the others and swap in your own moves later.", {
 		TextColor3 = T.Sub,
 		TextSize = 16,
 		TextXAlignment = Enum.TextXAlignment.Center,

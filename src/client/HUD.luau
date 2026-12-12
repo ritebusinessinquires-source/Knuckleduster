@@ -553,11 +553,13 @@ function HUD.Start()
 		"Double-click LMB / RMB — jab",
 		"LMB + RMB — high guard",
 		"Alt + mouse — straight punch",
-		"E R T C — class moves · Q kick",
-		"F guard · G grab · V dodge",
+		"R T C X — class moves · Z kick",
+		"Hold Q / E — grab with left / right hand",
+		"Both hands can lift · attack to throw",
+		"F guard · V dodge",
 		"Space jump — hold WASD to flip (it speeds up)",
-		"In the air: Q jump kick · click to punch",
-		"Shift run · Z lock-on · B taunt",
+		"In the air: Z jump kick · click to punch",
+		"Shift run · middle mouse / L lock-on · B taunt",
 		"On the ground: hold a direction to get up",
 		"Knocked out or dead: G respawns you now",
 		"K — collapse (go limp on purpose)",
@@ -567,7 +569,7 @@ function HUD.Start()
 		"Left stick move / Right stick look",
 		"RT / LT — right / left hand jab",
 		"X Y ◀ ▶ — class moves · B kick",
-		"L1 guard · R1 grab · A jump (stick flips)",
+		"L1 guard · hold R1 grab (both hands) · A jump",
 		"L1 + A dodge · B in the air: jump kick",
 		"L3 run · R3 lock-on",
 		"On the ground: hold a direction to get up",
@@ -667,7 +669,7 @@ function HUD.Start()
 		Parent = gui,
 	}, { UI.corner(3) })
 
-	-- bottom centre: E R T C hotbar with pose icons (tap on touch screens)
+	-- bottom centre: R T C X hotbar with pose icons (tap on touch screens)
 	local slotBar = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 1),
@@ -970,7 +972,8 @@ function HUD.Start()
 		-- silhouette: green -> amber -> red with consciousness; white where you were just hit
 		local frac = math.clamp(bal / Config.MaxConsciousness, 0, 1)
 		local tint = if frac > 0.6 then T.Good elseif frac > 0.3 then T.Accent2 else T.Bad
-		local downedNow = char:GetAttribute("Downed") == true
+		-- (our own fall shows the moment we report it; the server's knockdown follows)
+		local downedNow = char:GetAttribute("Downed") == true or FighterController.Falling()
 		if downedNow then
 			tint = Color3.fromRGB(120, 110, 105)
 		end
@@ -1006,11 +1009,19 @@ function HUD.Start()
 			prompt.Text = if char:GetAttribute("Respawning") == true then "Respawning…" else `Respawning in {math.ceil(left)}  ·  {key} to respawn now`
 			riseBack.Visible = false
 		elseif char:GetAttribute("Grabbed") then
-			prompt.Text = "GRABBED! Mash X / tap attack to break free"
+			local last = UserInputService:GetLastInputType()
+			local mash = if last == Enum.UserInputType.Touch
+				then "tap Grab"
+				elseif string.find(last.Name, "Gamepad", 1, true) then "mash R1"
+				else "mash Q / E"
+			local hands = char:GetAttribute("GrabHands")
+			prompt.Text = if downedNow
+				then `HELD{if hands == 2 then " (both hands)" else ""} — {mash} to break free`
+				else `HELD — fight back, or {mash} to break free`
 		elseif downedNow then
 			prompt.Text = if rising then "Getting up…" elseif char:GetAttribute("CanGetUp") then "DOWN — hold a direction" else "DOWN"
 		elseif char:GetAttribute("Grabbing") then
-			prompt.Text = "Attack to throw!"
+			prompt.Text = if char:GetAttribute("GrabHands") == 2 then "Both hands: attack to throw" else "Attack to shove · grab with the other hand to lift"
 		else
 			prompt.Text = ""
 		end

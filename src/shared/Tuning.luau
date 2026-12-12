@@ -120,6 +120,15 @@ knob("Hands", "HandRange", "Hand reach", 0.5, 2, 0.05)
 knob("Hands", "HandMaxHeight", "Highest fist (studs above the head)", -1.5, 2, 0.05)
 knob("Hands", "ElbowSwing", "Elbow follows the mouse swing", 0, 3, 0.05)
 knob("Hands", "ElbowSwingSpeed", "Mouse speed for the full elbow turn", 0.5, 15, 0.1)
+-- Grabs
+knob("Grabs", "GripPull", "One-hand pull (studs/s², never lifts)", 0, 300, 1)
+knob("Grabs", "GripTwoHands", "Both hands pull x", 1, 4, 0.05)
+knob("Grabs", "GripLift", "Both hands lift (x body weight)", 0, 4, 0.05)
+knob("Grabs", "GripStiffness", "Grip spring stiffness", 0, 300, 1)
+knob("Grabs", "GripDamping", "Grip spring damping", 0, 40, 0.5)
+knob("Grabs", "GripReaction", "Holder feels the pull back (share)", 0, 1.5, 0.05)
+knob("Grabs", "GripSlip", "Stretch before a hand slips off (studs)", 1, 15, 0.1)
+knob("Grabs", "GripDrain", "Holding stamina per second per hand", 0, 30, 0.5)
 -- World
 knob("World", "Gravity", "Gravity", 20, 400, 1)
 

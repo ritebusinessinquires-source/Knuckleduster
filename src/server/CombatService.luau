@@ -20,6 +20,7 @@ local FighterPoser = require(Shared.FighterPoser)
 local MoveMath = require(Shared.MoveMath)
 local MoveCodec = require(Shared.MoveCodec)
 local MoveRunner = require(Shared.MoveRunner)
+local Grip = require(Shared.Grip)
 local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
 local Rig = require(Shared.Rig)
@@ -39,6 +40,16 @@ local CombatService = {}
 export type Hold = { aim: Vector3, swing: Vector2?, hits: { [Model]: number } } -- aim = fist target, root space; swing = mouse motion (-1..1)
 
 export type MoveInfo = { name: string, code: string?, presetId: string?, author: number }
+
+-- One hand's hold: which of the held body's parts, and where on it (in its space).
+type GripHand = { part: BasePart, point: Vector3, slip: number }
+type Grab = {
+	target: any, -- Fighter
+	hands: { [string]: GripHand },
+	untilTime: number,
+	holding: ObjectValue, -- on our model (shared/Grip.luau reads these)
+	heldBy: ObjectValue, -- on theirs
+}
 
 export type Fighter = {
 	model: Model,
@@ -72,7 +83,8 @@ export type Fighter = {
 	guarding: boolean,
 	cooldowns: { [string]: number },
 	current: { binding: string, move: Move, stats: MoveMath.Stats, start: number, hits: { [Model]: boolean } }?,
-	grab: { target: any, constraint: Instance, attachments: { Instance }, untilTime: number }?,
+	grab: Grab?, -- whom we hold, and with which hands
+	grabHands: number, -- hands that hold (published as the GrabHands attribute)
 	grabbedBy: any?,
 	grabCooldownUntil: number,
 	breakPresses: number,
@@ -261,6 +273,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		cooldowns = {},
 		current = nil,
 		grab = nil,
+		grabHands = 0,
 		grabbedBy = nil,
 		grabCooldownUntil = 0,
 		breakPresses = 0,
@@ -355,6 +368,12 @@ function CombatService.Teleported(f: Fighter)
 end
 
 function CombatService.Reset(f: Fighter)
+	if f.grab then
+		CombatService.ReleaseGrab(f, false)
+	end
+	if f.grabbedBy then
+		CombatService.ReleaseGrab(f.grabbedBy, false)
+	end
 	f.consciousness = Config.MaxConsciousness
 	f.health = Config.MaxHealth
 	f.out = nil
@@ -424,11 +443,8 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 	if f.downed then
 		return false, "Down"
 	end
-	if f.grabbedBy then
-		return false, "Grabbed"
-	end
 	if f.grab then
-		return false, "Grabbing"
+		return false, "Grabbing" -- (attacking while you hold someone throws them instead)
 	end
 	local move = CombatService.ResolveMove(f, binding)
 	if not move then
@@ -460,9 +476,9 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 	end
 	if t < f.jumpAirUntil then
 		-- a jump kick (or punch): it throws the body forward and may come down mid-move, so it
-		-- gets the move's time to land too
+		-- counts as coming down from the jump until the move is over
 		f.allowFastUntil = math.max(f.allowFastUntil, t + stats.duration + 0.5)
-		f.fallGrace = math.max(f.fallGrace, t + stats.duration + 0.3)
+		f.jumpAirUntil = math.max(f.jumpAirUntil, t + stats.duration + 0.3)
 	end
 	syncAttributes(f)
 	return true, nil
@@ -478,7 +494,7 @@ end
 local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName: string?)
 	-- the speed check waits until the body could have slid to a stop (big hits throw you far)
 	f.allowFastUntil = math.max(f.allowFastUntil, now() + 1 + velocity.Magnitude / 80)
-	if f.player and homeOwner(f) == f.player and not f.grabbedBy then
+	if f.player and homeOwner(f) == f.player then
 		KnockbackRemote:FireClient(f.player, velocity, loosen, partName)
 	elseif f.downed and not f.gettingUp then
 		if loosen > 0 or not partName then
@@ -666,10 +682,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	setAttr(victim, "Guarding", false)
 	setAttr(victim, "Downed", true)
 	if victim.grab then
-		CombatService.ReleaseGrab(victim, false)
-	end
-	if victim.grabbedBy then
-		CombatService.ReleaseGrab(victim.grabbedBy, false)
+		CombatService.ReleaseGrab(victim, false) -- (a body that's down lets go; one that's held stays held)
 	end
 	goLimp(victim)
 	if knockout then
@@ -770,10 +783,13 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	if victim.guarding and Config.ArmParts[part.Name] then
 		damage *= 1 - styleOf(victim).stats.guardReduction
 	end
-	-- hitting the arm that holds you breaks the grab
+	-- hitting an arm that holds you knocks that hand off
 	local grabber = victim.grab
-	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Right") and string.find(part.Name, "Arm") then
-		CombatService.ReleaseGrab(victim, false)
+	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Arm") then
+		local side = if string.sub(part.Name, 1, 4) == "Left" then "Left" else "Right"
+		if grabber.hands[side] then
+			CombatService.ReleaseGrab(victim, false, side)
+		end
 	end
 	local dir = victim.root.Position - attacker.root.Position
 	dir = Vector3.new(dir.X, 0, dir.Z)
@@ -812,7 +828,7 @@ end
 
 local function validateHandClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, hand: string): (Fighter?, BasePart?)
 	local hold = attacker.holds[hand]
-	if not hold or attacker.downed or attacker.grab or attacker.grabbedBy then
+	if not hold or attacker.downed or (attacker.grab and attacker.grab.hands[hand]) then
 		return nil, nil
 	end
 	if typeof(victimModel) ~= "Instance" or type(partName) ~= "string" or type(speed) ~= "number" or speed ~= speed then
@@ -929,107 +945,194 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 end
 
 -- Grabs -----------------------------------------------------------------------------------
+-- Each hand grabs on its own (Q left, E right; gamepad R1 / the touch Grab button: both) and
+-- holds while its key is held. A grip is no joint and nobody takes the held body over: the held
+-- fighter keeps balancing (and fighting) on its own machine, and shared/Grip.luau pulls each
+-- body toward the other. One hand can drag you, and pull you off balance (then you fall like
+-- any fall, and stay held), but never lift you; both hands can pick you up, standing or limp.
+-- Holding costs stamina; a hand stretched too far from its hold slips off; hitting a holding
+-- arm knocks that hand off; mashing breaks the whole grip; attacking throws.
 
-function CombatService.TryGrab(f: Fighter, target: Fighter): (boolean, string?)
+-- the parts a hand can take hold of
+local GRIP_PARTS = {
+	"UpperTorso",
+	"LowerTorso",
+	"Head",
+	"LeftUpperArm",
+	"LeftLowerArm",
+	"RightUpperArm",
+	"RightLowerArm",
+	"LeftUpperLeg",
+	"LeftLowerLeg",
+	"RightUpperLeg",
+	"RightLowerLeg",
+}
+
+local function gripCount(g: Grab): number
+	local n = 0
+	for _ in g.hands do
+		n += 1
+	end
+	return n
+end
+
+local function setGripHand(g: Grab, hand: string, h: GripHand?)
+	if h then
+		g.hands[hand] = h
+	else
+		g.hands[hand] = nil
+	end
+	for _, link in { g.holding, g.heldBy } do
+		link:SetAttribute(hand .. "Part", if h then h.part.Name else nil)
+		link:SetAttribute(hand .. "Point", if h then h.point else nil)
+	end
+end
+
+function CombatService.TryGrab(f: Fighter, target: Fighter, hand: string): (boolean, string?)
 	local t = now()
-	if f.downed or f.grab or f.grabbedBy or f.current and t < f.current.start + f.current.stats.duration then
+	if hand ~= "Left" and hand ~= "Right" then
+		return false, "hand"
+	end
+	if f.downed or f.out or f.current and t < f.current.start + f.current.stats.duration then
 		return false, "busy"
 	end
-	if t < f.grabCooldownUntil then
-		return false, "cooldown"
+	local g = f.grab
+	if g and (g.target ~= target or g.hands[hand]) then
+		return false, "busy" -- (one body at a time: the other hand can join the first)
 	end
-	if f.stamina < Config.GrabStamina then
-		return false, "stamina"
+	if not g then
+		if t < f.grabCooldownUntil then
+			return false, "cooldown"
+		end
+		if f.stamina < Config.GrabStamina then
+			return false, "stamina"
+		end
 	end
-	if target == f or target.downed or target.grabbedBy or target.grab or t < target.invulnUntil then
+	if target == f or target.respawning or not target.model.Parent or t < target.invulnUntil then
 		return false, "target"
 	end
-	local style = styleOf(f)
-	local offset = target.root.Position - f.root.Position
-	if offset.Magnitude > style.stats.grabRange + 1.5 then
-		return false, "range"
+	if target.grabbedBy and target.grabbedBy ~= f then
+		return false, "taken" -- someone else holds them
 	end
-	local flat = Vector3.new(offset.X, 0, offset.Z)
-	if flat.Magnitude > 0.5 and f.root.CFrame.LookVector:Dot(flat.Unit) < 0.1 then
-		return false, "facing"
-	end
-	local hand = f.model:FindFirstChild("RightLowerArm") :: BasePart? -- (the fist is its end)
-	local torso = target.model:FindFirstChild("UpperTorso") :: BasePart?
-	if not hand or not torso then
+	local arm = f.model:FindFirstChild(hand .. "LowerArm")
+	local chest = f.model:FindFirstChild("UpperTorso")
+	if not (arm and arm:IsA("BasePart") and chest and chest:IsA("BasePart")) then
 		return false, "parts"
 	end
-	f.stamina -= Config.GrabStamina
-	f.lastStaminaUse = t
-	f.grabCooldownUntil = t + Config.GrabCooldown
-	local fistCf = Body.FistOffset(hand)
-	local local0 = torso.CFrame:PointToObjectSpace((hand.CFrame * fistCf).Position)
-	local half = torso.Size / 2
-	local a1 = Instance.new("Attachment")
-	a1.Name = "KD_GrabPoint"
-	a1.Position = Vector3.new(math.clamp(local0.X, -half.X, half.X), math.clamp(local0.Y, -half.Y, half.Y), -half.Z)
-	a1.Parent = torso
-	local a0 = Instance.new("Attachment")
-	a0.Name = "KD_GrabHand"
-	a0.CFrame = fistCf
-	a0.Parent = hand
-	local socket = Instance.new("BallSocketConstraint")
-	socket.Name = "KD_Grab"
-	socket.Attachment0 = a0
-	socket.Attachment1 = a1
-	socket.Parent = hand
-	-- the server simulates the held body: a client never gets to move someone else
-	setOwner(target.model, nil)
-	target.grabbedBy = f
-	target.breakPresses = 0
-	target.guarding = false
-	setAttr(target, "Guarding", false)
-	setAttr(target, "Grabbed", true)
-	setAttr(f, "Grabbing", true)
-	f.grab = {
-		target = target,
-		constraint = socket,
-		attachments = { a0, a1 },
-		untilTime = t + (Config.GrabMaxTime + 0.2 * upgrade(f, "IronGrip")) * styleOf(f).stats.grabStrength,
-	}
+	local offset = target.root.Position - f.root.Position
+	local flat = Vector3.new(offset.X, 0, offset.Z)
+	if flat.Magnitude > 0.5 and f.root.CFrame.LookVector:Dot(flat.Unit) < -0.1 then
+		return false, "facing"
+	end
+	-- take hold of whichever body part is nearest the fist, where it's nearest
+	local fist = (arm.CFrame * Body.FistOffset(arm)).Position
+	local best: BasePart? = nil
+	local bestPoint, bestDist = Vector3.zero, math.huge
+	for _, name in GRIP_PARTS do
+		local part = target.model:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			local loc = part.CFrame:PointToObjectSpace(fist)
+			local half = part.Size / 2
+			local q = Vector3.new(math.clamp(loc.X, -half.X, half.X), math.clamp(loc.Y, -half.Y, half.Y), math.clamp(loc.Z, -half.Z, half.Z))
+			local d = (part.CFrame * q - fist).Magnitude
+			if d < bestDist then
+				best, bestPoint, bestDist = part, q, d
+			end
+		end
+	end
+	if not best then
+		return false, "parts"
+	end
+	-- within an arm's reach of the chest (with slack: this copy of the bodies is a moment behind)
+	if ((best :: BasePart).CFrame * bestPoint - chest.Position).Magnitude > styleOf(f).stats.grabRange + Config.GripReach then
+		return false, "range"
+	end
+	if not g then
+		f.stamina -= Config.GrabStamina
+		f.lastStaminaUse = t
+		local holding = Instance.new("ObjectValue")
+		holding.Name = Grip.HoldingName
+		holding.Value = target.model
+		holding.Parent = f.model
+		local heldBy = Instance.new("ObjectValue")
+		heldBy.Name = Grip.HeldByName
+		heldBy.Value = f.model
+		heldBy.Parent = target.model
+		g = {
+			target = target,
+			hands = {},
+			untilTime = t + (Config.GrabMaxTime + 0.2 * upgrade(f, "IronGrip")) * styleOf(f).stats.grabStrength,
+			holding = holding,
+			heldBy = heldBy,
+		}
+		f.grab = g
+		target.grabbedBy = f
+		target.breakPresses = 0
+		setAttr(f, "Grabbing", true)
+		setAttr(target, "Grabbed", true)
+	end
+	local grab = g :: Grab
+	setGripHand(grab, hand, { part = best :: BasePart, point = bestPoint, slip = 0 })
+	f.grabHands = gripCount(grab)
+	setAttr(f, "GrabHands", f.grabHands)
+	setAttr(target, "GrabHands", f.grabHands)
 	syncAttributes(f)
 	return true, nil
 end
 
-function CombatService.ReleaseGrab(f: Fighter, thrown: boolean)
+-- Lets go with `hand`, or with everything (hand nil). `thrown`: let go by throwing.
+function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 	local g = f.grab
 	if not g then
 		return
 	end
-	f.grab = nil
-	setAttr(f, "Grabbing", false)
 	local target = g.target :: Fighter
-	g.constraint:Destroy()
-	for _, a in g.attachments do
-		a:Destroy()
-	end
-	target.grabbedBy = nil
-	if target.model.Parent then
-		target.fallGrace = math.max(target.fallGrace, now() + 1)
-		setAttr(target, "Grabbed", false)
-		setOwner(target.model, homeOwner(target))
-		target.allowFastUntil = now() + 1.5
-		if thrown then
-			local look = f.root.CFrame.LookVector
-			local push = Vector3.new(look.X, 0, look.Z).Unit * Config.ThrowSpeed + Vector3.new(0, 30, 0)
-			local damage = Config.ThrowDamage * styleOf(f).stats.grabStrength
-			local info: MoveInfo = {
-				name = if f.styleId == "Grappler" then "Hip Throw" else "Throw",
-				presetId = nil,
-				code = nil,
-				author = 0,
-			}
-			task.delay(0.1, function()
-				if target.model.Parent then
-					CombatService.ApplyDamage(target, damage, f, info, push)
-					EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f))
-				end
-			end)
+	local hands = gripCount(g)
+	if hand then
+		if not g.hands[hand] then
+			return
 		end
+		setGripHand(g, hand, nil)
+		if next(g.hands) then
+			f.grabHands = hands - 1
+			setAttr(f, "GrabHands", f.grabHands)
+			setAttr(target, "GrabHands", f.grabHands)
+			return
+		end
+	end
+	f.grab = nil
+	f.grabHands = 0
+	f.grabCooldownUntil = math.max(f.grabCooldownUntil, now() + Config.GrabRegrab)
+	g.holding:Destroy()
+	g.heldBy:Destroy()
+	setAttr(f, "Grabbing", false)
+	setAttr(f, "GrabHands", nil)
+	if target.grabbedBy == f then
+		target.grabbedBy = nil
+		target.breakPresses = 0
+		setAttr(target, "Grabbed", false)
+		setAttr(target, "GrabHands", nil)
+	end
+	if thrown and target.model.Parent then
+		-- both hands throw; one hand only shoves
+		local power = if hands >= 2 then 1 else Config.GrabShove
+		f.grabCooldownUntil = now() + Config.GrabCooldown
+		target.allowFastUntil = now() + 1.5
+		local look = f.root.CFrame.LookVector
+		local push = (Vector3.new(look.X, 0, look.Z).Unit * Config.ThrowSpeed + Vector3.new(0, 30, 0)) * power
+		local damage = Config.ThrowDamage * styleOf(f).stats.grabStrength * power
+		local info: MoveInfo = {
+			name = if hands < 2 then "Shove" elseif f.styleId == "Grappler" then "Hip Throw" else "Throw",
+			presetId = nil,
+			code = nil,
+			author = 0,
+		}
+		task.delay(0.1, function()
+			if target.model.Parent then
+				CombatService.ApplyDamage(target, damage, f, info, push)
+				EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f))
+			end
+		end)
 	end
 end
 
@@ -1049,8 +1152,9 @@ function CombatService.Dodge(f: Fighter): boolean
 end
 
 -- Jump flip (Space): the client throws its own body up and spins it. The server only checks the
--- fighter stood on the floor, charges stamina, and gives the jump time to come down before a
--- tipped-over body counts as a fall (a bad landing still does, once that's up).
+-- fighter stood on the floor and charges stamina. Until the jump has come down (jumpAirUntil) a
+-- tipped-over body only counts as fallen once it's down by the floor, and then at once: land on
+-- your back and you're down that moment.
 local jumpRay = RaycastParams.new()
 jumpRay.FilterType = Enum.RaycastFilterType.Exclude
 
@@ -1072,7 +1176,6 @@ function CombatService.Jump(f: Fighter): boolean
 	f.lastStaminaUse = t
 	f.jumpCooldownUntil = t + Config.JumpCooldown * 0.8 -- (a little slack for network jitter)
 	local air = 2 * math.max(0, Config.JumpVelocity) / math.max(1, workspace.Gravity)
-	f.fallGrace = math.max(f.fallGrace, t + air + Config.JumpLandGrace)
 	f.jumpAirUntil = t + air + Config.JumpLandGrace
 	f.allowFastUntil = math.max(f.allowFastUntil, t + air + 0.5)
 	syncAttributes(f)
@@ -1108,7 +1211,7 @@ local function strike(f: Fighter, why: string)
 		f.ownershipRevokedUntil = t + hold
 		setOwner(f.model, nil)
 		task.delay(hold + 0.1, function()
-			if f.model.Parent and not f.grabbedBy then
+			if f.model.Parent then
 				setOwner(f.model, homeOwner(f))
 			end
 		end)
@@ -1160,6 +1263,19 @@ local function physicsGuard(dt: number)
 	end
 end
 
+-- Fallen over (seen here or reported by the fighter's own client): a knockdown, credited to
+-- whoever hit it last; a big hit that put it on the floor knocks it out.
+local function fallOver(f: Fighter, t: number)
+	f.fallTime = 0
+	local last = f.lastAttacker
+	local credit = if last and t - last.time < Config.FallCredit and last.fighter.model.Parent then last else nil
+	local info: MoveInfo = if credit
+		then { name = credit.info.name, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author }
+		else { name = "Fell over", author = 0 }
+	local knockout = t - f.bigHitAt <= Config.KnockoutFallWindow
+	CombatService.Knockdown(f, credit and credit.fighter, info, knockout)
+end
+
 local function upkeep(dt: number)
 	local t = now()
 	for model, f in fighters do
@@ -1173,28 +1289,33 @@ local function upkeep(dt: number)
 		if not f.downed and t - f.lastHit > (if f.isDummy then 1 else Config.ConsciousnessRegenDelay) and f.consciousness < Config.MaxConsciousness then
 			f.consciousness = math.min(Config.MaxConsciousness, f.consciousness + Config.ConsciousnessRegen * (if f.isDummy then 3 else 1) * dt)
 		end
-		-- fallen over: the body tipped past the point of no return (or slumped to the floor)
-		if not f.downed and not f.grabbedBy and t >= f.fallGrace then
-			local fallen = Ragdoll.Uprightness(model) < Config.FallTiltUp
-			if not fallen then
-				local lower = model:FindFirstChild("LowerTorso")
-				if lower and lower:IsA("BasePart") then
-					groundParams.FilterDescendantsInstances = { model }
-					local hit = workspace:Raycast(lower.Position, Vector3.new(0, -f.standHeight, 0), groundParams)
-					fallen = hit ~= nil and lower.Position.Y - hit.Position.Y < f.standHeight * 0.42
+		-- fallen over: the body tipped past the point of no return (or slumped to the floor).
+		-- Coming down from a jump there's no waiting: tipped over with the hips down by the
+		-- floor is a bad landing, a fall right away (mid-flip, up in the air, isn't). The
+		-- player's own client usually reports it first (the "Fell" remote).
+		if not f.downed and not f.out and t >= f.fallGrace then
+			local tipped = Ragdoll.Uprightness(model) < Config.FallTiltUp
+			local gap = math.huge
+			local lower = model:FindFirstChild("LowerTorso")
+			if lower and lower:IsA("BasePart") then
+				groundParams.FilterDescendantsInstances = { model }
+				local hit = workspace:Raycast(lower.Position, Vector3.new(0, -f.standHeight * 2, 0), groundParams)
+				if hit then
+					gap = lower.Position.Y - hit.Position.Y
 				end
 			end
-			f.fallTime = if fallen then f.fallTime + dt else 0
-			if f.fallTime >= Config.FallTiltTime then
+			local onFloor = gap < f.standHeight * Config.FallFloorHeight
+			if t < f.jumpAirUntil then
+				if tipped and onFloor then
+					fallOver(f, t)
+				end
 				f.fallTime = 0
-				local last = f.lastAttacker
-				local credit = if last and t - last.time < Config.FallCredit and last.fighter.model.Parent then last else nil
-				local info: MoveInfo = if credit
-					then { name = credit.info.name, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author }
-					else { name = "Fell over", author = 0 }
-				-- a big hit that put you on the floor knocks you out
-				local knockout = t - f.bigHitAt <= Config.KnockoutFallWindow
-				CombatService.Knockdown(f, credit and credit.fighter, info, knockout)
+			else
+				local fallen = tipped or gap < f.standHeight * 0.42
+				f.fallTime = if fallen then f.fallTime + dt else 0
+				if f.fallTime >= Config.FallTiltTime then
+					fallOver(f, t)
+				end
 			end
 		end
 		-- running drains stamina while actually moving fast
@@ -1226,12 +1347,28 @@ local function upkeep(dt: number)
 				startGetUp(f, f.player ~= nil and not f.wantsUp)
 			end
 		end
-		-- grab timeout / validity
+		-- grips: they cost stamina while they hold, and a hand stretched too far from its hold
+		-- slips off (the held body tore away, or something got between)
 		local g = f.grab
 		if g then
 			local target = g.target :: Fighter
-			if t > g.untilTime or not target.model.Parent or f.downed then
+			if t > g.untilTime or not target.model.Parent or target.respawning or f.downed or f.out or f.stamina <= 0 then
 				CombatService.ReleaseGrab(f, false)
+			else
+				f.stamina = math.max(0, f.stamina - Config.GripDrain * f.grabHands * dt)
+				f.lastStaminaUse = t
+				for hand, h in g.hands do
+					local arm = model:FindFirstChild(hand .. "LowerArm")
+					if not (arm and arm:IsA("BasePart") and h.part.Parent) then
+						CombatService.ReleaseGrab(f, false, hand)
+						continue
+					end
+					local fist = (arm.CFrame * Body.FistOffset(arm)).Position
+					h.slip = if (h.part.CFrame * h.point - fist).Magnitude > Config.GripSlip then h.slip + dt else 0
+					if h.slip > 0.3 then
+						CombatService.ReleaseGrab(f, false, hand)
+					end
+				end
 			end
 		end
 		-- finished moves
@@ -1269,7 +1406,7 @@ end
 -- Remotes ---------------------------------------------------------------------------------
 
 -- Player bodies are simulated by their own clients, which drive the muscles and the balance.
--- While the server holds one (grabbed, or ownership revoked) it does that job here instead.
+-- While the server holds one (ownership revoked) it does that job here instead.
 type ServerPose = { driver: Rig.Driver, state: FighterPoser.State, bal: Balance.Controller?, yaw: number }
 local serverPoses: { [Model]: ServerPose } = {}
 local LIMP_INPUT: Balance.Input = { mode = "limp", move = Vector3.zero, yaw = 0, strength = 1 }
@@ -1346,6 +1483,15 @@ posePlayers = function(dt: number)
 				;(swings :: any)[hand] = hold.swing
 			end
 		end
+		-- hands that grip reach for what they hold
+		local grips = Grip.HandTargets(model, f.root, s.driver.info)
+		if grips then
+			local merged: { [string]: Vector3 } = hands or {}
+			for hand, point in grips do
+				merged[hand] = point
+			end
+			hands = merged
+		end
 		state.hands = hands
 		state.handSwing = swings
 		local pose, strength = FighterPoser.Compute(state, dt)
@@ -1353,7 +1499,7 @@ posePlayers = function(dt: number)
 		local balanced = 1
 		if b then
 			balanced = Balance.Step(b, dt, {
-				mode = if state.getUp then "getup" elseif f.grabbedBy then "held" else "stand",
+				mode = if state.getUp then "getup" else "stand",
 				move = Vector3.zero,
 				yaw = s.yaw + state.hipYaw,
 				strength = if state.getUp then 1 else awake,
@@ -1369,6 +1515,35 @@ posePlayers = function(dt: number)
 		end
 		s.driver:SetStrength(if state.getUp then 2 else strength * state.style.stats.jointStrength * awake * balanced)
 		s.driver:SetPose(pose)
+	end
+end
+
+-- Grip forces on the bodies the server simulates (bots, and players whose ownership it holds).
+-- Bodies a client simulates get theirs from that client; anything the server put on one is
+-- taken off the moment it stops simulating it.
+local gripStates: { [Model]: Grip.State } = {}
+
+local function gripStep(_dt: number)
+	for model, state in gripStates do
+		local f = fighters[model]
+		if not f or not model.Parent or not serverSimulates(f) then
+			Grip.Clear(state)
+			gripStates[model] = nil
+		end
+	end
+	for model, f in fighters do
+		if not model.Parent or not serverSimulates(f) then
+			continue
+		end
+		local state = gripStates[model]
+		if not state then
+			if not (f.grab or f.grabbedBy) then
+				continue
+			end
+			state = Grip.NewState()
+			gripStates[model] = state
+		end
+		Grip.Step(model, state :: Grip.State)
 	end
 end
 
@@ -1433,7 +1608,7 @@ function CombatService.Start()
 			return
 		end
 		local attrName = `KD_Aim{hand}`
-		if on and not f.downed and not f.grabbedBy then
+		if on and not f.downed then
 			-- fist target in root space; anything odd falls back to a raised fist
 			local point = Vector3.new(if hand == "Left" then -0.5 else 0.5, 1.1, -0.9)
 			if typeof(aim) == "Vector3" and aim.X == aim.X and aim.Y == aim.Y and aim.Z == aim.Z and aim.Magnitude < 5 then
@@ -1479,6 +1654,25 @@ function CombatService.Start()
 		end
 	end)
 
+	-- the player's client saw its own body fall over (a bad landing, a shove it couldn't catch):
+	-- down right now rather than once this copy of the body (a little behind) has lain there a
+	-- while. Falling only hurts the faller, but the body must look tipped here too, unless it's
+	-- coming down from a jump (mid-flip this lagging copy can still look upright).
+	Remotes.Event("Fell").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "Fell", 4, 4) then
+			return
+		end
+		local f = byPlayer[player]
+		local t = now()
+		if not f or f.downed or f.out or not f.model.Parent or t < f.fallGrace then
+			return
+		end
+		if t > f.jumpAirUntil + 0.5 and Ragdoll.Uprightness(f.model) > Config.FallTiltUp + 0.3 then
+			return
+		end
+		fallOver(f, t)
+	end)
+
 	-- collapsing on purpose: a knockdown like any other (credited to a recent attacker, so it
 	-- can't be used to dodge a loss)
 	Remotes.Event("GiveUp").OnServerEvent:Connect(function(player)
@@ -1486,7 +1680,7 @@ function CombatService.Start()
 			return
 		end
 		local f = byPlayer[player]
-		if not f or f.downed or f.grabbedBy or not f.model.Parent then
+		if not f or f.downed or not f.model.Parent then
 			return
 		end
 		local t = now()
@@ -1513,21 +1707,32 @@ function CombatService.Start()
 			return
 		end
 		local f = byPlayer[player]
-		if not f or f.downed or f.grabbedBy or f.grab then
+		if not f or f.downed or f.grab then
 			return
 		end
 		f.guarding = on
 		setAttr(f, "Guarding", on)
 	end)
 
-	Remotes.Event("Grab").OnServerEvent:Connect(function(player, targetModel)
-		if not RateLimiter.Allow(player, "Grab", 2, 2) then
+	-- hand, target model: take hold with that hand; no target: let go with it
+	Remotes.Event("Grab").OnServerEvent:Connect(function(player, hand, targetModel)
+		if hand ~= "Left" and hand ~= "Right" then
 			return
 		end
 		local f = byPlayer[player]
+		if not f then
+			return
+		end
+		if targetModel == nil then
+			CombatService.ReleaseGrab(f, false, hand) -- (letting go is never rate limited)
+			return
+		end
+		if not RateLimiter.Allow(player, "Grab", 10, 10) then
+			return
+		end
 		local target = typeof(targetModel) == "Instance" and fighters[targetModel :: any] or nil
-		if f and target then
-			CombatService.TryGrab(f, target)
+		if target then
+			CombatService.TryGrab(f, target, hand)
 		end
 	end)
 
@@ -1536,10 +1741,13 @@ function CombatService.Start()
 			return
 		end
 		local f = byPlayer[player]
-		if f and f.grabbedBy then
+		local by = f and f.grabbedBy
+		if f and by then
+			-- (both hands take longer to shake off)
 			f.breakPresses += 1
-			if f.breakPresses >= Config.GrabBreakPresses then
-				CombatService.ReleaseGrab(f.grabbedBy, false)
+			if f.breakPresses >= Config.GrabBreakPresses * (if by.grabHands >= 2 then 1.5 else 1) then
+				CombatService.ReleaseGrab(by, false)
+				by.grabCooldownUntil = now() + Config.GrabCooldown
 			end
 		end
 	end)
@@ -1581,6 +1789,7 @@ function CombatService.Start()
 
 	RunService.Heartbeat:Connect(upkeep)
 	RunService.PreSimulation:Connect(posePlayers)
+	RunService.PreSimulation:Connect(gripStep)
 end
 
 return CombatService

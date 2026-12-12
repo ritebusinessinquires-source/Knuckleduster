@@ -118,12 +118,12 @@ end
 local BINDING_LABELS = {
 	Basic1 = "Double-click LMB",
 	Basic2 = "Double-click RMB",
-	Kick = "Q",
-	Stomp = "Q on a downed foe",
-	Slot1 = "E",
-	Slot2 = "R",
-	Slot3 = "T",
-	Slot4 = "C",
+	Kick = "Z",
+	Stomp = "Z on a downed foe",
+	Slot1 = "R",
+	Slot2 = "T",
+	Slot3 = "C",
+	Slot4 = "X",
 }
 
 function Menu.ShowPresetPicker(style: any)

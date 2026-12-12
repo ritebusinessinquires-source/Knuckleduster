@@ -46,7 +46,7 @@ Balance.AttName = "KD_BalanceAtt"
 Balance.LiftName = "KD_Lift"
 Balance.UprightName = "KD_Upright"
 
-export type Mode = "stand" | "limp" | "getup" | "held" | "air"
+export type Mode = "stand" | "limp" | "getup" | "air"
 
 export type Input = {
 	mode: Mode,
@@ -575,8 +575,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		return 1
 	end
 
-	-- standing (or held by a grab)
-	local held = mode == "held"
+	-- standing (a grab only pulls on the body: shared/Grip.luau; the balance fights it like any push)
 	local yawCf = CFrame.Angles(0, math.rad(input.yaw), 0)
 	local fwd, right = yawCf.LookVector, yawCf.RightVector
 	local dash = c.dash
@@ -584,12 +583,11 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		c.dash = nil
 		dash = nil
 	end
-	local vDes = if held then Vector3.zero elseif dash then dash.v else flat(input.move)
+	local vDes = if dash then dash.v else flat(input.move)
 	local speed = vDes.Magnitude
 	local moving = speed > 1.5 or vH.Magnitude > 5
 	local free = input.freeLegs
 	local feet = c.feet
-	local stepping = grounded and not held
 
 	-- feet ---------------------------------------------------------------------------------
 	local walk = math.clamp(speed / 12, 0, 1)
@@ -640,7 +638,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		end
 		-- a new step?
 		local swinging = feet.Right.swing ~= nil or feet.Left.swing ~= nil
-		if stepping and not swinging and now >= c.nextStep and feet.Right.planted and feet.Left.planted then
+		if grounded and not swinging and now >= c.nextStep and feet.Right.planted and feet.Left.planted then
 			local cp = comH + vH * B.CaptureTime
 			local out = math.max(0, segmentDistance(cp, feet.Right.pos, feet.Left.pos) - 0.35)
 			local driftR = (flat(feet.Right.pos) - spot(feet.Right, 0)).Magnitude
@@ -687,7 +685,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	if not grounded then
 		raw = 0
 	end
-	if held or dash or now < c.grace then
+	if dash or now < c.grace then
 		raw = math.max(raw, 0.9)
 	end
 	local rate = if raw < c.sf then 10 else 3
@@ -714,31 +712,26 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	if grounded and sf > 0.5 then
 		c.integ = math.clamp(c.integ + errH * 4 * dt, -0.35 * g, 0.35 * g)
 	end
-	local ay = if held then g - 3 * vPel.Y else g + kp * errH - kd * vPel.Y + c.integ
+	local ay = g + kp * errH - kd * vPel.Y + c.integ
 	-- (landing a jump the legs soak up the drop: they may push much harder for a moment)
 	ay = math.clamp(ay, 0, (if now < c.landUntil then B.LandLift else 2.2) * g) * sf
-	if not grounded and not held then
+	if not grounded then
 		ay = 0
 	end
 
 	-- drive --------------------------------------------------------------------------------
-	local aH: Vector3
-	if held then
-		aH = -flat(vPel) * 3
-	else
-		local kv = if dash then 30 else B.DriveGain
-		local amax = if dash then 600 else B.DriveAccel * (0.5 + 0.5 * firm)
-		aH = (vDes - flat(vPel)) * kv
-		if not moving and grounded then
-			-- standing still: settle the hips back over the feet
-			aH += (flat((a + b) / 2) - comH) * B.CentreGain
-		end
-		if aH.Magnitude > amax then
-			aH = aH.Unit * amax
-		end
-		if not dash then
-			aH *= sf
-		end
+	local kv = if dash then 30 else B.DriveGain
+	local amax = if dash then 600 else B.DriveAccel * (0.5 + 0.5 * firm)
+	local aH = (vDes - flat(vPel)) * kv
+	if not moving and grounded then
+		-- standing still: settle the hips back over the feet
+		aH += (flat((a + b) / 2) - comH) * B.CentreGain
+	end
+	if aH.Magnitude > amax then
+		aH = aH.Unit * amax
+	end
+	if not dash then
+		aH *= sf
 	end
 	setForce(c, c.liftLo, Vector3.new(c.mass * aH.X, massLo * ay, c.mass * aH.Z))
 	setForce(c, c.liftUp, Vector3.new(0, c.massUp * ay, 0))
@@ -751,7 +744,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	local swayF = daze * 9 * math.sin(c.wobble * 1.7)
 	local swayR = daze * 7 * math.sin(c.wobble * 1.13 + 1)
 	local target = yawCf * CFrame.Angles(math.rad(-leanF + swayF), 0, math.rad(-leanR + swayR))
-	local hold = firm * sf * (if held then 0.4 else 1)
+	local hold = firm * sf
 	setAlign(c, c.alignLo, target, c.mass * g * info.standHeight * B.UprightTorque * hold, B.UprightSpeed)
 	setAlign(c, c.alignUp, target * waistRot, c.massUp * g * chestHeight * B.ChestTorque * hold, B.UprightSpeed * 0.8)
 

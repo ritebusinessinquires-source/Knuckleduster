@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 27 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 28 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -130,8 +130,9 @@ Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get
 Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
 Config.KnockdownFling = 1.6 -- knockback multiplier on the hit that knocks you down
 Config.KnockdownLift = 14 -- extra upward studs/s on that hit
-Config.FallTiltUp = 0.45 -- the server counts you as fallen when your chest's up vector is below this...
-Config.FallTiltTime = 0.3 -- ...for this long
+Config.FallTiltUp = 0.45 -- you've fallen when your chest's up vector is below this, with your hips down by the floor...
+Config.FallFloorHeight = 0.8 -- ...(within this many stand heights of it). Your own client reports it at once;
+Config.FallTiltTime = 0.3 -- the server also counts it on its own after this long (at once coming down from a jump)
 
 -- Damage --------------------------------------------------------------------
 -- Damage comes from the speed of the punch: the fist's (or foot's) speed relative to the part it
@@ -214,11 +215,29 @@ Config.AirKickPush = 16 -- studs/s forward a kick in the air throws you (more wi
 Config.AirMaxSpeed = 36 -- cap on the horizontal speed moves in the air can throw you to
 Config.JumpStamina = 10
 Config.JumpCooldown = 0.5
-Config.JumpLandGrace = 0.6 -- s past the expected landing before the server counts a fall
-Config.GrabStamina = 15
-Config.GrabCooldown = 3
-Config.GrabMaxTime = 2.6
-Config.GrabBreakPresses = 7
+Config.JumpLandGrace = 0.6 -- s past a jump's expected landing that still count as coming down from it (moves are jump kicks)
+-- Grabs: each hand holds on its own (Q left, E right) while its key is held. A grip is a capped
+-- spring between the fist and the hold (shared/Grip.luau), never a joint, and nobody takes the
+-- held body over: it keeps balancing and fighting. One hand drags (and can pull you off balance)
+-- but never lifts; both hands can pick a body up.
+Config.GrabStamina = 15 -- to take hold (the second hand joins for free)
+Config.GrabCooldown = 3 -- s before grabbing again after a throw, or after someone broke free
+Config.GrabRegrab = 0.4 -- s before grabbing again after simply letting go
+Config.GrabMaxTime = 6 -- s a grip can last (x class grip strength)
+Config.GrabBreakPresses = 7 -- mashes to break free (x1.5 against both hands)
+Config.GripDrain = 4 -- stamina per second per holding hand
+Config.GripCatch = 1.2 -- studs from a reaching fist to a body part that count as touching it
+Config.GripReach = 1 -- studs a hold may lie past the class's grab range from the chest (network slack)
+Config.GripStiffness = 40 -- spring: studs/s² of pull per stud the hold is stretched...
+Config.GripSlack = 0.35 -- ...past this
+Config.GripDamping = 6 -- 1/s: how hard it resists the hold and the fist moving apart
+Config.GripPull = 60 -- studs/s² most one hand pulls the whole body (sideways or down; never up)
+Config.GripTwoHands = 1.6 -- both hands pull this much harder...
+Config.GripLift = 1.4 -- ...and can lift, up to this many times the body's weight
+Config.GripReaction = 0.5 -- share of the pull the holder feels back on its own chest
+Config.GripSlip = 4.5 -- studs a hand stretched from its hold for 0.3 s slips off
+Config.GripCarryReach = 0.6 -- both hands draw the hold in to this fraction of arm's reach in front of the chest
+Config.GrabShove = 0.5 -- attacking with one hand holding shoves (this share of a two-handed throw)
 Config.ThrowDamage = 22
 Config.ThrowSpeed = 55
 

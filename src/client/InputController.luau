@@ -2,10 +2,13 @@
 -- Maps PC, controller and touch input to fighter actions.
 -- PC (Half Sword-style hands): hold LMB / RMB to raise your left / right fist and move it with
 -- the mouse; both = high guard; double-click = jab; Alt + mouse = straight punch.
--- Mouse (no button held) turns. E/R/T/C hotbar, Q kick (stomp on a downed foe), F guard,
--- G grab, Space jump (WASD flips you in the air; Q, a click or the hotbar attacks up there: jump
--- kicks), V dodge, Shift run, Z lock-on, B taunt, M menu, H controls panel, K collapse. Knocked down: hold any direction to push up and rise (let go and
--- you drop again). Controller: A jump, L1 + A dodge.
+-- Mouse (no button held) turns. Q / E are the grab keys and nothing else: hold Q to grab with
+-- the left hand, E with the right (both = a two-handed grip that can lift); let go to let go;
+-- held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe), F guard,
+-- Space jump (WASD flips you in the air; Z, a click or the hotbar attacks up there: jump kicks),
+-- V dodge, Shift run, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
+-- G respawn when knocked out or dead. Knocked down: hold any direction to push up and rise (let
+-- go and you drop again). Controller: A jump, L1 + A dodge, R1 (held) grab with both hands.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -25,13 +28,10 @@ local T = UI.Theme
 InputController.OnMenu = function() end
 InputController.OnHelp = function() end
 
-local function grabbed(): boolean
-	return player.Character ~= nil and player.Character:GetAttribute("Grabbed") == true
-end
-
--- Every attack input mashes out of a grab instead.
+-- Held and knocked down, every attack input mashes to break free (standing, you fight back).
 local function use(binding: string)
-	if grabbed() then
+	local c = player.Character
+	if c and c:GetAttribute("Grabbed") == true and c:GetAttribute("Downed") == true then
 		FighterController.Mash()
 		return
 	end
@@ -55,18 +55,28 @@ InputController.Basic = basic
 
 local triggersHeld = 0
 
+local function toggleLock()
+	FighterController.Notify(if CameraController.ToggleLock() then "Lock-on: ON" else "Lock-on: OFF")
+end
+
+-- Held keys: Q / E grab with the left / right hand (press reaches, release lets go).
+local GRAB_KEYS: { [Enum.KeyCode]: string } = {
+	[Enum.KeyCode.Q] = "Left",
+	[Enum.KeyCode.E] = "Right",
+}
+
 local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
-	-- hotbar: E R T C (1-4 also work)
-	[Enum.KeyCode.E] = function()
+	-- hotbar: R T C X (1-4 also work)
+	[Enum.KeyCode.R] = function()
 		use("Slot1")
 	end,
-	[Enum.KeyCode.R] = function()
+	[Enum.KeyCode.T] = function()
 		use("Slot2")
 	end,
-	[Enum.KeyCode.T] = function()
+	[Enum.KeyCode.C] = function()
 		use("Slot3")
 	end,
-	[Enum.KeyCode.C] = function()
+	[Enum.KeyCode.X] = function()
 		use("Slot4")
 	end,
 	[Enum.KeyCode.One] = function()
@@ -81,11 +91,11 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 	[Enum.KeyCode.Four] = function()
 		use("Slot4")
 	end,
-	[Enum.KeyCode.Q] = function()
+	[Enum.KeyCode.Z] = function()
 		use("Kick")
 	end,
 	[Enum.KeyCode.G] = function()
-		FighterController.Grab()
+		FighterController.Respawn() -- (knocked out or dead: respawn now)
 	end,
 	[Enum.KeyCode.Space] = function()
 		FighterController.Jump()
@@ -99,15 +109,8 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 	[Enum.KeyCode.B] = function()
 		use("Taunt")
 	end,
-	[Enum.KeyCode.X] = function()
-		FighterController.Mash()
-	end,
-	[Enum.KeyCode.Z] = function()
-		FighterController.Notify(if CameraController.ToggleLock() then "Lock-on: ON" else "Lock-on: OFF")
-	end,
-	[Enum.KeyCode.ButtonR3] = function()
-		FighterController.Notify(if CameraController.ToggleLock() then "Lock-on: ON" else "Lock-on: OFF")
-	end,
+	[Enum.KeyCode.L] = toggleLock,
+	[Enum.KeyCode.ButtonR3] = toggleLock,
 	[Enum.KeyCode.M] = function()
 		InputController.OnMenu()
 	end,
@@ -132,9 +135,6 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 	end,
 	[Enum.KeyCode.ButtonB] = function()
 		use("Kick")
-	end,
-	[Enum.KeyCode.ButtonR1] = function()
-		FighterController.Grab()
 	end,
 	[Enum.KeyCode.ButtonA] = function()
 		-- A jumps; with the guard (L1) held it dodges instead
@@ -199,7 +199,18 @@ local function buildTouchControls()
 			FighterController.SetGuard(false)
 		end
 	end)
-	round("Grab", UDim2.fromOffset(160, 86), 58).Activated:Connect(FighterController.Grab)
+	-- Grab: hold for a two-handed grip (tap while held to shake free, or while out to respawn)
+	local grab = round("Grab", UDim2.fromOffset(160, 86), 58)
+	grab.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			FighterController.GrabBoth(true)
+		end
+	end)
+	grab.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			FighterController.GrabBoth(false)
+		end
+	end)
 	round("Dodge", UDim2.fromOffset(80, 136), 58).Activated:Connect(FighterController.Dodge)
 	round("Jump", UDim2.fromOffset(80, 56), 58).Activated:Connect(FighterController.Jump)
 	-- hotbar moves are tapped on the HUD hotbar
@@ -215,12 +226,12 @@ function InputController.Start()
 		end
 		local t = input.UserInputType
 		if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2) and not processed and not State.UIOpen and not State.MouseFree then
-			if grabbed() then
-				FighterController.Mash()
-			else
-				-- hold = raise that fist and move it with the mouse; double-click = jab
-				FighterController.SetHand(if t == Enum.UserInputType.MouseButton1 then "Left" else "Right", true)
-			end
+			-- hold = raise that fist and move it with the mouse; double-click = jab
+			FighterController.SetHand(if t == Enum.UserInputType.MouseButton1 then "Left" else "Right", true)
+			return
+		end
+		if t == Enum.UserInputType.MouseButton3 and not processed and not State.UIOpen then
+			toggleLock()
 			return
 		end
 		if processed or State.UIOpen then
@@ -230,7 +241,12 @@ function InputController.Start()
 			return
 		end
 		local key = input.KeyCode
-		if key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
+		local grabHand = GRAB_KEYS[key]
+		if grabHand then
+			FighterController.GrabHand(grabHand, true)
+		elseif key == Enum.KeyCode.ButtonR1 then
+			FighterController.GrabBoth(true)
+		elseif key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
 			FighterController.SetGuard(true)
 		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
 			FighterController.SetRun(true)
@@ -258,7 +274,12 @@ function InputController.Start()
 			FighterController.SetHand("Right", false)
 		end
 		local key = input.KeyCode
-		if key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
+		local grabHand = GRAB_KEYS[key]
+		if grabHand then
+			FighterController.GrabHand(grabHand, false)
+		elseif key == Enum.KeyCode.ButtonR1 then
+			FighterController.GrabBoth(false)
+		elseif key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
 			FighterController.SetGuard(false)
 		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
 			FighterController.SetRun(false)
@@ -268,6 +289,10 @@ function InputController.Start()
 			triggersHeld = math.max(0, triggersHeld - 1)
 			CameraController.StickLocked = triggersHeld > 0
 		end
+	end)
+	-- (alt-tabbed away mid-grab: the key's release never arrives, so let go)
+	UserInputService.WindowFocusReleased:Connect(function()
+		FighterController.GrabBoth(false)
 	end)
 	if UserInputService.TouchEnabled then
 		task.spawn(buildTouchControls)

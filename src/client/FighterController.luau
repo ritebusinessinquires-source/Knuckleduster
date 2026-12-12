@@ -20,6 +20,7 @@ local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
+local Grip = require(Shared.Grip)
 local MoveMath = require(Shared.MoveMath)
 local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
@@ -50,6 +51,7 @@ local StandRemote = Remotes.Event("Stand")
 local RunRemote = Remotes.Event("Run")
 local GiveUpRemote = Remotes.Event("GiveUp")
 local RespawnRemote = Remotes.Event("Respawn")
+local FellRemote = Remotes.Event("Fell")
 
 type Current = { binding: string, move: Move, stats: MoveMath.Stats, start: number, lunged: boolean, hits: { [Model]: boolean } }
 
@@ -70,6 +72,15 @@ local downed = false
 local lastDodge = 0
 local lastJump = 0
 local airborne = false -- jumped and not yet landed (Balance "air" mode)
+local fellAt = -math.huge -- when we last told the server our body fell over (it knocks us down)
+-- Grabs (Q left hand, E right; gamepad R1 / touch Grab: both): a held key reaches that hand out
+-- and takes hold of the first body it touches; letting go of the key lets go. shared/Grip.luau
+-- pulls our own body (held, or holding) every frame.
+local gripKeys: { [string]: boolean } = {}
+local gripState: Grip.State = Grip.NewState()
+local nextCatch: { [string]: number } = {} -- (a reaching hand asks the server at most every 0.25 s)
+local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: it stops reaching)
+local nextLetGo: { [string]: number } = {}
 local testMove: Move? = nil
 local nextMaintain = 0
 -- Mouse-held hands (Half Sword-style position control): hold a button to raise that fist, then
@@ -216,12 +227,20 @@ function FighterController.Resolve(binding: string): Move?
 end
 
 local function canAct(): boolean
-	return char ~= nil and not downed and not airborne and attr("Grabbed") ~= true and not State.InEditor
+	return char ~= nil and not downed and not airborne and not State.InEditor
 end
 
 -- Moves also work in the air (jump kicks); guarding, grabbing, dodging and held fists don't.
+-- Someone holding you doesn't stop you fighting back (it only pulls on you).
 local function canAttack(): boolean
-	return char ~= nil and not downed and attr("Grabbed") ~= true and not State.InEditor
+	return char ~= nil and not downed and not State.InEditor
+end
+
+-- Which of our hands hold someone (the server's word: our KD_Holding link).
+local function gripping(hand: string): boolean
+	local c = char
+	local link = c and c:FindFirstChild(Grip.HoldingName)
+	return link ~= nil and type(link:GetAttribute(hand .. "Part")) == "string"
 end
 
 local function startNow(binding: string, move: Move): boolean
@@ -274,7 +293,7 @@ function FighterController.Use(binding: string)
 		return
 	end
 	if attr("Grabbing") == true and binding ~= "Taunt" then
-		ThrowRemote:FireServer()
+		ThrowRemote:FireServer() -- (attacking while you hold someone throws them: both hands throw, one shoves)
 		return
 	end
 	if binding == "Kick" and downedNearby() then
@@ -320,7 +339,7 @@ function FighterController.SetHand(hand: string, on: boolean)
 			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
 			return
 		end
-		if handsHeld[hand] or not canAct() then
+		if handsHeld[hand] or not canAct() or gripKeys[hand] or gripping(hand) then
 			return
 		end
 		local other = handsHeld[otherHand(hand)]
@@ -414,34 +433,98 @@ function FighterController.Respawn(): boolean
 	return true
 end
 
-function FighterController.Grab()
-	if FighterController.Respawn() then
-		return
+-- Just told the server we fell (its knockdown is on the way): the HUD shows it straight away.
+function FighterController.Falling(): boolean
+	return not downed and os.clock() - fellAt < 0.5
+end
+
+-- The first fighter whose body is within touching distance of `hand`'s fist (or the one we
+-- already hold with the other hand, only).
+local function catchTarget(hand: string): Model?
+	local c = char
+	local arm = c and c:FindFirstChild(hand .. "LowerArm")
+	if not c or not (arm and arm:IsA("BasePart")) then
+		return nil
 	end
-	if not canAct() or not char or not root then
-		return
-	end
-	if attr("Grabbing") == true then
-		ThrowRemote:FireServer()
-		return
-	end
-	local best, bestDist = nil, 7
-	local look = (root :: BasePart).CFrame.LookVector
+	local fist = (arm.CFrame * Body.FistOffset(arm)).Position
+	local link = c:FindFirstChild(Grip.HoldingName)
+	local only = if link and link:IsA("ObjectValue") then link.Value else nil
+	local best, bestDist = nil, Config.GripCatch
 	for _, m in CollectionService:GetTagged("KD_Fighter") do
-		if m:IsA("Model") and m ~= char then
-			local r = m:FindFirstChild("HumanoidRootPart")
-			if r and r:IsA("BasePart") then
-				local off = r.Position - (root :: BasePart).Position
-				local d = off.Magnitude
-				if d < bestDist and look:Dot(off.Unit) > 0.2 then
+		if not m:IsA("Model") or m == c or (only and m ~= only) then
+			continue
+		end
+		for _, part in m:GetChildren() do
+			if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+				local loc = part.CFrame:PointToObjectSpace(fist)
+				local half = part.Size / 2
+				local q = Vector3.new(math.clamp(loc.X, -half.X, half.X), math.clamp(loc.Y, -half.Y, half.Y), math.clamp(loc.Z, -half.Z, half.Z))
+				local d = (loc - q).Magnitude
+				if d < bestDist then
 					best, bestDist = m, d
 				end
 			end
 		end
 	end
-	if best then
-		GrabRemote:FireServer(best)
+	return best
+end
+
+local function tryCatch(hand: string)
+	local t = os.clock()
+	if gripping(hand) or not canAct() or t < (nextCatch[hand] or 0) then
+		return
 	end
+	local target = catchTarget(hand)
+	if target then
+		nextCatch[hand] = t + 0.25
+		GrabRemote:FireServer(hand, target)
+	end
+end
+
+-- Q / E (held): reach out with that hand and take hold of whatever body it touches; let go of the
+-- key to let go. Held yourself, the grab keys shake you free instead.
+function FighterController.GrabHand(hand: string, down: boolean)
+	if down then
+		if attr("Grabbed") == true then
+			GrabBreakRemote:FireServer()
+			return
+		end
+		if not canAct() or gripKeys[hand] then
+			return
+		end
+		gripKeys[hand] = true
+		if handsHeld[hand] then
+			-- (the mouse fist on that side drops: this hand is grabbing now)
+			handsHeld[hand] = nil
+			HandRemote:FireServer(hand, false)
+			guardHands = false
+			updateGuard()
+		end
+		tryCatch(hand)
+	else
+		gripKeys[hand] = nil
+		if gripping(hand) then
+			GrabRemote:FireServer(hand, nil)
+		end
+	end
+end
+
+-- Gamepad R1 / the touch Grab button: both hands at once. Knocked out it respawns you; held, it
+-- shakes you free.
+function FighterController.GrabBoth(down: boolean)
+	if down and FighterController.Respawn() then
+		return
+	end
+	if down and attr("Grabbed") == true then
+		GrabBreakRemote:FireServer()
+		return
+	end
+	FighterController.GrabHand("Left", down)
+	FighterController.GrabHand("Right", down)
+end
+
+function FighterController.Gripping(hand: string): boolean
+	return gripping(hand)
 end
 
 -- K: collapse on purpose (Half Punch's "give up"): go limp right now. The server makes it a
@@ -449,7 +532,7 @@ end
 local lastGiveUp = 0
 function FighterController.GiveUp()
 	local t = os.clock()
-	if downed or not char or attr("Grabbed") == true or t - lastGiveUp < 1 then
+	if downed or not char or t - lastGiveUp < 1 then
 		return
 	end
 	lastGiveUp = t
@@ -464,7 +547,7 @@ end
 
 function FighterController.Dodge()
 	local b = bal
-	if not canAct() or not b then
+	if not canAct() or not b or attr("Grabbed") == true or attr("Grabbing") == true then
 		return
 	end
 	local t = os.clock()
@@ -487,7 +570,7 @@ end
 -- over you go (the server gives the jump time to land before it counts a fall).
 function FighterController.Jump()
 	local b = bal
-	if not canAct() or not b or current or attr("Grabbing") == true then
+	if not canAct() or not b or current or attr("Grabbing") == true or attr("Grabbed") == true then
 		return
 	end
 	if b.mode ~= "stand" or not b.grounded then
@@ -644,6 +727,7 @@ local function setDowned(on: boolean)
 	downed = on
 	airborne = false
 	standSent = false
+	table.clear(gripKeys) -- (a body that's down lets go; the server drops its grips)
 	current = nil
 	queued = nil
 	for hand in handsHeld do
@@ -663,6 +747,11 @@ local function onCharacter(model: Model)
 	char = nil
 	driver = nil
 	bal = nil
+	Grip.Clear(gripState)
+	gripState = Grip.NewState()
+	table.clear(gripKeys)
+	table.clear(hadGrip)
+	table.clear(nextCatch)
 	current = nil
 	queued = nil
 	downed = false
@@ -703,6 +792,8 @@ local function step(dt: number)
 		return
 	end
 	local t = os.clock()
+	-- grips: pulled toward whoever holds us, and back toward whatever we hold
+	Grip.Step(c, gripState)
 	if t >= nextMaintain then
 		nextMaintain = t + 0.5
 		d:Maintain()
@@ -814,11 +905,11 @@ local function step(dt: number)
 	else
 		poser.move = nil
 	end
-	local grabbed = attr("Grabbed") == true
-	if next(handsHeld) and not grabbed then
+	local hands: { [string]: Vector3 } = {}
+	local swings: { [string]: Vector2 } = {}
+	if next(handsHeld) then
 		-- each held fist goes where the mouse put it (root space; the torso stays square), and
 		-- the elbow turns with the way the mouse is moving it
-		local hands, swings = {}, {}
 		local send = t >= nextHandSend
 		if send then
 			nextHandSend = t + 1 / 12
@@ -843,12 +934,35 @@ local function step(dt: number)
 				HandRemote:FireServer(hand, true, point, sw) -- so the server and other players see the arm
 			end
 		end
-		poser.hands = hands
-		poser.handSwing = swings
-	else
-		poser.hands = nil
-		poser.handSwing = nil
 	end
+	-- grab keys: a reaching hand goes out in front until it catches something; a hand that holds
+	-- reaches for its hold (both hands draw it in to the chest)
+	for _, hand in Grip.Hands do
+		-- a grip that broke (shaken off, slipped, out of stamina) ends the reach: press again
+		local holds = gripping(hand)
+		if hadGrip[hand] and not holds then
+			gripKeys[hand] = nil
+		end
+		hadGrip[hand] = holds
+		-- a hand only holds while its key is down (a catch that landed after the key came up)
+		if holds and not gripKeys[hand] and t >= (nextLetGo[hand] or 0) then
+			nextLetGo[hand] = t + 0.3
+			GrabRemote:FireServer(hand, nil)
+		end
+	end
+	for hand in gripKeys do
+		tryCatch(hand)
+		hands[hand] = Grip.ReachTarget(poser.body, hand)
+	end
+	local grips = Grip.HandTargets(c, r, poser.body)
+	if grips then
+		for hand, point in grips do
+			hands[hand] = point
+			swings[hand] = nil
+		end
+	end
+	poser.hands = if next(hands) then hands else nil
+	poser.handSwing = if next(swings) then swings else nil
 	-- turning is weighted: the body follows the camera at a limited rate (slower while guarding
 	-- or swinging) and the head and chest lead the hips. While a fist is held the swing must come
 	-- out the same wherever the camera points: the body keeps the facing it had when the button
@@ -873,7 +987,7 @@ local function step(dt: number)
 		poser.turnLead = math.clamp(((camYaw - yaw + 180) % 360) - 180, -40, 40) * 0.8
 		poser.turnSpeed = math.abs(rate)
 	end
-	poser.air = airborne and not grabbed
+	poser.air = airborne
 	poser.airSpin = if poser.air then flipInput() else Vector2.zero
 	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
 	live = isLive
@@ -901,9 +1015,9 @@ local function step(dt: number)
 	speed *= 0.6 + 0.4 * awake
 	local balanced = 1
 	if b then
-		local inAir = airborne and not grabbed
+		local inAir = airborne
 		balanced = Balance.Step(b, dt, {
-			mode = if grabbed then "held" elseif inAir then "air" else "stand",
+			mode = if inAir then "air" else "stand",
 			move = wish * speed,
 			yaw = (bodyYaw or 0) + poser.hipYaw, -- (+ the hips turning into a punch)
 			strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
@@ -911,7 +1025,7 @@ local function step(dt: number)
 			freeLegs = poser.moveLegs,
 			flip = if inAir then flipInput() else nil,
 		}, pose)
-		if airborne and (grabbed or b.touchdown) then
+		if airborne and b.touchdown then
 			-- down again: face the way the body came down (if it's upright enough to stand on)
 			airborne = false
 			local look = b.lower.CFrame.LookVector
@@ -919,6 +1033,16 @@ local function step(dt: number)
 				bodyYaw = math.deg(math.atan2(-look.X, -look.Z))
 			end
 			updateGuard()
+		end
+		-- fallen over (landed on your back, or shoved past catching): we simulate our own body,
+		-- so we see it first. Tell the server now: it knocks us down without waiting to see the
+		-- body lie there itself.
+		if not airborne and t >= b.grace and t - fellAt > 0.3 then
+			local gap = b.lower.Position.Y - b.ground
+			if Ragdoll.Uprightness(c) < Config.FallTiltUp and gap < b.info.standHeight * Config.FallFloorHeight then
+				fellAt = t
+				FellRemote:FireServer()
+			end
 		end
 	end
 	d:SetStrength(math.max(0.05, strength * style.stats.jointStrength * tired * loose * awake * balanced))

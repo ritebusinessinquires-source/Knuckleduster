@@ -494,7 +494,7 @@ end
 Styles.Default = "Brawler"
 -- Every binding a class fills. Slot1..Slot4 are the E / R / T / C hotbar.
 Styles.Bindings = { "Basic1", "Basic2", "Kick", "Stomp", "Slot1", "Slot2", "Slot3", "Slot4" }
-Styles.SlotKeys = { "E", "R", "T", "C" }
+Styles.SlotKeys = { "R", "T", "C", "X" } -- (Q and E are the grab keys)
 Styles.LegRest = { RightHip = LEG_REST[1], RightKnee = LEG_REST[2], LeftHip = mirror(LEG_REST[1]), LeftKnee = LEG_REST[2] }
 -- Everyone's arms when not guarding: hanging relaxed at the sides, a touch forward and out,
 -- elbows soft. Moves animate only the joints they key (a move's own keys can raise the arm).

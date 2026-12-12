@@ -13,6 +13,7 @@ local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
+local Grip = require(Shared.Grip)
 local MoveRunner = require(Shared.MoveRunner)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -194,7 +195,7 @@ end
 
 local function think(bot: Bot, t: number)
 	local f = bot.fighter
-	if bot.kind == "Dummy" or f.downed or f.grabbedBy then
+	if bot.kind == "Dummy" or f.downed then
 		if bot.kind ~= "Dummy" then
 			bot.moveDir = Vector3.zero
 		end
@@ -236,7 +237,9 @@ local function think(bot: Bot, t: number)
 		local aggression = if bot.kind == "Spar" then 0.35 else 0.55
 		if math.random() < aggression then
 			if f.styleId == "Grappler" and math.random() < 0.15 then
-				CombatService.TryGrab(f, target)
+				-- both hands, then a throw
+				CombatService.TryGrab(f, target, "Right")
+				CombatService.TryGrab(f, target, "Left")
 				task.delay(0.8, function()
 					if f.grab then
 						CombatService.ReleaseGrab(f, true)
@@ -342,6 +345,8 @@ local function step(dt: number)
 		else
 			state.move = nil
 		end
+		-- hands that grip reach for what they hold
+		state.hands = Grip.HandTargets(f.model, f.root, bot.driver.info)
 		local pose, strength, live = FighterPoser.Compute(state, dt)
 		local tired = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
 		-- just hit: the muscles go soft for a moment, so the struck limb flops before it recovers
@@ -360,7 +365,7 @@ local function step(dt: number)
 		local balanced = 1
 		if b then
 			balanced = Balance.Step(b, dt, {
-				mode = if f.grabbedBy then "held" else "stand",
+				mode = "stand",
 				move = bot.moveDir * speed,
 				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch)
 				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),

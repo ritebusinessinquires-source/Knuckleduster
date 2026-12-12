@@ -11,11 +11,12 @@ local EVENTS = {
 	"HitClaim", -- C->S claim
 	"HitConfirm", -- S->C attacker: victim, damage, part, position, punch speed, knockback speed
 	"Guard", -- C->S boolean
-	"Grab", -- C->S target model
+	"Grab", -- C->S hand ("Left"/"Right"), target model (nil = let go with that hand)
 	"GrabBreak", -- C->S mash press
 	"Throw", -- C->S
 	"Dodge", -- C->S direction
 	"Jump", -- C->S jump flip (the client simulates it; the server charges stamina and allows the fall)
+	"Fell", -- C->S the client's own body just fell over (or landed badly): knock it down now
 	"Knockdown", -- S->C victim: duration
 	"GetUp", -- S->C victim
 	"Knockback", -- S->C victim: velocity, loosen, struck part name
