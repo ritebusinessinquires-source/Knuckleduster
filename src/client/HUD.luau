@@ -554,7 +554,7 @@ function HUD.Start()
 		"LMB + RMB — high guard",
 		"Alt + mouse — straight punch",
 		"R T C X — class moves · Z kick",
-		"Hold Q / E — grab with left / right hand",
+		"Q / E — grab with left / right hand (again: let go)",
 		"Both hands can lift · attack to throw",
 		"F guard · V dodge",
 		"Space jump — hold WASD to flip (it speeds up)",
@@ -569,7 +569,7 @@ function HUD.Start()
 		"Left stick move / Right stick look",
 		"RT / LT — right / left hand jab",
 		"X Y ◀ ▶ — class moves · B kick",
-		"L1 guard · hold R1 grab (both hands) · A jump",
+		"L1 guard · R1 grab / let go · A jump",
 		"L1 + A dodge · B in the air: jump kick",
 		"L3 run · R3 lock-on",
 		"On the ground: hold a direction to get up",
@@ -1008,20 +1008,8 @@ function HUD.Start()
 				else "press G"
 			prompt.Text = if char:GetAttribute("Respawning") == true then "Respawning…" else `Respawning in {math.ceil(left)}  ·  {key} to respawn now`
 			riseBack.Visible = false
-		elseif char:GetAttribute("Grabbed") then
-			local last = UserInputService:GetLastInputType()
-			local mash = if last == Enum.UserInputType.Touch
-				then "tap Grab"
-				elseif string.find(last.Name, "Gamepad", 1, true) then "mash R1"
-				else "mash Q / E"
-			local hands = char:GetAttribute("GrabHands")
-			prompt.Text = if downedNow
-				then `HELD{if hands == 2 then " (both hands)" else ""} — {mash} to break free`
-				else `HELD — fight back, or {mash} to break free`
 		elseif downedNow then
 			prompt.Text = if rising then "Getting up…" elseif char:GetAttribute("CanGetUp") then "DOWN — hold a direction" else "DOWN"
-		elseif char:GetAttribute("Grabbing") then
-			prompt.Text = if char:GetAttribute("GrabHands") == 2 then "Both hands: attack to throw" else "Attack to shove · grab with the other hand to lift"
 		else
 			prompt.Text = ""
 		end

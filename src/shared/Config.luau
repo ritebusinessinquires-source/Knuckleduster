@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 28 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 29 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -216,7 +216,8 @@ Config.AirMaxSpeed = 36 -- cap on the horizontal speed moves in the air can thro
 Config.JumpStamina = 10
 Config.JumpCooldown = 0.5
 Config.JumpLandGrace = 0.6 -- s past a jump's expected landing that still count as coming down from it (moves are jump kicks)
--- Grabs: each hand holds on its own (Q left, E right) while its key is held. A grip is a capped
+-- Grabs: each hand grabs on its own (Q left, E right). A press reaches the hand out for
+-- GripReachTime; what it touches in that time it holds until the key is pressed again. A grip is a capped
 -- spring between the fist and the hold (shared/Grip.luau), never a joint, and nobody takes the
 -- held body over: it keeps balancing and fighting. One hand drags (and can pull you off balance)
 -- but never lifts; both hands can pick a body up.
@@ -226,6 +227,7 @@ Config.GrabRegrab = 0.4 -- s before grabbing again after simply letting go
 Config.GrabMaxTime = 6 -- s a grip can last (x class grip strength)
 Config.GrabBreakPresses = 7 -- mashes to break free (x1.5 against both hands)
 Config.GripDrain = 4 -- stamina per second per holding hand
+Config.GripReachTime = 1.5 -- s a grab press keeps the hand reaching for something to hold
 Config.GripCatch = 1.2 -- studs from a reaching fist to a body part that count as touching it
 Config.GripReach = 1 -- studs a hold may lie past the class's grab range from the chest (network slack)
 Config.GripStiffness = 40 -- spring: studs/s² of pull per stud the hold is stretched...

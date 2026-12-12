@@ -121,6 +121,7 @@ knob("Hands", "HandMaxHeight", "Highest fist (studs above the head)", -1.5, 2, 0
 knob("Hands", "ElbowSwing", "Elbow follows the mouse swing", 0, 3, 0.05)
 knob("Hands", "ElbowSwingSpeed", "Mouse speed for the full elbow turn", 0.5, 15, 0.1)
 -- Grabs
+knob("Grabs", "GripReachTime", "A grab press reaches for (s)", 0.2, 5, 0.1)
 knob("Grabs", "GripPull", "One-hand pull (studs/s², never lifts)", 0, 300, 1)
 knob("Grabs", "GripTwoHands", "Both hands pull x", 1, 4, 0.05)
 knob("Grabs", "GripLift", "Both hands lift (x body weight)", 0, 4, 0.05)

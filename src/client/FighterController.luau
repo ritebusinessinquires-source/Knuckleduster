@@ -73,13 +73,15 @@ local lastDodge = 0
 local lastJump = 0
 local airborne = false -- jumped and not yet landed (Balance "air" mode)
 local fellAt = -math.huge -- when we last told the server our body fell over (it knocks us down)
--- Grabs (Q left hand, E right; gamepad R1 / touch Grab: both): a held key reaches that hand out
--- and takes hold of the first body it touches; letting go of the key lets go. shared/Grip.luau
--- pulls our own body (held, or holding) every frame.
-local gripKeys: { [string]: boolean } = {}
+-- Grabs (Q left hand, E right; gamepad R1 / touch Grab: both) are toggles. A press sends that
+-- hand reaching out in front for Config.GripReachTime; the first body it touches in that time it
+-- takes hold of, and keeps holding until the key is pressed again. shared/Grip.luau pulls our
+-- own body (held, or holding) every frame.
+local reaching: { [string]: number } = {} -- hand -> when the reach gives up
+local wantUntil: { [string]: number } = {} -- hand -> a grip the server reports is ours to keep until then (math.huge once caught)
 local gripState: Grip.State = Grip.NewState()
 local nextCatch: { [string]: number } = {} -- (a reaching hand asks the server at most every 0.25 s)
-local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: it stops reaching)
+local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: the grab is over)
 local nextLetGo: { [string]: number } = {}
 local testMove: Move? = nil
 local nextMaintain = 0
@@ -339,7 +341,7 @@ function FighterController.SetHand(hand: string, on: boolean)
 			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
 			return
 		end
-		if handsHeld[hand] or not canAct() or gripKeys[hand] or gripping(hand) then
+		if handsHeld[hand] or not canAct() or reaching[hand] or gripping(hand) then
 			return
 		end
 		local other = handsHeld[otherHand(hand)]
@@ -481,46 +483,62 @@ local function tryCatch(hand: string)
 	end
 end
 
--- Q / E (held): reach out with that hand and take hold of whatever body it touches; let go of the
--- key to let go. Held yourself, the grab keys shake you free instead.
-function FighterController.GrabHand(hand: string, down: boolean)
-	if down then
-		if attr("Grabbed") == true then
-			GrabBreakRemote:FireServer()
-			return
-		end
-		if not canAct() or gripKeys[hand] then
-			return
-		end
-		gripKeys[hand] = true
-		if handsHeld[hand] then
-			-- (the mouse fist on that side drops: this hand is grabbing now)
-			handsHeld[hand] = nil
-			HandRemote:FireServer(hand, false)
-			guardHands = false
-			updateGuard()
-		end
-		tryCatch(hand)
-	else
-		gripKeys[hand] = nil
-		if gripping(hand) then
-			GrabRemote:FireServer(hand, nil)
-		end
+local function stopGrab(hand: string)
+	reaching[hand] = nil
+	wantUntil[hand] = 0
+	if gripping(hand) then
+		nextLetGo[hand] = os.clock() + 0.3
+		GrabRemote:FireServer(hand, nil)
 	end
 end
 
--- Gamepad R1 / the touch Grab button: both hands at once. Knocked out it respawns you; held, it
--- shakes you free.
-function FighterController.GrabBoth(down: boolean)
-	if down and FighterController.Respawn() then
-		return
+local function startReach(hand: string)
+	local t = os.clock()
+	reaching[hand] = t + Config.GripReachTime
+	wantUntil[hand] = t + Config.GripReachTime + 0.5 -- (a catch still on its way when the reach ends counts)
+	if handsHeld[hand] then
+		-- (the mouse fist on that side drops: this hand is grabbing now)
+		handsHeld[hand] = nil
+		HandRemote:FireServer(hand, false)
+		guardHands = false
+		updateGuard()
 	end
-	if down and attr("Grabbed") == true then
+	tryCatch(hand)
+end
+
+-- Q / E: a toggle. Press: that hand reaches out in front for a moment and takes hold of the first
+-- body it touches. Press again: let go (or stop reaching). Held yourself, a press shakes you free.
+function FighterController.GrabHand(hand: string)
+	if gripping(hand) or reaching[hand] then
+		stopGrab(hand)
+	elseif attr("Grabbed") == true then
 		GrabBreakRemote:FireServer()
+	elseif canAct() then
+		startReach(hand)
+	end
+end
+
+-- Gamepad R1 / the touch Grab button: both hands at once, the same toggle. Knocked out it
+-- respawns you; held, it shakes you free.
+function FighterController.GrabBoth()
+	if FighterController.Respawn() then
 		return
 	end
-	FighterController.GrabHand("Left", down)
-	FighterController.GrabHand("Right", down)
+	local busy = false
+	for _, hand in Grip.Hands do
+		busy = busy or gripping(hand) or reaching[hand] ~= nil
+	end
+	if busy then
+		for _, hand in Grip.Hands do
+			stopGrab(hand)
+		end
+	elseif attr("Grabbed") == true then
+		GrabBreakRemote:FireServer()
+	elseif canAct() then
+		for _, hand in Grip.Hands do
+			startReach(hand)
+		end
+	end
 end
 
 function FighterController.Gripping(hand: string): boolean
@@ -727,7 +745,8 @@ local function setDowned(on: boolean)
 	downed = on
 	airborne = false
 	standSent = false
-	table.clear(gripKeys) -- (a body that's down lets go; the server drops its grips)
+	table.clear(reaching) -- (a body that's down lets go; the server drops its grips)
+	table.clear(wantUntil)
 	current = nil
 	queued = nil
 	for hand in handsHeld do
@@ -749,7 +768,8 @@ local function onCharacter(model: Model)
 	bal = nil
 	Grip.Clear(gripState)
 	gripState = Grip.NewState()
-	table.clear(gripKeys)
+	table.clear(reaching)
+	table.clear(wantUntil)
 	table.clear(hadGrip)
 	table.clear(nextCatch)
 	current = nil
@@ -941,16 +961,26 @@ local function step(dt: number)
 		-- a grip that broke (shaken off, slipped, out of stamina) ends the reach: press again
 		local holds = gripping(hand)
 		if hadGrip[hand] and not holds then
-			gripKeys[hand] = nil
+			stopGrab(hand) -- the grip broke (shaken off, slipped, out of stamina): the grab is over
 		end
 		hadGrip[hand] = holds
-		-- a hand only holds while its key is down (a catch that landed after the key came up)
-		if holds and not gripKeys[hand] and t >= (nextLetGo[hand] or 0) then
-			nextLetGo[hand] = t + 0.3
-			GrabRemote:FireServer(hand, nil)
+		if holds then
+			if t <= (wantUntil[hand] or 0) then
+				-- caught: it's held now until the key is pressed again
+				reaching[hand] = nil
+				wantUntil[hand] = math.huge
+			elseif t >= (nextLetGo[hand] or 0) then
+				-- (a catch that landed after we let go or gave up reaching)
+				nextLetGo[hand] = t + 0.3
+				GrabRemote:FireServer(hand, nil)
+			end
+		end
+		local untilT = reaching[hand]
+		if untilT and t > untilT then
+			reaching[hand] = nil -- nothing within reach in time
 		end
 	end
-	for hand in gripKeys do
+	for hand in reaching do
 		tryCatch(hand)
 		hands[hand] = Grip.ReachTarget(poser.body, hand)
 	end
@@ -1093,7 +1123,7 @@ function FighterController.Start()
 			current = nil
 			cooldowns[cur.move.id] = 0
 		end
-		if type(reason) == "string" and reason ~= "Busy" and reason ~= "Cooldown" then
+		if type(reason) == "string" and reason ~= "Busy" and reason ~= "Cooldown" and reason ~= "Grabbing" then
 			messageEvent:Fire(reason)
 		end
 	end)
