@@ -1,5 +1,9 @@
 """Meshes for the fighter body's blocks (glTF binary, one file per block).
 
+Since build 27 these are the fallback look: fighters normally use the skinned meshes from
+tools/make_skinned_body.py, and wear these only when those can't load (or Config.SkinnedBodies is
+off).
+
 Usage: python3 tools/make_body_meshes.py <out-dir>
 
 Every limb reads as one stretched, rounded shape that bends at its joints:

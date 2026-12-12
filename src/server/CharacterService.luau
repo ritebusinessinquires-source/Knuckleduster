@@ -219,6 +219,8 @@ end
 
 function CharacterService.Start()
 	Body.SetupCollisionGroups()
+	-- knocked out or dead: a fresh body at a spawn (after RespawnTime, or G)
+	CombatService.RespawnPlayer = CharacterService.Spawn
 	task.spawn(buildIconDummy)
 	ProfileService.OnLoaded(function(player)
 		CharacterService.Spawn(player)

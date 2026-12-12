@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 26 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 27 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -34,6 +34,11 @@ Config.PunchChestTurn = 26 -- degrees the chest twists on top of that
 Config.PunchLean = 9 -- degrees the chest leans forward into it
 Config.KickLean = 14 -- degrees the chest leans back against a kick at hip height (more for higher kicks)
 Config.PunchStep = 7 -- studs/s step forward as the fist goes out (moves with their own lunge use that)
+
+-- Body look ------------------------------------------------------------------
+-- The torso, arms and legs as skinned meshes that stretch round the joints (Body.LoadSkins);
+-- false: rounded blocks with knuckles at the joints.
+Config.SkinnedBodies = true
 
 -- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
 -- Who may change the physics live for a whole server. TuningForEveryone: everybody (fine while the
@@ -94,12 +99,19 @@ Config.TorsoConsciousness = 0.35 -- torso
 Config.LimbConsciousness = 0.15 -- arms and legs
 Config.DazedStrength = 0.25 -- strength left at (almost) no consciousness; 1 when fully awake
 Config.DazedBelow = 45 -- the screen blurs and the body sways below this
-Config.KnockoutDownTime = 2 -- extra seconds on the floor after a knockout
 -- A hit of at least this much damage that puts you on the floor (you fall within
--- KnockoutFallWindow seconds) knocks you out: consciousness 0, longer on the floor, and the screen
--- closes in to black (client/Vignette) until you get up.
+-- KnockoutFallWindow seconds) knocks you out, as does running out of consciousness.
 Config.KnockoutHit = 18
 Config.KnockoutFallWindow = 1.5
+
+-- Health, knockouts and respawning ------------------------------------------
+-- Health only goes down (every hit's full damage, falls, hits on the floor) until you respawn.
+-- Knocked out or dead (no health left) you don't get up: the screen closes in (client/Vignette)
+-- and you respawn after RespawnTime, or sooner by pressing G (gamepad R1, the touch Grab button).
+Config.MaxHealth = 150
+Config.RespawnTime = 5
+Config.RespawnEarliest = 0.4 -- seconds out before G works (a held grab key doesn't skip it)
+Config.RespawnFade = 0.2 -- seconds the screen takes to go black before the respawn
 Config.FallCredit = 4 -- seconds a fall still counts as the last attacker's knockdown
 
 -- Fighters ------------------------------------------------------------------
@@ -190,7 +202,11 @@ Config.DodgeCooldown = 0.6
 -- apart with the spin. Kicks and punches still work up there (jump kicks). Land on your feet or
 -- fall over.
 Config.JumpVelocity = 40 -- studs/s straight up (about 7 studs high at gravity 108)
-Config.FlipSpeed = 540 -- degrees/s the body spins while a direction is held
+-- A flip starts slow and speeds up the longer the direction is held: the spin speed doubles
+-- every FlipDoubleTime seconds, up to FlipMaxSpeed (about one full flip in a jump's air time).
+Config.FlipSpeed = 120 -- degrees/s the spin starts at
+Config.FlipDoubleTime = 0.2 -- seconds for the spin speed to double
+Config.FlipMaxSpeed = 1080 -- degrees/s at most
 Config.FlipKneeBend = 28 -- degrees the knees bend in the air (the hips bend half as much)
 Config.FlipLegSpread = 75 -- degrees the legs swing apart with the spin (W/S split front and back, A/D straddle)
 Config.AirLegTone = 0.45 -- leg muscle strength in the air (lower = the legs swing freer on their hinges)

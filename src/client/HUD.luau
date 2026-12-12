@@ -170,12 +170,28 @@ local function addTag(model: Model)
 		Parent = bb,
 	})
 	local fill = UI.new("Frame", { BackgroundColor3 = T.Accent, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = back })
+	local healthBack = UI.new("Frame", {
+		BackgroundColor3 = T.Bg,
+		BackgroundTransparency = 0.3,
+		Size = UDim2.new(0.8, 0, 0, 4),
+		Position = UDim2.new(0.1, 0, 0, 29),
+		BorderSizePixel = 0,
+		Parent = bb,
+	})
+	local healthFill = UI.new("Frame", { BackgroundColor3 = T.Bad, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = healthBack })
+	local baseName = name.Text
 	local function refresh()
 		local b = (model:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
 		fill.Size = UDim2.fromScale(math.clamp(b / Config.MaxConsciousness, 0, 1), 1)
+		local h = (model:GetAttribute("Health") or Config.MaxHealth) :: number
+		healthFill.Size = UDim2.fromScale(math.clamp(h / Config.MaxHealth, 0, 1), 1)
 		local vip = model:GetAttribute("VIP") == true
 		name.TextColor3 = if vip then T.Accent2 else T.Text
-		if model:GetAttribute("Downed") then
+		local out = model:GetAttribute("Out")
+		name.Text = if out == "Dead" then `{baseName}  ·  DEAD` elseif out == "KO" then `{baseName}  ·  KO` else baseName
+		if out ~= nil then
+			fill.BackgroundColor3 = Color3.fromRGB(90, 85, 80)
+		elseif model:GetAttribute("Downed") then
 			fill.BackgroundColor3 = T.Bad
 		elseif model:GetAttribute("Guarding") then
 			fill.BackgroundColor3 = T.Blue
@@ -183,7 +199,7 @@ local function addTag(model: Model)
 			fill.BackgroundColor3 = T.Accent
 		end
 	end
-	for _, a in { "Consciousness", "Downed", "Guarding", "VIP" } do
+	for _, a in { "Consciousness", "Health", "Out", "Downed", "Guarding", "VIP" } do
 		model:GetAttributeChangedSignal(a):Connect(refresh)
 	end
 	refresh()
@@ -411,12 +427,13 @@ function HUD.Start()
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 74, 1, -18),
-		Size = UDim2.fromOffset(260, 70),
+		Size = UDim2.fromOffset(260, 92),
 		Parent = gui,
 	})
 	local styleLabel = UI.label("BRAWLER", { Font = T.Title, TextSize = 18, TextColor3 = T.Accent, Parent = stats })
-	local balFill, balText = bar(stats, 24, T.Accent, "Consciousness")
-	local stamFill, stamText = bar(stats, 46, Color3.fromRGB(150, 215, 90), "Stamina")
+	local healthFill, healthText = bar(stats, 24, T.Bad, "Health")
+	local balFill, balText = bar(stats, 46, T.Accent, "Consciousness")
+	local stamFill, stamText = bar(stats, 68, Color3.fromRGB(150, 215, 90), "Stamina")
 
 	-- top centre: gold-framed button bar (Half Punch style)
 	local buttons = UI.new("Frame", {
@@ -538,10 +555,11 @@ function HUD.Start()
 		"Alt + mouse — straight punch",
 		"E R T C — class moves · Q kick",
 		"F guard · G grab · V dodge",
-		"Space jump — WASD flips you in the air",
+		"Space jump — hold WASD to flip (it speeds up)",
 		"In the air: Q jump kick · click to punch",
 		"Shift run · Z lock-on · B taunt",
 		"On the ground: hold a direction to get up",
+		"Knocked out or dead: G respawns you now",
 		"K — collapse (go limp on purpose)",
 		"M menu · H hide this panel",
 	}
@@ -553,6 +571,7 @@ function HUD.Start()
 		"L1 + A dodge · B in the air: jump kick",
 		"L3 run · R3 lock-on",
 		"On the ground: hold a direction to get up",
+		"Knocked out or dead: R1 respawns you now",
 		"Select — menu",
 	}
 	local shownPad: boolean? = nil
@@ -603,6 +622,19 @@ function HUD.Start()
 		TextSize = 26,
 		TextColor3 = T.Accent2,
 		TextStrokeTransparency = 0.3,
+		Parent = gui,
+	})
+	-- knocked out / dead: a title over the (darkening) screen, with the respawn countdown below
+	local outTitle = UI.label("", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.42, 0),
+		Size = UDim2.fromOffset(600, 70),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = MEDIEVAL,
+		TextSize = 56,
+		TextColor3 = T.Bad,
+		TextStrokeTransparency = 0.2,
+		Visible = false,
 		Parent = gui,
 	})
 	local riseBack = UI.new("Frame", {
@@ -834,6 +866,11 @@ function HUD.Start()
 	Remotes.Event("KillFeed").OnClientEvent:Connect(function(e)
 		local row = UI.panel({ Size = UDim2.fromOffset(330, 30), Parent = feed })
 		local text = if e.attacker then `{e.attacker}  ✊  {e.victim}  ·  {e.move}` else `{e.victim} fell  ·  {e.move}`
+		if e.out == "Dead" then
+			text = `{text}  ·  KILLED`
+		elseif e.out == "KO" then
+			text = `{text}  ·  KO`
+		end
 		UI.label(text, {
 			Size = UDim2.new(1, -78, 1, 0),
 			Position = UDim2.fromOffset(10, 0),
@@ -921,6 +958,9 @@ function HUD.Start()
 		end
 		local bal = (char:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
 		local stam = (char:GetAttribute("Stamina") or Config.MaxStamina) :: number
+		local hp = (char:GetAttribute("Health") or Config.MaxHealth) :: number
+		healthFill.Size = UDim2.fromScale(math.clamp(hp / Config.MaxHealth, 0, 1), 1)
+		healthText.Text = `Health {math.ceil(hp)}`
 		balFill.Size = UDim2.fromScale(math.clamp(bal / Config.MaxConsciousness, 0, 1), 1)
 		stamFill.Size = UDim2.fromScale(math.clamp(stam / Config.MaxStamina, 0, 1), 1)
 		balText.Text = if bal < Config.DazedBelow then `Consciousness {math.floor(bal)} — dazed!` else `Consciousness {math.floor(bal)}`
@@ -952,7 +992,20 @@ function HUD.Start()
 			local p = math.clamp((Workspace:GetServerTimeNow() - (riseT :: number)) / Config.GetUpDuration, 0, 1)
 			riseFill.Size = UDim2.fromScale(p, 1)
 		end
-		if char:GetAttribute("Grabbed") then
+		local out = char:GetAttribute("Out")
+		outTitle.Visible = out ~= nil
+		if out ~= nil then
+			outTitle.Text = if out == "Dead" then "YOU DIED" else "KNOCKED OUT"
+			local at = char:GetAttribute("RespawnAt")
+			local left = if type(at) == "number" then math.max(0, at - Workspace:GetServerTimeNow()) else Config.RespawnTime
+			local last = UserInputService:GetLastInputType()
+			local key = if last == Enum.UserInputType.Touch
+				then "tap Grab"
+				elseif string.find(last.Name, "Gamepad", 1, true) then "press R1"
+				else "press G"
+			prompt.Text = if char:GetAttribute("Respawning") == true then "Respawning…" else `Respawning in {math.ceil(left)}  ·  {key} to respawn now`
+			riseBack.Visible = false
+		elseif char:GetAttribute("Grabbed") then
 			prompt.Text = "GRABBED! Mash X / tap attack to break free"
 		elseif downedNow then
 			prompt.Text = if rising then "Getting up…" elseif char:GetAttribute("CanGetUp") then "DOWN — hold a direction" else "DOWN"

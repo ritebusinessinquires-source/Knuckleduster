@@ -1,11 +1,11 @@
 # Knuckledust
 
-A physics-driven bare-knuckle brawler for Roblox: stretched-out, rounded R6-style fighters on R15 joints (wearing the player's
+A physics-driven bare-knuckle brawler for Roblox: stretched-out, rounded R6-style fighters on R15 joints (skinned meshes that stretch round the joints; wearing the player's
 own head, hats, colours and classic clothes) that are active ragdolls (every limb simulated and
 driven by muscles toward procedural poses, limbs colliding with each other) kept on their feet only by physics (a lift
 force under the hips and chest, an upright torque and legs that step to catch the centre of mass, so they really fall
-over), with Half Sword-style mouse hands, consciousness that head hits knock out of you, Half Punch-style limp
-knockdowns and hold-a-direction get-ups, Space jump flips you spin with WASD (the legs hinge apart with the spin; kick or punch in the air for jump kicks; land on your feet or fall over), four preset styles with big wind-ups and follow-throughs, and a keyframe move editor whose moves fight on exactly the same physics as
+over), with Half Sword-style mouse hands, consciousness that head hits knock out of you and health that runs out (knocked
+out or dead you respawn after 5 s, or press G), Half Punch-style limp knockdowns and hold-a-direction get-ups, Space jump flips you spin with WASD (slow at first, then faster and faster) (the legs hinge apart with the spin; kick or punch in the air for jump kicks; land on your feet or fall over), four preset styles with big wind-ups and follow-throughs, and a keyframe move editor whose moves fight on exactly the same physics as
 the presets (start one from an editable copy of any class move).
 
 - Design: [docs/GDD.md](docs/GDD.md)
@@ -20,7 +20,7 @@ the presets (start one from an editable copy of any class move).
 | `src/server` | `ServerScriptService.Server` | Combat authority, profiles, moves/share codes, rounds, bots, shop, map builder |
 | `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input, camera, HUD, menu, move editor |
 | `tests` | — | Runs the pure shared modules under plain Luau |
-| `tools` | — | `make_body_meshes.py`: the rounded, jointed meshes the body blocks wear (uploaded to the game's group; ids in `Body.RoundMeshes`) |
+| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`) |
 
 ## Build
 

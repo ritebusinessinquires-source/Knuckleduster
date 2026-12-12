@@ -680,9 +680,28 @@ do
 		print("the server's fall grace after a jump is too long")
 		bad += 1
 	end
+	-- a held flip starts slow and speeds up (doubling every FlipDoubleTime, as Balance's air mode
+	-- does): the first tenth of a second barely turns, the whole jump turns about one full flip
+	local turned, early, t, dt = 0, 0, 0, 1 / 240
+	while t < air do
+		local speed = math.min(Config.FlipSpeed * 2 ^ (t / Config.FlipDoubleTime), math.max(Config.FlipSpeed, Config.FlipMaxSpeed))
+		turned += speed * dt
+		t += dt
+		if t <= 0.1 then
+			early = turned
+		end
+	end
+	if early > 25 then
+		print("a flip doesn't start slow", early)
+		bad += 1
+	end
+	if turned < 300 or turned > 560 then
+		print("a held flip in one jump isn't about one full turn", turned)
+		bad += 1
+	end
 	failures += bad
 	if bad == 0 then
-		print(string.format("jump flip ok (%.1f studs, %.2f s up, %d deg/s spin)", height, air, Config.FlipSpeed))
+		print(string.format("jump flip ok (%.1f studs, %.2f s up, flip %d deg/s rising to %d: %d deg in the first 0.1 s, %d in a jump)", height, air, Config.FlipSpeed, Config.FlipMaxSpeed, early, turned))
 	end
 end
 

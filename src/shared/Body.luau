@@ -1,7 +1,7 @@
 --!strict
 -- Fighter bodies: a stretched-out R6 figure on R15 joints. Every fighter is built from blocks in
 -- R6's look (a 2-stud-wide torso, 1-stud-thick arms and legs) made taller (about 6.4 studs) and
--- rounded, so each limb reads as one smooth shape that bends at its joints. It is split at every
+-- rounded, so each limb reads as one smooth shape that stretches round its joints. It is split at every
 -- R15 joint except the wrists and ankles: head, chest, hips,
 -- upper and lower arms (the hand is the end of the forearm), upper and lower legs (the foot is the
 -- end of the shin). Players keep their own avatar's head, face, hats and hair, body colours and
@@ -157,8 +157,8 @@ end
 -- faces so painted clothing never flickers against it.
 function Body.Round(p: BasePart)
 	local info = Body.RoundMeshFor(p)
-	if not info then
-		return
+	if not info or p:IsA("MeshPart") then
+		return -- (a skinned block is its own mesh)
 	end
 	local found = p:FindFirstChild("KD_Round")
 	local mesh: SpecialMesh
@@ -174,6 +174,124 @@ function Body.Round(p: BasePart)
 	local scale = (p.Size - Vector3.new(0.01, 0.01, 0.01)) / info.core
 	mesh.Scale = scale
 	mesh.Offset = scale * info.center
+end
+
+-- Skinned bodies -----------------------------------------------------------------------------
+-- The torso, arms and legs are one stretched surface: each block is a MeshPart whose mesh is
+-- skinned to its own joint and its neighbours' (tools/make_skinned_body.py). Near the waist, the
+-- elbows, the hips and the knees a block's vertices follow the neighbouring part partly (half and
+-- half right at the joint), so when a joint bends both blocks stretch round the bend together:
+-- no seam, no ridge. Roblox binds a mesh joint to the connected part of the same name in the same
+-- model (the body's ball sockets connect them), so the engine does the bending; nothing runs per
+-- frame. The server makes one MeshPart per block at start (Body.LoadSkins) with box collisions,
+-- so physics sees the same boxes as before; if that fails the body falls back to rounded blocks.
+
+Body.SkinMeshes = { -- block -> mesh id (model asset 83884173752893, "KD_SkinnedBody2")
+	LowerTorso = "73794888209208",
+	UpperTorso = "79995777092911",
+	RightUpperArm = "123554389701353",
+	RightLowerArm = "89381289063015",
+	RightUpperLeg = "118930689261923",
+	RightLowerLeg = "126132699854138",
+	LeftUpperArm = "129600469062246",
+	LeftLowerArm = "137596390516316",
+	LeftUpperLeg = "124359750580650",
+	LeftLowerLeg = "131003653244621",
+} :: { [string]: string }
+Body.SkinModel = 83884173752893
+
+local skinTemplates: { [string]: MeshPart }? = nil
+
+-- One MeshPart from a mesh id, colliding as a box.
+local function makeMeshPart(id: string): MeshPart?
+	local ok, result = pcall(function()
+		return game:GetService("AssetService"):CreateMeshPartAsync(Content.fromAssetId(tonumber(id) :: number), {
+			CollisionFidelity = Enum.CollisionFidelity.Box,
+			RenderFidelity = Enum.RenderFidelity.Automatic,
+		})
+	end)
+	if ok and typeof(result) == "Instance" and result:IsA("MeshPart") then
+		return result
+	end
+	warn("[Knuckledust] skinned mesh", id, "didn't load:", result)
+	return nil
+end
+
+-- The uploaded model itself, as a fallback (its MeshParts collide by their hulls).
+local function fromModel(): { [string]: MeshPart }?
+	local ok, model = pcall(function()
+		return game:GetService("InsertService"):LoadAsset(Body.SkinModel)
+	end)
+	if not (ok and model) then
+		return nil
+	end
+	local out: { [string]: MeshPart } = {}
+	for name in Body.SkinMeshes do
+		local mp = model:FindFirstChild(`KD_{name}`, true)
+		if not (mp and mp:IsA("MeshPart")) then
+			model:Destroy()
+			return nil
+		end
+		for _, d in mp:GetChildren() do
+			d:Destroy() -- the importer's Motor6Ds
+		end
+		mp.Parent = nil
+		out[name] = mp
+	end
+	model:Destroy()
+	return out
+end
+
+-- Server, once at start (yields a moment): makes the skinned block templates. Returns whether
+-- bodies will be skinned. Every block or none: a block's mesh needs its neighbours' joints.
+function Body.LoadSkins(): boolean
+	if skinTemplates or not RunService:IsServer() then
+		return skinTemplates ~= nil
+	end
+	local made: { [string]: MeshPart } = {}
+	local pending = 0
+	for name, id in Body.SkinMeshes do
+		pending += 1
+		task.spawn(function()
+			local mp = makeMeshPart(id)
+			if mp then
+				made[name] = mp
+			end
+			pending -= 1
+		end)
+	end
+	local deadline = os.clock() + 10
+	while pending > 0 and os.clock() < deadline do
+		task.wait(0.05)
+	end
+	local complete = true
+	for name in Body.SkinMeshes do
+		if not made[name] then
+			complete = false
+		end
+	end
+	if not complete then
+		local loaded = fromModel()
+		if loaded then
+			made = loaded
+			complete = true
+		end
+	end
+	if complete then
+		for name, mp in made do
+			mp.Name = name
+			mp.Anchored = false
+			mp.Material = Enum.Material.SmoothPlastic
+		end
+		skinTemplates = made
+	else
+		warn("[Knuckledust] skinned body meshes didn't load; fighters use rounded blocks")
+	end
+	return complete
+end
+
+function Body.Skinned(): boolean
+	return skinTemplates ~= nil
 end
 
 -- Options ------------------------------------------------------------------------------------
@@ -243,14 +361,21 @@ local BODY_ATTACHMENTS: { { any } } = {
 	{ "RightLowerLeg", "RightFootAttachment", Vector3.new(0, -LOWER_LEG_H / 2, 0) },
 }
 
-local function part(model: Model, name: string, size: Vector3, color: Color3): Part
-	local p = Instance.new("Part")
+local function part(model: Model, name: string, size: Vector3, color: Color3): BasePart
+	local template = skinTemplates and skinTemplates[name]
+	local p: BasePart
+	if template then
+		p = template:Clone()
+	else
+		local block = Instance.new("Part")
+		block.TopSurface = Enum.SurfaceType.Smooth
+		block.BottomSurface = Enum.SurfaceType.Smooth
+		p = block
+	end
 	p.Name = name
 	p.Size = size
 	p.Color = color
 	p.Material = Enum.Material.SmoothPlastic
-	p.TopSurface = Enum.SurfaceType.Smooth
-	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.CanCollide = false
 	p.CanTouch = false
 	p.Massless = true

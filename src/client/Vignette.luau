@@ -1,8 +1,9 @@
 --!strict
 -- The screen closes in when your fighter is hurt: a dark vignette around the edges, faint while
 -- dazed (low consciousness) or knocked down, and nearly to black, pulsing slowly like a
--- heartbeat, while knocked out (the server's KnockedOut attribute: a big hit put you on the
--- floor). It opens again slowly as you come to. Four edge gradients, so it needs no image.
+-- heartbeat, while knocked out or dead (the server's KnockedOut attribute). Respawning (G, or
+-- after Config.RespawnTime) the screen goes fully black in a blink, stays black until the new
+-- body is there, then opens again. Four edge gradients and a black fill, so it needs no image.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,6 +17,9 @@ local player = Players.LocalPlayer
 
 local RISE = 3 -- how fast it closes in (intensity per second)
 local FALL = 0.6 -- how fast it opens again (coming to takes a moment)
+local OPEN = 2 -- how fast the black lifts on a fresh body (and the edges with it)
+local HOLD = 0.15 -- seconds the new body stays behind black (it settles first)
+local GIVE_UP = 10 -- seconds of black with no new body before it lifts anyway
 
 type Edge = { rotation: number, anchor: Vector2, position: UDim2, size: UDim2 }
 
@@ -30,7 +34,13 @@ local EDGES: { Edge } = {
 local gui: ScreenGui
 local gradients: { UIGradient } = {}
 local fill: Frame
+local black: Frame
 local intensity = 0
+local blackness = 0 -- the respawn blackout, 0..1
+local blackChar: Model? = nil -- the body the blackout started on (black until it's replaced)
+local blackSince = 0
+local newBodySince: number? = nil
+local openUntil = 0 -- after a respawn the edges open fast too
 
 local function build()
 	gui = Instance.new("ScreenGui")
@@ -47,6 +57,14 @@ local function build()
 	fill.BackgroundTransparency = 1
 	fill.BorderSizePixel = 0
 	fill.Parent = gui
+	black = Instance.new("Frame")
+	black.Name = "Black"
+	black.Size = UDim2.fromScale(1, 1)
+	black.BackgroundColor3 = Color3.new(0, 0, 0)
+	black.BackgroundTransparency = 1
+	black.BorderSizePixel = 0
+	black.ZIndex = 5
+	black.Parent = gui
 	for _, e in EDGES do
 		local f = Instance.new("Frame")
 		f.AnchorPoint = e.anchor
@@ -62,9 +80,10 @@ local function build()
 	end
 end
 
--- 0 = clear .. 1 = knocked out (nearly black)
-local function show(v: number)
-	if v < 0.01 then
+-- 0 = clear .. 1 = knocked out (nearly black); `b`: the respawn blackout on top
+local function show(v: number, b: number)
+	black.BackgroundTransparency = 1 - b
+	if v < 0.01 and b < 0.01 then
 		gui.Enabled = false
 		return
 	end
@@ -103,13 +122,60 @@ local function target(): number
 	return dazed
 end
 
+-- Black out now (the player pressed G to respawn): stays black until the new body arrives.
+function Vignette.Blackout()
+	local char = player.Character
+	if char and not blackChar then
+		blackChar = char
+		blackSince = os.clock()
+		newBodySince = nil
+	end
+end
+
+-- How black the respawn blackout wants to be (0 or 1).
+local function blackTarget(): number
+	local char = player.Character
+	-- an automatic respawn coming up (or the server already on it): black out in time
+	if char and not blackChar and char:GetAttribute("Out") ~= nil then
+		local at = char:GetAttribute("RespawnAt")
+		local soon = type(at) == "number" and at - workspace:GetServerTimeNow() <= Config.RespawnFade
+		if soon or char:GetAttribute("Respawning") == true then
+			Vignette.Blackout()
+		end
+	end
+	if not blackChar then
+		return 0
+	end
+	if os.clock() - blackSince > GIVE_UP then
+		blackChar = nil -- (the respawn never came: don't leave the screen black)
+		return 0
+	end
+	if char == nil or char == blackChar or not char.Parent or char:GetAttribute("KD_Fighter") ~= true then
+		newBodySince = nil
+		return 1
+	end
+	-- a new body: let it settle a moment behind the black, then open up
+	local since = newBodySince or os.clock()
+	newBodySince = since
+	if os.clock() - since < HOLD then
+		return 1
+	end
+	blackChar = nil
+	newBodySince = nil
+	openUntil = os.clock() + 1.5
+	return 0
+end
+
 function Vignette.Start()
 	build()
 	RunService.RenderStepped:Connect(function(dt: number)
+		local wantBlack = blackTarget()
+		local blackRate = if wantBlack > blackness then 1 / math.max(0.05, Config.RespawnFade) else OPEN
+		blackness += math.clamp(wantBlack - blackness, -blackRate * dt, blackRate * dt)
 		local want = target()
-		local rate = if want > intensity then RISE else FALL
+		local rate = if want > intensity then RISE elseif os.clock() < openUntil then OPEN else FALL
 		intensity += math.clamp(want - intensity, -rate * dt, rate * dt)
-		show(intensity)
+		show(intensity, blackness)
 	end)
 end
 

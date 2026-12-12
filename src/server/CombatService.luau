@@ -49,6 +49,11 @@ export type Fighter = {
 	isDummy: boolean,
 	styleId: string,
 	consciousness: number,
+	health: number, -- only goes down until the fighter respawns
+	out: string?, -- "KO" (knocked out) or "Dead": no getting up, a respawn instead
+	outStart: number,
+	respawnAt: number,
+	respawning: boolean,
 	stamina: number,
 	lastHit: number,
 	bigHitAt: number, -- when it last took a hit of Config.KnockoutHit or more (floored soon after = out cold)
@@ -84,6 +89,7 @@ export type Fighter = {
 	holds: { [string]: Hold }, -- mouse-held hands
 	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
 	sentConsciousness: number,
+	sentHealth: number,
 	sentStamina: number,
 	airTime: number?,
 	standHeight: number, -- pelvis height standing straight (Rig.Measure)
@@ -173,6 +179,10 @@ local function syncAttributes(f: Fighter, force: boolean?)
 		f.sentConsciousness = f.consciousness
 		setAttr(f, "Consciousness", math.floor(f.consciousness * 10 + 0.5) / 10)
 	end
+	if force or math.abs(f.health - f.sentHealth) >= 0.5 then
+		f.sentHealth = f.health
+		setAttr(f, "Health", math.floor(f.health * 10 + 0.5) / 10)
+	end
 	if force or math.abs(f.stamina - f.sentStamina) >= 0.5 then
 		f.sentStamina = f.stamina
 		setAttr(f, "Stamina", math.floor(f.stamina * 10 + 0.5) / 10)
@@ -227,6 +237,11 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		isDummy = opts.dummy == true,
 		styleId = opts.styleId or Styles.Default,
 		consciousness = Config.MaxConsciousness,
+		health = Config.MaxHealth,
+		out = nil,
+		outStart = 0,
+		respawnAt = 0,
+		respawning = false,
 		stamina = Config.MaxStamina,
 		lastHit = -math.huge,
 		bigHitAt = -math.huge,
@@ -262,6 +277,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		holds = {},
 		lastAttacker = nil,
 		sentConsciousness = -1,
+		sentHealth = -1,
 		sentStamina = -1,
 		standHeight = Rig.Measure(model).standHeight,
 		fallTime = 0,
@@ -275,6 +291,8 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 	model:AddTag("KD_Fighter")
 	model:SetAttribute("Style", f.styleId)
 	model:SetAttribute("Downed", false)
+	model:SetAttribute("Out", nil)
+	model:SetAttribute("RespawnAt", nil)
 	model:SetAttribute("GetUpT", 0)
 	model:SetAttribute("Guarding", false)
 	model:SetAttribute("Grabbed", false)
@@ -338,6 +356,12 @@ end
 
 function CombatService.Reset(f: Fighter)
 	f.consciousness = Config.MaxConsciousness
+	f.health = Config.MaxHealth
+	f.out = nil
+	f.respawning = false
+	setAttr(f, "Out", nil)
+	setAttr(f, "RespawnAt", nil)
+	setAttr(f, "Respawning", nil)
 	f.stamina = Config.MaxStamina
 	f.cooldowns = {}
 	f.current = nil
@@ -554,20 +578,77 @@ local function standUp(f: Fighter)
 	syncAttributes(f, true)
 end
 
--- `knockout`: out cold (no consciousness left): longer on the floor.
+-- Knocked out and dead ------------------------------------------------------------------
+-- Out cold (consciousness gone, or a big hit that floored you) or dead (no health left), a
+-- fighter doesn't get up: it lies limp until it respawns, Config.RespawnTime later or as soon as
+-- its player presses G. "Dead" outranks "KO" (beat a knocked-out body and it dies), but the
+-- respawn clock doesn't restart.
+
+-- Who brings an out fighter back: CharacterService gives a player a fresh body at a spawn;
+-- BotService puts a bot back where it belongs. Without one, the fighter comes to where it lies.
+CombatService.RespawnPlayer = nil :: ((Player) -> ())?
+CombatService.RespawnBot = nil :: ((Fighter) -> ())?
+
+local function goOut(f: Fighter, kind: string)
+	local t = now()
+	if not f.out then
+		f.outStart = t
+		f.respawnAt = t + Config.RespawnTime
+		setAttr(f, "RespawnAt", Workspace:GetServerTimeNow() + Config.RespawnTime)
+	end
+	if f.out ~= "Dead" then
+		f.out = kind
+	end
+	f.consciousness = 0
+	f.canGetUp = false
+	f.wantsUp = false
+	setAttr(f, "CanGetUp", false)
+	setAttr(f, "KnockedOut", true) -- (the client darkens the screen)
+	setAttr(f, "Out", f.out)
+	syncAttributes(f, true)
+end
+
+local function respawn(f: Fighter)
+	if f.respawning or not f.model.Parent then
+		return
+	end
+	f.respawning = true
+	setAttr(f, "Respawning", true) -- (its player's screen goes black first)
+	task.delay(Config.RespawnFade, function()
+		if not f.model.Parent or fighters[f.model] ~= f then
+			return
+		end
+		local player = f.player
+		if player then
+			if CombatService.RespawnPlayer then
+				(CombatService.RespawnPlayer :: (Player) -> ())(player)
+				if fighters[f.model] ~= f or not f.model.Parent then
+					return -- a fresh body took over
+				end
+			end
+		elseif CombatService.RespawnBot then
+			(CombatService.RespawnBot :: (Fighter) -> ())(f)
+		end
+		if f.model.Parent and f.out then
+			CombatService.Reset(f) -- (nothing else did it: come to where it lies)
+		end
+	end)
+end
+
+-- `knockout`: out cold. Knocked out, the fighter doesn't get up again; it respawns.
 function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: MoveInfo?, knockout: boolean?)
 	if victim.downed then
+		if knockout and not victim.out then
+			goOut(victim, "KO")
+		end
 		return
 	end
 	local t = now()
 	victim.downed = true
 	victim.downStart = t
-	if knockout then
-		victim.consciousness = 0 -- out cold (the client darkens the screen while KnockedOut)
-	end
 	setAttr(victim, "KnockedOut", knockout == true)
 	local getUp = styleOf(victim).stats.getUpTime - 0.15 * upgrade(victim, "QuickUp")
-	victim.downUntil = t + math.max(0.8, getUp) + (if knockout then Config.KnockoutDownTime else 0)
+	victim.downUntil = t + math.max(0.8, getUp)
 	victim.canGetUp = false
 	victim.wantsUp = false
 	victim.gettingUp = false
@@ -591,6 +672,9 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 		CombatService.ReleaseGrab(victim.grabbedBy, false)
 	end
 	goLimp(victim)
+	if knockout then
+		goOut(victim, if victim.health <= 0 then "Dead" else "KO")
+	end
 	syncAttributes(victim, true)
 	EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
 	local entry = {
@@ -600,6 +684,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 		code = info and info.code,
 		presetId = info and info.presetId,
 		attackerUserId = attacker and attacker.player and attacker.player.UserId,
+		out = victim.out, -- "KO" / "Dead" / nil (just knocked down)
 	}
 	KillFeedRemote:FireAllClients(entry)
 	for _, cb in knockdownCallbacks do
@@ -612,7 +697,31 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	if victim.isDummy then
 		victim.lastHit = t
 	end
+	victim.health = math.max(0, victim.health - damage)
 	if victim.downed then
+		if victim.health <= 0 and victim.out ~= "Dead" then
+			-- beaten on the floor until there was nothing left
+			local wasOut = victim.out
+			goOut(victim, "Dead")
+			if wasOut ~= "Dead" then
+				KillFeedRemote:FireAllClients({
+					attacker = if attacker then (if attacker.player then attacker.player.DisplayName else attacker.model.Name) else nil,
+					victim = if victim.player then victim.player.DisplayName else victim.model.Name,
+					move = info and info.name or (if attacker then "Hit" else "Fall"),
+					code = info and info.code,
+					presetId = info and info.presetId,
+					attackerUserId = attacker and attacker.player and attacker.player.UserId,
+					out = "Dead",
+				})
+			end
+		end
+		if victim.out then
+			if push then
+				knockback(victim, push * 0.4, 0, partName)
+			end
+			syncAttributes(victim)
+			return
+		end
 		-- ground hits: drain the get-up pool and delay the get-up
 		victim.getUpPool = math.max(20, victim.getUpPool - Config.GroundHitConsciousnessDrain)
 		victim.downUntil = math.min(victim.downUntil + Config.GroundHitDelay, victim.downStart + Config.MaxDownTime)
@@ -633,8 +742,8 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		victim.lastAttacker = { fighter = attacker, info = info, time = t }
 	end
 	syncAttributes(victim)
-	if victim.consciousness <= 0 then
-		-- knocked out cold
+	if victim.consciousness <= 0 or victim.health <= 0 then
+		-- knocked out cold (or dead)
 		CombatService.Knockdown(victim, attacker, info, true)
 		if push then
 			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1, partName)
@@ -1098,7 +1207,11 @@ local function upkeep(dt: number)
 		end
 		-- get up: players hold a direction (or the rise starts on its own after a while); bots
 		-- rise as soon as they can. Letting go mid-rise drops you again.
-		if f.downed then
+		if f.out then
+			if t >= f.respawnAt then
+				respawn(f)
+			end
+		elseif f.downed then
 			if t >= f.downUntil and not f.canGetUp then
 				f.canGetUp = true
 				setAttr(f, "CanGetUp", true)
@@ -1350,8 +1463,19 @@ function CombatService.Start()
 			return
 		end
 		local f = byPlayer[player]
-		if f and f.downed then
+		if f and f.downed and not f.out then
 			f.wantsUp = holding
+		end
+	end)
+
+	-- knocked out or dead: respawn now (G)
+	Remotes.Event("Respawn").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "Respawn", 2, 2) then
+			return
+		end
+		local f = byPlayer[player]
+		if f and f.out and now() - f.outStart >= Config.RespawnEarliest then
+			respawn(f)
 		end
 	end)
 

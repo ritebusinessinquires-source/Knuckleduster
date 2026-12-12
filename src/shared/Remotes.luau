@@ -30,6 +30,7 @@ local EVENTS = {
 	"Stand", -- C->S downed player holding a direction (true) or letting go (false): get up
 	"Run", -- C->S boolean (Shift held)
 	"GiveUp", -- C->S collapse on purpose (K): a knockdown, credited to whoever hit you last
+	"Respawn", -- C->S knocked out or dead: respawn now (G)
 	"Tune", -- C->S admins: tuning knob id, value (nil = back to default; id "*reset" = everything)
 	"AdminRoom", -- C->S admins: boolean (go to / leave the admin test room)
 	"AdminAction", -- C->S admins: "ResetDummies"

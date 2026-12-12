@@ -463,6 +463,26 @@ function BotService.Start(dummySpots: { CFrame }, sparSpot: CFrame)
 		busy = false
 	end
 	keepTraining()
+	-- knocked out or killed: back on its spot (dummies, the sparring bot) or where it came in
+	-- (arena bots), on its feet
+	CombatService.RespawnBot = function(f: CombatService.Fighter)
+		for _, b in bots do
+			if b.fighter == f and b.model.Parent then
+				b.model:PivotTo(b.home)
+				for _, d in b.model:GetDescendants() do
+					if d:IsA("BasePart") then
+						d.AssemblyLinearVelocity = Vector3.zero
+						d.AssemblyAngularVelocity = Vector3.zero
+					end
+				end
+				CombatService.Reset(f)
+				CombatService.Teleported(f)
+				b.moveDir = Vector3.zero
+				b.yaw = math.deg(math.atan2(-b.home.LookVector.X, -b.home.LookVector.Z))
+				return
+			end
+		end
+	end
 	RunService.PreSimulation:Connect(step)
 	task.spawn(function()
 		while true do

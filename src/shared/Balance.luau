@@ -104,6 +104,7 @@ export type Controller = {
 	ground: number,
 	grounded: boolean,
 	airCf: CFrame, -- in the air: the orientation the hips spin to
+	flipHeld: number, -- in the air: seconds a spin direction has been held (the spin speeds up)
 	airT0: number, -- when the jump left the floor
 	touchdown: boolean, -- in the air: coming down onto the floor (time to stand)
 	landUntil: number, -- a clean landing: the legs may push harder than usual until then
@@ -222,6 +223,7 @@ function Balance.new(model: Model, info: BodyInfo): Controller?
 		ground = lower.Position.Y - info.standHeight,
 		grounded = false,
 		airCf = CFrame.identity,
+		flipHeld = 0,
 		airT0 = 0,
 		touchdown = false,
 		landUntil = 0,
@@ -417,6 +419,7 @@ function Balance.Jump(c: Controller, up: number, yaw: number)
 		p.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 0) + up, v.Z)
 	end
 	c.airCf = CFrame.Angles(0, math.rad(yaw), 0)
+	c.flipHeld = 0
 	c.airT0 = os.clock()
 	c.touchdown = false
 end
@@ -512,7 +515,10 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 			if flip.Magnitude > 1 then
 				flip = flip.Unit
 			end
-			local turn = math.rad(Config.FlipSpeed) * dt
+			-- slow at first, then faster and faster: the speed doubles every FlipDoubleTime
+			c.flipHeld += dt
+			local speed = Config.FlipSpeed * 2 ^ (c.flipHeld / math.max(0.01, Config.FlipDoubleTime))
+			local turn = math.rad(math.min(speed, math.max(Config.FlipSpeed, Config.FlipMaxSpeed))) * dt
 			-- (about the body's own axes: -X tips the head forward, -Z tips it to the right)
 			c.airCf = c.airCf * CFrame.Angles(-flip.X * turn, 0, -flip.Y * turn)
 			-- the target never runs far ahead of the body (the torque would take the short way
@@ -522,6 +528,8 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 			if math.abs(angle) > lead and axis.Magnitude > 0.5 then
 				c.airCf = rot * CFrame.fromAxisAngle(axis.Unit, lead * math.sign(angle))
 			end
+		else
+			c.flipHeld = 0 -- let go: the next spin starts slow again
 		end
 		-- (sized at standard gravity, like the muscles: spinning has nothing to do with weight)
 		local spin = 196.2 * info.standHeight * B.AirTorque

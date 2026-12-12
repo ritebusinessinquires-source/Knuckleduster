@@ -29,6 +29,7 @@ local Types = require(Shared.Types)
 
 local CameraController = require(script.Parent.CameraController)
 local State = require(script.Parent.State)
+local Vignette = require(script.Parent.Vignette)
 
 type Move = Types.Move
 
@@ -48,6 +49,7 @@ local HandRemote = Remotes.Event("Hand")
 local StandRemote = Remotes.Event("Stand")
 local RunRemote = Remotes.Event("Run")
 local GiveUpRemote = Remotes.Event("GiveUp")
+local RespawnRemote = Remotes.Event("Respawn")
 
 type Current = { binding: string, move: Move, stats: MoveMath.Stats, start: number, lunged: boolean, hits: { [Model]: boolean } }
 
@@ -396,7 +398,26 @@ function FighterController.SetGuard(on: boolean)
 	updateGuard()
 end
 
+-- Knocked out or dead: G (gamepad R1, touch Grab) respawns you now. The screen goes black at
+-- once (Vignette) and opens again on the new body.
+function FighterController.Respawn(): boolean
+	local at = attr("RespawnAt")
+	if attr("Out") == nil or type(at) ~= "number" then
+		return false
+	end
+	local outFor = Workspace:GetServerTimeNow() - (at - Config.RespawnTime)
+	if outFor < Config.RespawnEarliest or attr("Respawning") == true then
+		return true -- (too soon, or already on its way: the key does nothing else while out)
+	end
+	RespawnRemote:FireServer()
+	Vignette.Blackout()
+	return true
+end
+
 function FighterController.Grab()
+	if FighterController.Respawn() then
+		return
+	end
 	if not canAct() or not char or not root then
 		return
 	end

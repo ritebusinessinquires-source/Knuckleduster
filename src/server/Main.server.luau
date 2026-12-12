@@ -6,6 +6,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 require(Shared.Remotes) -- creates the Remotes folder
+local Body = require(Shared.Body)
+local Config = require(Shared.Config)
 
 Players.CharacterAutoLoads = false
 
@@ -20,6 +22,9 @@ local RoundService = require(script.Parent.RoundService)
 local AdminService = require(script.Parent.AdminService)
 
 MapBuilder.Build()
+if Config.SkinnedBodies then
+	Body.LoadSkins() -- (yields a moment) before anyone's body is built
+end
 AdminService.Start() -- live physics tuning (before anyone spawns)
 MoveService.Start()
 CombatService.Start()
