@@ -131,6 +131,26 @@ do
 			end
 		end
 	end
+	-- held fists: the elbow points out to the side (the arm bends inward), not down
+	for _, hand in { "Left", "Right" } do
+		local out = if hand == "Left" then -1 else 1
+		-- (offsets toward this hand's own side: across-the-body sweeps may drop the elbow)
+		for _, o in { offset(0, 0), offset(0.3 * out, 0.2), offset(0, 0.4), offset(0, -0.4), offset(0.5 * out, 0) } do
+			local target = FighterPoser.HandTarget(body, hand, o, false)
+			local sh, el = FighterPoser.ReachPoint(body, hand, target)
+			sh, el = JointLimits.Clamp(hand .. "Shoulder", sh), JointLimits.Clamp(hand .. "Elbow", el)
+			local upper = rot(Vector3.new(0, -body.l1, 0), sh)
+			local fore = rot(rot(Vector3.new(0, -body.l2, 0), el), sh)
+			-- the way the elbow points: opposite to the way the forearm folds off the upper arm
+			local u, f = upper.Unit, fore.Unit
+			local fold = f - u * f:Dot(u)
+			local point = -fold.Unit
+			if fold.Magnitude < 0.1 or point.X * out < 0.6 then
+				print("elbow not out", hand, o.X, o.Y, tostring(point))
+				failures += 1
+			end
+		end
+	end
 	-- neutral fists sit in front of the chin, inside the shoulders
 	local n = FighterPoser.HandTarget(body, "Right", offset(0, 0), false)
 	local reach = body.l1 + body.l2
@@ -172,6 +192,87 @@ do
 		end
 	end
 	print("hands down ok")
+end
+
+-- weight behind punches: the body coils, turns into the punch and unwinds; the punching arm is
+-- swung back by the turn so the fist still goes where the fighter faces
+do
+	local FighterPoser = shim.require("FighterPoser")
+	local MoveRunner = shim.require("MoveRunner")
+	local Styles2 = shim.require("Styles")
+	local function rot(v, deg)
+		local ax, ay, az = math.rad(deg.X), math.rad(deg.Y), math.rad(deg.Z)
+		local x, y, z = v.X, v.Y, v.Z
+		x, y = x * math.cos(az) - y * math.sin(az), x * math.sin(az) + y * math.cos(az)
+		x, z = x * math.cos(ay) + z * math.sin(ay), -x * math.sin(ay) + z * math.cos(ay)
+		y, z = y * math.cos(ax) - z * math.sin(ax), y * math.sin(ax) + z * math.cos(ax)
+		return Vector3.new(x, y, z)
+	end
+	local function yawRot(v, deg)
+		local c, s2 = math.cos(math.rad(deg)), math.sin(math.rad(deg))
+		return Vector3.new(c * v.X + s2 * v.Z, v.Y, -s2 * v.X + c * v.Z)
+	end
+	-- SwingArm is an exact swing about the vertical: same arm, turned
+	for _, a in { Vector3.new(80, 10, -15), Vector3.new(30, -40, 60), Vector3.new(120, 20, -30), Vector3.new(60, 0, 5) } do
+		for _, psi in { -40, -15, 10, 35 } do
+			local b = FighterPoser.SwingArm("RightShoulder", a, psi)
+			for _, v in { Vector3.new(0, -1, 0), Vector3.new(0, 0, -1) } do
+				local want = yawRot(rot(v, a), psi)
+				local got = rot(v, b)
+				assert((want - got).Magnitude < 1e-3, `SwingArm {tostring(a)} by {psi}`)
+			end
+		end
+	end
+	local punches, kicks = 0, 0
+	for _, style in Styles2.List do
+		for _, move in style.moves do
+			local dur = MoveRunner.Duration(move)
+			if not FighterPoser.IsPunch(move) then
+				kicks += 1
+				for i = 0, 20 do
+					assert(FighterPoser.PunchDrive(move, dur * i / 20) == 0, `{move.id}: no punch drive`)
+				end
+				continue
+			end
+			local a0 = MoveRunner.FirstActive(move)
+			if not a0 then
+				continue
+			end
+			punches += 1
+			local lowest, highest = 0, 0
+			for i = 0, 40 do
+				local d = FighterPoser.PunchDrive(move, dur * i / 40)
+				lowest, highest = math.min(lowest, d), math.max(highest, d)
+			end
+			assert(lowest < -0.1 and highest > 0.99, `{move.id}: coils then turns in`)
+			assert(FighterPoser.PunchDrive(move, dur) == 0, `{move.id}: unwinds by the end`)
+			-- the turn goes the right way and the punching arm still points where it was keyed
+			local state = FighterPoser.NewState(style)
+			state.move = move
+			local side = if move.hand == "Right" then 1 else -1
+			for i = 1, 19 do
+				state.moveTime = dur * i / 20
+				local pose = FighterPoser.Compute(state, 1 / 60)
+				local d = FighterPoser.PunchDrive(move, state.moveTime)
+				if d > 0.5 then
+					assert(state.hipYaw * side > 0, `{move.id}: hips turn into the punch`)
+				end
+				local joint = `{move.hand}Shoulder`
+				local keyedPose = MoveRunner.Sample(move, state.moveTime)
+				local k = keyedPose[joint]
+				if k then
+					local turned = pose.Waist.Y - state.turnLead * 0.7 + state.hipYaw
+					local want = rot(Vector3.new(0, -1, 0), k)
+					local got = yawRot(rot(Vector3.new(0, -1, 0), pose[joint]), turned)
+					assert((want - got).Magnitude < 0.02, `{move.id}: the arm keeps its aim`)
+					local c = JointLimits.Clamp(joint, pose[joint])
+					assert((c - pose[joint]).Magnitude < 1, `{move.id}: swung arm inside its joint limits {tostring(pose[joint])}`)
+				end
+			end
+		end
+	end
+	assert(punches >= 20 and kicks >= 8, "found the preset punches and kicks")
+	print(`punch weight ok ({punches} punches)`)
 end
 
 -- damage from punch speed: straight at first, always rising, never past the cap; knockback follows

@@ -7,6 +7,7 @@
 -- get-up's pelvis height and body pitch go to Balance through the state.
 
 local Config = require(script.Parent.Config)
+local JointLimits = require(script.Parent.JointLimits)
 local MoveRunner = require(script.Parent.MoveRunner)
 local Styles = require(script.Parent.Styles)
 local Types = require(script.Parent.Types)
@@ -34,6 +35,7 @@ export type State = {
 	body: BodyInfo, -- the rig's measurements (Rig.Driver)
 	turnLead: number, -- degrees the upper body leads a turn (local player only)
 	turnSpeed: number, -- degrees/s the body is turning (feet shuffle)
+	hipYaw: number, -- degrees the hips turn into a punch, on top of the facing (the controllers add it to the balance's yaw)
 	getUpDrop: number, -- get-up: how far the pelvis sits below standing (fraction of lieDrop)
 	getUpPitch: number, -- get-up: the body's pitch (degrees; -90 face down, 90 face up)
 	moveLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
@@ -69,6 +71,7 @@ function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 		body = body or FighterPoser.DefaultBody,
 		turnLead = 0,
 		turnSpeed = 0,
+		hipYaw = 0,
 		getUpDrop = 0,
 		getUpPitch = 0,
 		moveLegs = nil,
@@ -244,26 +247,38 @@ function FighterPoser.SyncDown(state: State, model: Model, serverNow: number): s
 end
 
 -- Two-bone IK: shoulder/elbow angles that put the centre of `hand` at `point` (root space,
--- -Z forward, +X right). The elbow is placed with a pole (hanging down, a little out and back),
--- the shoulder rotation is built from the upper arm and bend directions, then read back as
--- Euler XYZ (Rx * Ry * Rz). The elbow bends the forearm toward the upper arm's local -Z.
--- Out-of-reach points straighten the arm toward them. Solved as a right arm; the left arm is
--- mirrored (x flipped in, Y/Z angles negated out), matching the joint conventions.
-local ELBOW_POLE = Vector3.new(0.35, -1, 0.15)
+-- -Z forward, +X right). The elbow points outward (a little down), so the forearm bends in across
+-- the body as in a hook or a guard. Where that would twist the shoulder past its limits (fists
+-- far across the body or high up), the elbow drops only as far as it must. The shoulder
+-- rotation is built from the upper arm and bend directions and read back as Euler XYZ
+-- (Rx * Ry * Rz), using whichever of the two equivalent angle sets fits the joint. The elbow bends
+-- the forearm toward the upper arm's local -Z. Out-of-reach points straighten the arm toward
+-- them. Solved as a right arm; the left arm is mirrored (x flipped in, Y/Z angles negated out),
+-- matching the joint conventions.
+local ELBOW_POLES = { -- tried in order: elbow out, then lower and lower
+	Vector3.new(1, -0.35, 0.1),
+	Vector3.new(1, -0.8, 0.1),
+	Vector3.new(0.6, -1, 0.15),
+	Vector3.new(0.35, -1, 0.15),
+}
 
-function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3): (Vector3, Vector3)
-	local mirror = hand == "Left"
-	local shoulder = body.shoulders[hand] or FighterPoser.DefaultBody.shoulders[hand]
-	local s = if mirror then Vector3.new(-shoulder.X, shoulder.Y, shoulder.Z) else shoulder
-	local p = if mirror then Vector3.new(-point.X, point.Y, point.Z) else point
-	local l1, l2 = body.l1, body.l2
+local function wrap(deg: number): number
+	return (deg + 180) % 360 - 180
+end
+
+-- how far (degrees) a right-shoulder angle set is outside the joint's range
+local function overshoot(a: Vector3): number
+	return (JointLimits.Clamp("RightShoulder", a) - a).Magnitude
+end
+
+local function solveArm(s: Vector3, p: Vector3, l1: number, l2: number, poleDir: Vector3): (Vector3, number, number)
 	local delta = p - s
 	local n = if delta.Magnitude > 1e-3 then delta.Unit else Vector3.new(0, 0, -1)
 	local d = math.clamp(delta.Magnitude, math.abs(l1 - l2) + 0.05, (l1 + l2) * 0.999)
 	-- elbow: on the circle where the two bones meet, on the pole's side
 	local along = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
 	local radius = math.sqrt(math.max(0, l1 * l1 - along * along))
-	local pole = ELBOW_POLE - n * ELBOW_POLE:Dot(n)
+	local pole = poleDir - n * poleDir:Dot(n)
 	pole = if pole.Magnitude > 1e-3 then pole.Unit else Vector3.new(1, 0, 0)
 	local elbow = n * along + pole * radius
 	local u = elbow.Unit -- upper arm direction
@@ -277,12 +292,35 @@ function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3): 
 	local ry = math.asin(math.clamp(zAxis.X, -1, 1))
 	local rx = math.atan2(-zAxis.Y, zAxis.Z)
 	local rz = math.atan2(-yAxis.X, xAxis.X)
-	local sh = Vector3.new(math.deg(rx), math.deg(ry), math.deg(rz))
+	local a = Vector3.new(math.deg(rx), math.deg(ry), math.deg(rz))
+	-- the same rotation written the other way round: (x + 180, 180 - y, z + 180)
+	local b = Vector3.new(wrap(a.X + 180), wrap(180 - a.Y), wrap(a.Z + 180))
+	local oa, ob = overshoot(a), overshoot(b)
+	local sh = if ob < oa then b else a
+	local bend = math.deg(math.acos(math.clamp(u:Dot(f), -1, 1)))
+	return sh, bend, math.min(oa, ob)
+end
+
+function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3): (Vector3, Vector3)
+	local mirror = hand == "Left"
+	local shoulder = body.shoulders[hand] or FighterPoser.DefaultBody.shoulders[hand]
+	local s = if mirror then Vector3.new(-shoulder.X, shoulder.Y, shoulder.Z) else shoulder
+	local p = if mirror then Vector3.new(-point.X, point.Y, point.Z) else point
+	local best, bestBend, bestOver = Vector3.zero, 0, math.huge
+	for _, poleDir in ELBOW_POLES do
+		local sh, bend, over = solveArm(s, p, body.l1, body.l2, poleDir)
+		if over < bestOver then
+			best, bestBend, bestOver = sh, bend, over
+		end
+		if over < 1 then
+			break -- fits the joint: the highest (most outward) elbow that does
+		end
+	end
+	local sh = best
 	if mirror then
 		sh = Vector3.new(sh.X, -sh.Y, -sh.Z)
 	end
-	local bend = math.acos(math.clamp(u:Dot(f), -1, 1))
-	return sh, Vector3.new(math.deg(bend), 0, 0)
+	return sh, Vector3.new(bestBend, 0, 0)
 end
 
 -- Where a held fist goes for a mouse offset (Half Sword-style position control). (0, 0) is the
@@ -307,6 +345,59 @@ end
 
 local function smooth(x: number): number
 	return x * x * (3 - 2 * x)
+end
+
+-- Weight behind punches. Every one-handed punch (preset or custom) coils the body away a little
+-- through the wind-up, then turns the hips and chest into the punch as the fist goes out, with a
+-- forward lean, holds through the hit and unwinds by the end. Returns -Config.PunchCoil (coiled)
+-- .. 1 (fully turned in); 0 for kicks, two-handed moves and outside the move.
+function FighterPoser.IsPunch(move: Move): boolean
+	return move.hand == "Left" or move.hand == "Right"
+end
+
+function FighterPoser.PunchDrive(move: Move, t: number): number
+	if not FighterPoser.IsPunch(move) then
+		return 0
+	end
+	local a0 = MoveRunner.FirstActive(move)
+	local a1 = MoveRunner.LastActiveEnd(move)
+	local dur = MoveRunner.Duration(move)
+	if not a0 or not a1 or dur <= 0 or t <= 0 or t >= dur then
+		return 0
+	end
+	local coil = Config.PunchCoil
+	local coilAt = math.max(1e-3, a0 * 0.5) -- wound up halfway through the wind-up...
+	local peakAt = math.max(coilAt + 1e-3, a0 + (a1 - a0) * 0.15) -- ...turned in as the fist lands
+	if t <= coilAt then
+		return -coil * smooth(t / coilAt)
+	elseif t <= peakAt then
+		return -coil + (1 + coil) * smooth((t - coilAt) / (peakAt - coilAt))
+	elseif t <= a1 then
+		return 1
+	end
+	return 1 - smooth(math.clamp((t - a1) / math.max(1e-3, dur - a1), 0, 1))
+end
+
+-- Swings a shoulder pose about the torso's vertical axis by `yaw` degrees (+ = toward the
+-- fighter's left), keeping the arm's shape: R' = Ry(yaw) * R, read back as Euler XYZ, using
+-- whichever of the two equivalent angle sets fits the joint.
+function FighterPoser.SwingArm(joint: string, angles: Vector3, yaw: number): Vector3
+	local x, y, z = math.rad(angles.X), math.rad(angles.Y), math.rad(angles.Z)
+	local cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+	-- R = Rx * Ry * Rz (only the entries needed below)
+	local r11, r12, r13 = cy * cz, -cy * sz, sy
+	local r23 = -sx * cy
+	local r31, r32, r33 = sx * sz - cx * sy * cz, sx * cz + cx * sy * sz, cx * cy
+	local cp, sp = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
+	-- Ry(yaw) * R: rows 1 and 3 mix, row 2 stays
+	local n11, n12, n13 = cp * r11 + sp * r31, cp * r12 + sp * r32, cp * r13 + sp * r33
+	local n23 = r23
+	local n33 = -sp * r13 + cp * r33
+	local a = Vector3.new(math.deg(math.atan2(-n23, n33)), math.deg(math.asin(math.clamp(n13, -1, 1))), math.deg(math.atan2(-n12, n11)))
+	local b = Vector3.new(wrap(a.X + 180), wrap(180 - a.Y), wrap(a.Z + 180))
+	local oa = (JointLimits.Clamp(joint, a) - a).Magnitude
+	local ob = (JointLimits.Clamp(joint, b) - b).Magnitude
+	return if ob < oa then b else a
 end
 
 -- Returns the pose, a stiffness multiplier and whether a move is live. Get-ups also set
@@ -352,30 +443,52 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 	local strength = 1
 	local live = false
 	local move = state.move
+	local keyed: Pose? = nil
+	local drive = 0
 	state.moveLegs = nil
 	if move and not state.downed then
 		local mp, st, active = MoveRunner.Sample(move, state.moveTime)
 		for joint, v in mp do
 			pose[joint] = v
 		end
+		keyed = mp
 		strength = st
 		live = active
 		state.moveLegs = FighterPoser.MoveLegs(move)
+		drive = FighterPoser.PunchDrive(move, state.moveTime)
 	end
+	-- punches: the hips turn into it (right hand = turn left, +yaw), on top of the facing
+	local side = if move and move.hand == "Right" then 1 elseif move and move.hand == "Left" then -1 else 0
+	state.hipYaw = drive * Config.PunchHipTurn * side
 
-	-- torso twists toward the arm that is further forward, leans into kicks, head steadies
+	-- torso twists toward the arm that is further forward and into punches, leans into punches
+	-- and kicks, head steadies
 	local rs = pose.RightShoulder or Vector3.zero
 	local ls = pose.LeftShoulder or Vector3.zero
 	-- (held hands aim in the body's upright frame, so the torso stays square while they're held)
 	local armTwist = if state.hands then 0 else math.clamp((rs.X - ls.X) * 0.22, -32, 32)
+	local bodyTwist = math.clamp(armTwist + drive * Config.PunchChestTurn * side, -55, 55)
 	-- turning: the head and chest lead, the hips follow
 	local lead = state.turnLead
-	local twist = math.clamp(armTwist + lead * 0.7, -45, 45)
-	-- (+X on the waist tilts the chest back: a slight forward hunch, leaning back on kicks)
+	local twist = math.clamp(bodyTwist + lead * 0.7, -60, 60)
+	-- (+X on the waist tilts the chest back: a slight forward hunch, leaning back on kicks,
+	-- forward into punches)
 	local kickLean = if move and move.hand == "Kick" and not state.downed then 10 else 0
-	local waistX = kickLean - 4 + breath * 1.2
+	local waistX = kickLean - 4 + breath * 1.2 - math.max(0, drive) * Config.PunchLean
 	pose.Waist = Vector3.new(waistX, twist, 0)
-	pose.Neck = Vector3.new(-waistX * 0.6, -armTwist * 0.6 + lead * 0.4, 0)
+	-- the head stays on the target while the hips and chest turn under it
+	pose.Neck = Vector3.new(-waistX * 0.6, -(bodyTwist + state.hipYaw) * 0.7 + lead * 0.4, 0)
+	-- the arms a move animates were keyed for a square body: swing them back by the hips' and
+	-- chest's turn so a straight punch still goes where the fighter faces
+	local turned = bodyTwist + state.hipYaw
+	if keyed and math.abs(turned) > 0.5 then
+		for _, joint in { "RightShoulder", "LeftShoulder" } do
+			local v = keyed[joint]
+			if v then
+				pose[joint] = FighterPoser.SwingArm(joint, v, -turned)
+			end
+		end
+	end
 
 	-- the get-up on top (blending into this standing pose at the end)
 	state.getUpDrop = 0

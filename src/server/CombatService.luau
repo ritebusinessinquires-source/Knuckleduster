@@ -51,6 +51,7 @@ export type Fighter = {
 	consciousness: number,
 	stamina: number,
 	lastHit: number,
+	bigHitAt: number, -- when it last took a hit of Config.KnockoutHit or more (floored soon after = out cold)
 	lastStaminaUse: number,
 	downed: boolean,
 	downStart: number,
@@ -226,6 +227,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		consciousness = Config.MaxConsciousness,
 		stamina = Config.MaxStamina,
 		lastHit = -math.huge,
+		bigHitAt = -math.huge,
 		lastStaminaUse = -math.huge,
 		downed = false,
 		downStart = 0,
@@ -343,6 +345,8 @@ function CombatService.Reset(f: Fighter)
 		setAttr(f, "GetUpT", 0)
 		setAttr(f, "CanGetUp", false)
 	end
+	f.bigHitAt = -math.huge
+	setAttr(f, "KnockedOut", false)
 	if Ragdoll.IsLimp(f.model) then
 		Ragdoll.Release(f.model, true) -- (the balance lifts it from where it lies)
 	end
@@ -527,6 +531,8 @@ local function standUp(f: Fighter)
 	f.wantsUp = false
 	f.gettingUp = false
 	f.consciousness = math.max(f.consciousness, f.getUpPool)
+	f.bigHitAt = -math.huge
+	setAttr(f, "KnockedOut", false) -- (the client's vignette lifts: you've come to)
 	f.invulnUntil = t + Config.GetUpInvulnerability
 	f.allowFastUntil = t + 1
 	f.fallTime = 0
@@ -546,6 +552,10 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	local t = now()
 	victim.downed = true
 	victim.downStart = t
+	if knockout then
+		victim.consciousness = 0 -- out cold (the client darkens the screen while KnockedOut)
+	end
+	setAttr(victim, "KnockedOut", knockout == true)
 	local getUp = styleOf(victim).stats.getUpTime - 0.15 * upgrade(victim, "QuickUp")
 	victim.downUntil = t + math.max(0.8, getUp) + (if knockout then Config.KnockoutDownTime else 0)
 	victim.canGetUp = false
@@ -606,6 +616,9 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	end
 	victim.consciousness = math.max(0, victim.consciousness - damage * consciousnessHit(partName))
 	victim.lastHit = t
+	if damage >= Config.KnockoutHit then
+		victim.bigHitAt = t -- if this puts the body on the floor, it's a knockout (see upkeep)
+	end
 	if attacker and info then
 		victim.lastAttacker = { fighter = attacker, info = info, time = t }
 	end
@@ -723,7 +736,11 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 end
 
 local function speedCap(cur: any): number
-	return math.min(Config.MaxContactSpeed, cur.stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + math.abs(cur.move.lunge or 0))
+	local lunge = math.abs(cur.move.lunge or 0)
+	if lunge == 0 and FighterPoser.IsPunch(cur.move) then
+		lunge = Config.PunchStep -- (punches step in behind the fist; the body's turn is in the 1.6x)
+	end
+	return math.min(Config.MaxContactSpeed, cur.stats.peakSpeed * 1.6 + Config.ContactSpeedSlack + lunge)
 end
 
 local function validateClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, binding: any): (Fighter?, BasePart?, string?)
@@ -1025,7 +1042,9 @@ local function upkeep(dt: number)
 				local info: MoveInfo = if credit
 					then { name = credit.info.name, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author }
 					else { name = "Fell over", author = 0 }
-				CombatService.Knockdown(f, credit and credit.fighter, info)
+				-- a big hit that put you on the floor knocks you out
+				local knockout = t - f.bigHitAt <= Config.KnockoutFallWindow
+				CombatService.Knockdown(f, credit and credit.fighter, info, knockout)
 			end
 		end
 		-- running drains stamina while actually moving fast
@@ -1176,7 +1195,7 @@ posePlayers = function(dt: number)
 			balanced = Balance.Step(b, dt, {
 				mode = if state.getUp then "getup" elseif f.grabbedBy then "held" else "stand",
 				move = Vector3.zero,
-				yaw = s.yaw,
+				yaw = s.yaw + state.hipYaw,
 				strength = if state.getUp then 1 else awake,
 				getUp = state.getUp,
 				getUpFace = state.getUpFace,

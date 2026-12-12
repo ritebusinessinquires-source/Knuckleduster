@@ -327,11 +327,16 @@ local function step(dt: number)
 			state.move = cur.move
 			state.moveTime = t - cur.start
 			local first = MoveRunner.FirstActive(cur.move) or 0
-			if cur.move.lunge and bot.lungedFor ~= cur and state.moveTime >= first then
+			-- moves with a lunge dash; other punches step in behind the fist
+			local lunge = cur.move.lunge
+			if (not lunge or lunge == 0) and FighterPoser.IsPunch(cur.move) then
+				lunge = Config.PunchStep
+			end
+			if lunge and lunge ~= 0 and bot.lungedFor ~= cur and state.moveTime >= first then
 				bot.lungedFor = cur
 				if b then
 					local look = CFrame.Angles(0, math.rad(bot.yaw), 0).LookVector
-					Balance.Dash(b, look * cur.move.lunge, 0.22)
+					Balance.Dash(b, look * lunge, 0.22)
 				end
 			end
 		else
@@ -357,7 +362,7 @@ local function step(dt: number)
 			balanced = Balance.Step(b, dt, {
 				mode = if f.grabbedBy then "held" else "stand",
 				move = bot.moveDir * speed,
-				yaw = bot.yaw,
+				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch)
 				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
 				crouch = if f.guarding then 1 else 0,
 				freeLegs = state.moveLegs,

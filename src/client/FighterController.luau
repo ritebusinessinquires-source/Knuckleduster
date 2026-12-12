@@ -705,6 +705,9 @@ local function step(dt: number)
 			if not cur.lunged and mt >= first then
 				cur.lunged = true
 				local lunge = cur.move.lunge
+				if (not lunge or lunge == 0) and FighterPoser.IsPunch(cur.move) then
+					lunge = Config.PunchStep -- step in behind the punch
+				end
 				if lunge and lunge ~= 0 and b then
 					Balance.Dash(b, facingLook() * lunge, 0.22)
 				end
@@ -781,7 +784,7 @@ local function step(dt: number)
 		balanced = Balance.Step(b, dt, {
 			mode = if grabbed then "held" else "stand",
 			move = wish * speed,
-			yaw = bodyYaw or 0,
+			yaw = (bodyYaw or 0) + poser.hipYaw, -- (+ the hips turning into a punch)
 			strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
 			crouch = if poser.guarding then 1 else 0,
 			freeLegs = poser.moveLegs,

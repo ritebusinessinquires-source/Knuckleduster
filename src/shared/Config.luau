@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 20 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 21 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -24,6 +24,15 @@ Config.LimpTorque = 0.03 -- knocked down: fraction of each muscle left (well und
 Config.BodyFriction = 0.4
 Config.FootFriction = 0.9 -- shins: their bottoms are the soles
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
+
+-- Weight behind punches (FighterPoser.PunchDrive): through the wind-up the body coils away a
+-- little, then as the fist goes out the hips turn into the punch, the chest twists further and
+-- leans forward, and the fighter steps in. (Every one-handed punch, presets and custom moves.)
+Config.PunchCoil = 0.3 -- how far the body winds away first, as a fraction of the turn
+Config.PunchHipTurn = 22 -- degrees the hips turn into the punch
+Config.PunchChestTurn = 26 -- degrees the chest twists on top of that
+Config.PunchLean = 9 -- degrees the chest leans forward into it
+Config.PunchStep = 7 -- studs/s step forward as the fist goes out (moves with their own lunge use that)
 
 -- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
 -- Who may change the physics live for a whole server. TuningForEveryone: everybody (fine while the
@@ -77,7 +86,12 @@ Config.TorsoConsciousness = 0.35 -- torso
 Config.LimbConsciousness = 0.15 -- arms and legs
 Config.DazedStrength = 0.25 -- strength left at (almost) no consciousness; 1 when fully awake
 Config.DazedBelow = 45 -- the screen blurs and the body sways below this
-Config.KnockoutDownTime = 1.2 -- extra seconds on the floor after a knockout
+Config.KnockoutDownTime = 2 -- extra seconds on the floor after a knockout
+-- A hit of at least this much damage that puts you on the floor (you fall within
+-- KnockoutFallWindow seconds) knocks you out: consciousness 0, longer on the floor, and the screen
+-- closes in to black (client/Vignette) until you get up.
+Config.KnockoutHit = 18
+Config.KnockoutFallWindow = 1.5
 Config.FallCredit = 4 -- seconds a fall still counts as the last attacker's knockdown
 
 -- Fighters ------------------------------------------------------------------

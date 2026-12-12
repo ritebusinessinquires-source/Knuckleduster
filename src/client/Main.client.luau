@@ -15,6 +15,7 @@ local HUD = require(script.Parent.HUD)
 local InputController = require(script.Parent.InputController)
 local Menu = require(script.Parent.Menu)
 local State = require(script.Parent.State)
+local Vignette = require(script.Parent.Vignette)
 
 pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
@@ -32,6 +33,7 @@ Menu.Start()
 Editor.Start()
 InputController.Start()
 ClassPicker.Start()
+Vignette.Start()
 
 local function toggleMenu()
 	if Editor.IsOpen() then
