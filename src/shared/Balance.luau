@@ -17,6 +17,11 @@
 -- the torques fade out (faster for a dazed fighter: low strength shrinks the margin) and the body
 -- falls over under its own weight; the server sees the fall and calls it a knockdown.
 --
+-- A jump (Balance.Jump, Space) throws the body straight up and switches to "air": no lift, no
+-- drive and no stepping; the hips and chest turn wherever the player spins them (W/S flip forward
+-- and back, A/D cartwheel left and right) and the pose holds the limbs. Coming down near the
+-- floor it reports a touchdown, and standing takes over: land on your feet or fall over.
+--
 -- Runs on the machine that simulates the fighter (its player's client, or the server for bots
 -- and for bodies it holds). The forces live on the body (Ragdoll.Setup makes them on the server);
 -- this only sets their values.
@@ -41,7 +46,7 @@ Balance.AttName = "KD_BalanceAtt"
 Balance.LiftName = "KD_Lift"
 Balance.UprightName = "KD_Upright"
 
-export type Mode = "stand" | "limp" | "getup" | "held"
+export type Mode = "stand" | "limp" | "getup" | "held" | "air"
 
 export type Input = {
 	mode: Mode,
@@ -54,6 +59,7 @@ export type Input = {
 	getUpDrop: number?, -- the get-up's pelvis drop (fraction of BodyInfo.lieDrop)
 	getUpPitch: number?, -- the get-up's body pitch (degrees)
 	freeLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
+	flip: Vector2?, -- in the air: spin input, X forward (+1 = W, a front flip), Y right (+1 = D)
 }
 
 type Swing = { from: Vector3, t0: number, dur: number, land: Vector3 }
@@ -97,6 +103,10 @@ export type Controller = {
 	wobble: number,
 	ground: number,
 	grounded: boolean,
+	airCf: CFrame, -- in the air: the orientation the hips spin to
+	airT0: number, -- when the jump left the floor
+	touchdown: boolean, -- in the air: coming down onto the floor (time to stand)
+	landUntil: number, -- a clean landing: the legs may push harder than usual until then
 	ray: RaycastParams,
 	sent: { [Instance]: any },
 }
@@ -211,6 +221,10 @@ function Balance.new(model: Model, info: BodyInfo): Controller?
 		wobble = math.random() * 10,
 		ground = lower.Position.Y - info.standHeight,
 		grounded = false,
+		airCf = CFrame.identity,
+		airT0 = 0,
+		touchdown = false,
+		landUntil = 0,
 		ray = ray,
 		sent = {},
 	}
@@ -322,11 +336,18 @@ local function segmentDistance(p: Vector3, a: Vector3, b: Vector3): number
 	return (ap - ab * t).Magnitude
 end
 
+-- 1 while the chest is upright enough to stand, fading to 0 as it tips past the fall tilt.
+local function tiltSupport(c: Controller): number
+	local tilt = math.deg(math.acos(math.clamp(c.upper.CFrame.UpVector.Y, -1, 1)))
+	return math.clamp(1 - (tilt - B.FallTilt) / math.max(1, B.FallTiltLimit - B.FallTilt), 0, 1)
+end
+
 local function enter(c: Controller, mode: Mode, input: Input, now: number)
 	local was = c.mode
 	c.mode = mode
 	c.integ = 0
 	c.dash = nil
+	c.touchdown = false
 	-- (Ragdoll.DropBalance may have zeroed the actuators behind our back: write everything anew)
 	table.clear(c.sent)
 	for _, f in c.feet do
@@ -339,6 +360,18 @@ local function enter(c: Controller, mode: Mode, input: Input, now: number)
 	elseif mode == "getup" then
 		c.anchor = flat(c.lower.Position)
 		c.getUpYaw = Balance.GetUpYaw(c.model, input.getUpFace or 1)
+	elseif mode == "air" then
+		c.anchor = nil
+		c.sf = 1
+	elseif was == "air" then
+		-- landing: support only as far as the body came down upright (no help righting a body
+		-- that lands on its head); a clean landing gets a moment to soak up the drop
+		local up = tiltSupport(c)
+		c.sf = up
+		if up >= 1 then
+			c.grace = math.max(c.grace, now + B.LandGrace)
+			c.landUntil = now + B.LandGrace
+		end
 	else
 		if was == "getup" or was == "limp" then
 			c.grace = now + B.Grace
@@ -374,6 +407,18 @@ function Balance.Dash(c: Controller, velocity: Vector3, duration: number)
 			p.AssemblyLinearVelocity += Vector3.new(0, up, 0)
 		end
 	end
+end
+
+-- Jumps: throws the whole body straight up at `up` studs/s, facing `yaw` degrees. Step it in
+-- "air" mode from now until it reports a touchdown.
+function Balance.Jump(c: Controller, up: number, yaw: number)
+	for _, p in c.parts do
+		local v = p.AssemblyLinearVelocity
+		p.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 0) + up, v.Z)
+	end
+	c.airCf = CFrame.Angles(0, math.rad(yaw), 0)
+	c.airT0 = os.clock()
+	c.touchdown = false
 end
 
 -- Knocks the whole body by `velocity` (knockback): it has to step or brake to stay up. Call on
@@ -441,6 +486,40 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		waistRot = waist.C0.Rotation * CFrame.fromEulerAnglesXYZ(math.rad(w.X), math.rad(w.Y), math.rad(w.Z)) * waist.C1.Rotation:Inverse()
 	end
 	local chestHeight = c.upper.Size.Y
+
+	if mode == "air" then
+		-- in the air after a jump: nothing holds the body up or moves it along. The hips and
+		-- chest turn to where the player spins them; letting go stops the spin where it is.
+		setForce(c, c.liftLo, Vector3.zero)
+		setForce(c, c.liftUp, Vector3.zero)
+		local rot = lower.CFrame.Rotation
+		local flip = input.flip or Vector2.zero
+		if flip.Magnitude > 0.05 then
+			if flip.Magnitude > 1 then
+				flip = flip.Unit
+			end
+			local turn = math.rad(Config.FlipSpeed) * dt
+			-- (about the body's own axes: -X tips the head forward, -Z tips it to the right)
+			c.airCf = c.airCf * CFrame.Angles(-flip.X * turn, 0, -flip.Y * turn)
+			-- the target never runs far ahead of the body (the torque would take the short way
+			-- back round)
+			local axis, angle = (rot:Inverse() * c.airCf):ToAxisAngle()
+			local lead = math.rad(B.AirLead)
+			if math.abs(angle) > lead and axis.Magnitude > 0.5 then
+				c.airCf = rot * CFrame.fromAxisAngle(axis.Unit, lead * math.sign(angle))
+			end
+		end
+		-- (sized at standard gravity, like the muscles: spinning has nothing to do with weight)
+		local spin = 196.2 * info.standHeight * B.AirTorque
+		setAlign(c, c.alignLo, c.airCf, c.mass * spin, B.AirSpeed)
+		setAlign(c, c.alignUp, c.airCf * waistRot, c.massUp * spin * 0.5, B.AirSpeed)
+		-- touchdown: coming down with the floor close under the body (or stuck up there)
+		local since = now - c.airT0
+		local gap = if gy then com.Y - (gy :: number) else math.huge
+		c.touchdown = since > 3 or (since > 0.15 and comV.Y <= 0 and gap < info.standHeight * B.LandHeight)
+		c.sf = 1
+		return 1
+	end
 
 	if mode == "getup" then
 		-- rising: follow FighterPoser's get-up keys (pelvis drop and body pitch), on the spot
@@ -614,7 +693,8 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		c.integ = math.clamp(c.integ + errH * 4 * dt, -0.35 * g, 0.35 * g)
 	end
 	local ay = if held then g - 3 * vPel.Y else g + kp * errH - kd * vPel.Y + c.integ
-	ay = math.clamp(ay, 0, 2.2 * g) * sf
+	-- (landing a jump the legs soak up the drop: they may push much harder for a moment)
+	ay = math.clamp(ay, 0, (if now < c.landUntil then B.LandLift else 2.2) * g) * sf
 	if not grounded and not held then
 		ay = 0
 	end

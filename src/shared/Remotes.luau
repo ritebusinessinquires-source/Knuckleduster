@@ -15,6 +15,7 @@ local EVENTS = {
 	"GrabBreak", -- C->S mash press
 	"Throw", -- C->S
 	"Dodge", -- C->S direction
+	"Jump", -- C->S jump flip (the client simulates it; the server charges stamina and allows the fall)
 	"Knockdown", -- S->C victim: duration
 	"GetUp", -- S->C victim
 	"Knockback", -- S->C victim: velocity, loosen, struck part name

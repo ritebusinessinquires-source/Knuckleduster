@@ -388,5 +388,95 @@ do
 	end
 end
 
+-- jump flips: in the air the pose is the plain default pose with the legs a little bent (arms
+-- straight down, chest and head square, even if a move or the guard was up), and the spin signs
+-- Balance uses tip the head the way the key says (W forward = -Z, D right = +X)
+do
+	local FighterPoser = shim.require("FighterPoser")
+	local Styles2 = shim.require("Styles")
+	local bad = 0
+	local state = FighterPoser.NewState(Styles2.ById[Styles2.Default])
+	state.air = true
+	state.guarding = true
+	state.move = Styles2.FindMove("Boxer.Jab")
+	state.moveTime = 0.1
+	state.hipYaw = 12
+	local pose, _, live = FighterPoser.Compute(state, 1 / 60)
+	local knee = Config.FlipKneeBend
+	for _, joint in { "RightShoulder", "LeftShoulder", "RightElbow", "LeftElbow", "Waist", "Neck" } do
+		local v = pose[joint]
+		if not v or v.Magnitude > 1e-6 then
+			print("air pose: " .. joint .. " should be in the default pose", v and tostring(v))
+			bad += 1
+		end
+	end
+	for _, side in { "Right", "Left" } do
+		local hip, kn = pose[side .. "Hip"], pose[side .. "Knee"]
+		if not hip or not kn or math.abs(hip.X - knee * 0.5) > 1e-6 or math.abs(kn.X + knee) > 1e-6 or hip.Y ~= 0 or hip.Z ~= 0 then
+			print("air pose: " .. side .. " leg should bend slightly", hip and tostring(hip), kn and tostring(kn))
+			bad += 1
+		end
+	end
+	for joint, v in pose do
+		if JointLimits.IsJoint(joint) and (JointLimits.Clamp(joint, v) - v).Magnitude > 0.5 then
+			print("air pose outside joint limits", joint, tostring(v))
+			bad += 1
+		end
+	end
+	if knee <= 0 or knee > 45 then
+		print("air knee bend should be slight", knee)
+		bad += 1
+	end
+	if live or state.hipYaw ~= 0 or state.moveLegs ~= nil then
+		print("air pose: no live move, no hip turn, legs not animated by a move")
+		bad += 1
+	end
+	-- landing: back to the normal pose
+	state.air = false
+	state.move = nil
+	state.guarding = false
+	local standing = FighterPoser.Compute(state, 1 / 60)
+	if (standing.RightShoulder - Styles2.HandsDown.RightShoulder).Magnitude > 3 then
+		print("after landing the hands should be back down by the sides", tostring(standing.RightShoulder))
+		bad += 1
+	end
+	-- spin signs (written out: CFrame.Angles(x, 0, z) = Rx(x) * Rz(z))
+	local function rx(a, v)
+		local c, s = math.cos(a), math.sin(a)
+		return Vector3.new(v.X, c * v.Y - s * v.Z, s * v.Y + c * v.Z)
+	end
+	local function rz(a, v)
+		local c, s = math.cos(a), math.sin(a)
+		return Vector3.new(c * v.X - s * v.Y, s * v.X + c * v.Y, v.Z)
+	end
+	local up = Vector3.new(0, 1, 0)
+	local w = rx(-0.3, up) -- W: flip.X = 1 -> Angles(-turn, 0, 0)
+	local d = rz(-0.3, up) -- D: flip.Y = 1 -> Angles(0, 0, -turn)
+	if not (w.Z < -0.2 and math.abs(w.X) < 1e-9) then
+		print("W should tip the head forward (-Z)", tostring(w))
+		bad += 1
+	end
+	if not (d.X > 0.2 and math.abs(d.Z) < 1e-9) then
+		print("D should tip the head to the right (+X)", tostring(d))
+		bad += 1
+	end
+	-- the jump clears the floor by a few studs and comes down in under a second and a half
+	local g = 108
+	local height = Config.JumpVelocity ^ 2 / (2 * g)
+	local air = 2 * Config.JumpVelocity / g
+	if height < 3 or height > 12 or air > 1.5 then
+		print("jump height / airtime off", height, air)
+		bad += 1
+	end
+	if Config.JumpLandGrace + air > 3 then
+		print("the server's fall grace after a jump is too long")
+		bad += 1
+	end
+	failures += bad
+	if bad == 0 then
+		print(string.format("jump flip ok (%.1f studs, %.2f s up, %d deg/s spin)", height, air, Config.FlipSpeed))
+	end
+end
+
 if failures > 0 then error(failures .. " failures") end
 print("ALL TESTS PASSED")

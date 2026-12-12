@@ -3,8 +3,9 @@
 -- PC (Half Sword-style hands): hold LMB / RMB to raise your left / right fist and move it with
 -- the mouse; both = high guard; double-click = jab; Alt + mouse = straight punch.
 -- Mouse (no button held) turns. E/R/T/C hotbar, Q kick (stomp on a downed foe), F guard,
--- G grab, Space dodge, Shift run, Z lock-on, B taunt, M menu, H controls panel, K collapse. Knocked down:
--- hold any direction to push up and rise (let go and you drop again).
+-- G grab, Space jump (WASD flips you in the air), V dodge, Shift run, Z lock-on, B taunt, M menu,
+-- H controls panel, K collapse. Knocked down: hold any direction to push up and rise (let go and
+-- you drop again). Controller: A jump, L1 + A dodge.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -87,6 +88,9 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 		FighterController.Grab()
 	end,
 	[Enum.KeyCode.Space] = function()
+		FighterController.Jump()
+	end,
+	[Enum.KeyCode.V] = function()
 		FighterController.Dodge()
 	end,
 	[Enum.KeyCode.Five] = function()
@@ -133,7 +137,12 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 		FighterController.Grab()
 	end,
 	[Enum.KeyCode.ButtonA] = function()
-		FighterController.Dodge()
+		-- A jumps; with the guard (L1) held it dodges instead
+		if UserInputService:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonL1) then
+			FighterController.Dodge()
+		else
+			FighterController.Jump()
+		end
 	end,
 	[Enum.KeyCode.DPadUp] = function()
 		use("Taunt")
@@ -192,6 +201,7 @@ local function buildTouchControls()
 	end)
 	round("Grab", UDim2.fromOffset(160, 86), 58).Activated:Connect(FighterController.Grab)
 	round("Dodge", UDim2.fromOffset(80, 136), 58).Activated:Connect(FighterController.Dodge)
+	round("Jump", UDim2.fromOffset(80, 56), 58).Activated:Connect(FighterController.Jump)
 	-- hotbar moves are tapped on the HUD hotbar
 	State.UIChanged:Connect(function(open)
 		gui.Enabled = not open

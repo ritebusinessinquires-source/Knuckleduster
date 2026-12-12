@@ -72,6 +72,7 @@ export type Fighter = {
 	grabCooldownUntil: number,
 	breakPresses: number,
 	dodgeCooldownUntil: number,
+	jumpCooldownUntil: number,
 	allowFastUntil: number,
 	inTraining: boolean,
 	peakY: number,
@@ -248,6 +249,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		grabCooldownUntil = 0,
 		breakPresses = 0,
 		dodgeCooldownUntil = 0,
+		jumpCooldownUntil = 0,
 		allowFastUntil = t + 2,
 		inTraining = false,
 		peakY = root.Position.Y,
@@ -929,6 +931,36 @@ function CombatService.Dodge(f: Fighter): boolean
 	return true
 end
 
+-- Jump flip (Space): the client throws its own body up and spins it. The server only checks the
+-- fighter stood on the floor, charges stamina, and gives the jump time to come down before a
+-- tipped-over body counts as a fall (a bad landing still does, once that's up).
+local jumpRay = RaycastParams.new()
+jumpRay.FilterType = Enum.RaycastFilterType.Exclude
+
+function CombatService.Jump(f: Fighter): boolean
+	local t = now()
+	if f.downed or f.grabbedBy or f.grab or t < f.jumpCooldownUntil or f.stamina < Config.JumpStamina then
+		return false
+	end
+	-- standing on something (not already up in the air) and upright (not mid-fall)
+	local lower = f.model:FindFirstChild("LowerTorso")
+	if not (lower and lower:IsA("BasePart")) or Ragdoll.Uprightness(f.model) < 0.7 then
+		return false
+	end
+	jumpRay.FilterDescendantsInstances = { f.model }
+	if not workspace:Raycast(lower.Position, Vector3.new(0, -f.standHeight * 2.5, 0), jumpRay) then
+		return false
+	end
+	f.stamina -= Config.JumpStamina
+	f.lastStaminaUse = t
+	f.jumpCooldownUntil = t + Config.JumpCooldown * 0.8 -- (a little slack for network jitter)
+	local air = 2 * math.max(0, Config.JumpVelocity) / math.max(1, workspace.Gravity)
+	f.fallGrace = math.max(f.fallGrace, t + air + Config.JumpLandGrace)
+	f.allowFastUntil = math.max(f.allowFastUntil, t + air + 0.5)
+	syncAttributes(f)
+	return true
+end
+
 -- Per-frame upkeep ------------------------------------------------------------------------
 
 local revocations: { [Player]: number } = {}
@@ -1381,6 +1413,16 @@ function CombatService.Start()
 		local f = byPlayer[player]
 		if f then
 			CombatService.Dodge(f)
+		end
+	end)
+
+	Remotes.Event("Jump").OnServerEvent:Connect(function(player)
+		if not RateLimiter.Allow(player, "Jump", 3, 3) then
+			return
+		end
+		local f = byPlayer[player]
+		if f then
+			CombatService.Jump(f)
 		end
 	end)
 

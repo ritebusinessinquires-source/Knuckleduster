@@ -4,7 +4,7 @@
 -- running (Balance.luau steps the legs and keeps the body up; nothing else does), hit reporting
 -- (claims only; the server decides damage), knockback, consciousness (dazed = weak and wobbly),
 -- Half Punch-style knockdowns (the body goes limp; hold a direction to push up and rise), guard,
--- grabs and dodges.
+-- grabs, dodges and jump flips (Space: straight up in the default pose, WASD spins the body).
 
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
@@ -43,6 +43,7 @@ local GrabRemote = Remotes.Event("Grab")
 local GrabBreakRemote = Remotes.Event("GrabBreak")
 local ThrowRemote = Remotes.Event("Throw")
 local DodgeRemote = Remotes.Event("Dodge")
+local JumpRemote = Remotes.Event("Jump")
 local HandRemote = Remotes.Event("Hand")
 local StandRemote = Remotes.Event("Stand")
 local RunRemote = Remotes.Event("Run")
@@ -65,6 +66,8 @@ local guardHands = false -- both mouse buttons held (high guard)
 local looseUntil = 0
 local downed = false
 local lastDodge = 0
+local lastJump = 0
+local airborne = false -- jumped and not yet landed (Balance "air" mode)
 local testMove: Move? = nil
 local nextMaintain = 0
 -- Mouse-held hands (Half Sword-style position control): hold a button to raise that fist, then
@@ -109,7 +112,8 @@ local MOVE_KEYS: { { key: Enum.KeyCode, x: number, z: number } } = {
 	{ key = Enum.KeyCode.A, x = -1, z = 0 },
 	{ key = Enum.KeyCode.D, x = 1, z = 0 },
 }
-local function moveInput(): Vector3
+-- The raw direction input before the camera turns it: X right, Z back (W = -Z), length 0..1.
+local function rawMoveInput(): Vector3
 	local v = Vector3.zero
 	if controls then
 		local ok, mv = pcall(function()
@@ -142,7 +146,24 @@ local function moveInput(): Vector3
 	if v.Magnitude < 0.05 then
 		return Vector3.zero
 	end
+	return v
+end
+
+local function moveInput(): Vector3
+	local v = rawMoveInput()
+	if v == Vector3.zero then
+		return v
+	end
 	return CFrame.Angles(0, math.rad(CameraController.Yaw()), 0):VectorToWorldSpace(v)
+end
+
+-- In the air: W/S flip forward / back, A/D cartwheel left / right (Balance's flip input).
+local function flipInput(): Vector2
+	if State.InEditor or State.UIOpen then
+		return Vector2.zero
+	end
+	local v = rawMoveInput()
+	return Vector2.new(-v.Z, v.X)
 end
 
 local function facingLook(): Vector3
@@ -192,7 +213,7 @@ function FighterController.Resolve(binding: string): Move?
 end
 
 local function canAct(): boolean
-	return char ~= nil and not downed and attr("Grabbed") ~= true and not State.InEditor
+	return char ~= nil and not downed and not airborne and attr("Grabbed") ~= true and not State.InEditor
 end
 
 local function startNow(binding: string, move: Move): boolean
@@ -428,6 +449,35 @@ function FighterController.Dodge()
 	DodgeRemote:FireServer()
 end
 
+-- Space: jump straight up. In the air the fighter holds the default pose with the legs a little
+-- bent and WASD spins the body (Balance "air" mode) until it comes down: land on your feet, or
+-- over you go (the server gives the jump time to land before it counts a fall).
+function FighterController.Jump()
+	local b = bal
+	if not canAct() or not b or current or attr("Grabbing") == true then
+		return
+	end
+	if b.mode ~= "stand" or not b.grounded then
+		return
+	end
+	local t = os.clock()
+	if t - lastJump < Config.JumpCooldown or ((attr("Stamina") or 0) :: number) < Config.JumpStamina then
+		return
+	end
+	lastJump = t
+	airborne = true
+	queued = nil
+	-- fists drop to the sides and the guard comes down for the jump
+	for hand in handsHeld do
+		HandRemote:FireServer(hand, false)
+	end
+	table.clear(handsHeld)
+	guardHands = false
+	updateGuard()
+	Balance.Jump(b, Config.JumpVelocity, bodyYaw or 0)
+	JumpRemote:FireServer()
+end
+
 -- Hit detection ---------------------------------------------------------------------------
 
 local overlap = OverlapParams.new()
@@ -559,6 +609,7 @@ local function setDowned(on: boolean)
 		return
 	end
 	downed = on
+	airborne = false
 	standSent = false
 	current = nil
 	queued = nil
@@ -582,6 +633,7 @@ local function onCharacter(model: Model)
 	current = nil
 	queued = nil
 	downed = false
+	airborne = false
 	guardHeld = false
 	local d = Rig.Driver(model, 15, true) -- we simulate our own body: we drive its muscles
 	if not d or player.Character ~= model then
@@ -638,6 +690,8 @@ local function step(dt: number)
 	showDaze(if poser.limp then Config.MaxConsciousness else consciousness)
 	local wish = if State.InEditor then Vector3.zero else moveInput()
 	if poser.downed then
+		airborne = false
+		poser.air = false
 		poser.move = nil
 		poser.hands = nil
 		if poser.limp then
@@ -740,7 +794,11 @@ local function step(dt: number)
 	-- out the same wherever the camera points: the body keeps the facing it had when the button
 	-- went down and the chest stays square to it (no lead toward the camera), so the fist lands
 	-- where the mouse put it relative to the body.
-	if next(handsHeld) and not State.InEditor then
+	if airborne then
+		-- in the air the facing stays where the jump left it (the spin is the player's)
+		poser.turnLead = 0
+		poser.turnSpeed = 0
+	elseif next(handsHeld) and not State.InEditor then
 		bodyYaw = bodyYaw or CameraController.Yaw()
 		poser.turnLead = 0
 		poser.turnSpeed = 0
@@ -755,6 +813,7 @@ local function step(dt: number)
 		poser.turnLead = math.clamp(((camYaw - yaw + 180) % 360) - 180, -40, 40) * 0.8
 		poser.turnSpeed = math.abs(rate)
 	end
+	poser.air = airborne and not grabbed
 	local pose, strength, isLive = FighterPoser.Compute(poser, dt)
 	live = isLive
 	-- strength: the move's keyframe stiffness, the style, stamina, a moment of looseness after a
@@ -781,14 +840,25 @@ local function step(dt: number)
 	speed *= 0.6 + 0.4 * awake
 	local balanced = 1
 	if b then
+		local inAir = airborne and not grabbed
 		balanced = Balance.Step(b, dt, {
-			mode = if grabbed then "held" else "stand",
+			mode = if grabbed then "held" elseif inAir then "air" else "stand",
 			move = wish * speed,
 			yaw = (bodyYaw or 0) + poser.hipYaw, -- (+ the hips turning into a punch)
 			strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
 			crouch = if poser.guarding then 1 else 0,
 			freeLegs = poser.moveLegs,
+			flip = if inAir then flipInput() else nil,
 		}, pose)
+		if airborne and (grabbed or b.touchdown) then
+			-- down again: face the way the body came down (if it's upright enough to stand on)
+			airborne = false
+			local look = b.lower.CFrame.LookVector
+			if b.upper.CFrame.UpVector.Y > 0.6 and Vector3.new(look.X, 0, look.Z).Magnitude > 0.3 then
+				bodyYaw = math.deg(math.atan2(-look.X, -look.Z))
+			end
+			updateGuard()
+		end
 	end
 	d:SetStrength(math.max(0.05, strength * style.stats.jointStrength * tired * loose * awake * balanced))
 	d:SetPose(pose)

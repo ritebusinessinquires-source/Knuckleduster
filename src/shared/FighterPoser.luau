@@ -4,7 +4,8 @@
 -- and the Half Punch-style get-up (push up off the floor, then rise). Nothing is posed while a
 -- body lies limp. Returns joint angles (the muscle targets, Rig.luau); the legs' angles are
 -- replaced by Balance.luau's stepping, except for legs a move animates (kicks, stomps). The
--- get-up's pelvis height and body pitch go to Balance through the state.
+-- get-up's pelvis height and body pitch go to Balance through the state. In the air after a jump
+-- the fighter holds the plain default pose with the legs a little bent (FighterPoser.AirPose).
 
 local Config = require(script.Parent.Config)
 local JointLimits = require(script.Parent.JointLimits)
@@ -39,6 +40,7 @@ export type State = {
 	getUpDrop: number, -- get-up: how far the pelvis sits below standing (fraction of lieDrop)
 	getUpPitch: number, -- get-up: the body's pitch (degrees; -90 face down, 90 face up)
 	moveLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
+	air: boolean, -- jumping / flipping: the default pose, legs a little bent
 }
 
 -- Classic blocky R15 measurements, used until a rig reports its own.
@@ -75,6 +77,7 @@ function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 		getUpDrop = 0,
 		getUpPitch = 0,
 		moveLegs = nil,
+		air = false,
 	}
 end
 
@@ -400,9 +403,34 @@ function FighterPoser.SwingArm(joint: string, angles: Vector3, yaw: number): Vec
 	return if ob < oa then b else a
 end
 
+-- In the air: the standard default pose (arms straight down at the sides, head and chest square)
+-- with the knees bent by Config.FlipKneeBend and the hips half that.
+function FighterPoser.AirPose(): Pose
+	local knee = Config.FlipKneeBend
+	return {
+		RightShoulder = Vector3.zero,
+		LeftShoulder = Vector3.zero,
+		RightElbow = Vector3.zero,
+		LeftElbow = Vector3.zero,
+		Waist = Vector3.zero,
+		Neck = Vector3.zero,
+		RightHip = Vector3.new(knee * 0.5, 0, 0),
+		LeftHip = Vector3.new(knee * 0.5, 0, 0),
+		RightKnee = Vector3.new(-knee, 0, 0),
+		LeftKnee = Vector3.new(-knee, 0, 0),
+	}
+end
+
 -- Returns the pose, a stiffness multiplier and whether a move is live. Get-ups also set
 -- state.getUpDrop / getUpPitch (the pelvis height and body pitch Balance lifts the body to).
 function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
+	if state.air and not state.downed then
+		state.moveLegs = nil
+		state.hipYaw = 0
+		state.getUpDrop = 0
+		state.getUpPitch = 0
+		return FighterPoser.AirPose(), 1, false
+	end
 	local pose: Pose = {}
 	-- arms: hands down at the sides, also while attacking (a move moves only the joints it
 	-- animates; a held fist goes where the mouse puts it); the guard (F) raises both

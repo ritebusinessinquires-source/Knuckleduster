@@ -5,7 +5,7 @@ own head, hats, colours and classic clothes) that are active ragdolls (every lim
 driven by muscles toward procedural poses, limbs colliding with each other) kept on their feet only by physics (a lift
 force under the hips and chest, an upright torque and legs that step to catch the centre of mass, so they really fall
 over), with Half Sword-style mouse hands, consciousness that head hits knock out of you, Half Punch-style limp
-knockdowns and hold-a-direction get-ups, four preset styles, and a keyframe move editor whose moves fight on exactly the same physics as
+knockdowns and hold-a-direction get-ups, Space jump flips you spin with WASD (land on your feet or fall over), four preset styles, and a keyframe move editor whose moves fight on exactly the same physics as
 the presets.
 
 - Design: [docs/GDD.md](docs/GDD.md)

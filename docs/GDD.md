@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 12, 2026 · v2.3 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 12, 2026 · v2.4 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -108,7 +108,8 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
 | Kick (becomes **Stomp** next to a downed fighter) | Q | B | Kick |
 | Block / guard | F (hold) | LB | Guard (hold) |
 | Grab / throw | G (attack while holding = throw) | RB | Grab |
-| Dodge / step | Space (+ WASD direction) | A | Dodge |
+| **Jump flip** (straight up; spin with W/S = flip forward / back, A/D = cartwheel left / right; let go to stop) | **Space**, then WASD in the air | A, then the left stick | Jump |
+| Dodge / step | V (+ WASD direction) | LB + A | Dodge |
 | Test move (gym only) | 5 | D-pad down | — |
 | Taunt | B | D-pad up | — |
 | Break free when grabbed | X (mash) or any attack | any attack | Tap attack |
@@ -144,6 +145,7 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 - **Grabs** attach the grabber's right fist to the victim's upper torso with a ball socket (range = style grabRange + 1.5, must be in front, 15 stamina, 3 s cooldown). The grabber's client simulates both bodies so everyone sees the same throw. Hold time 2.6 s × grabStrength (+0.2 s per Iron Grip point). The victim breaks free by mashing 7 times or by hitting the grabbing arm. Attacking while holding = **throw** (22 × grabStrength damage, 55 studs/s launch). Grappler throws are called **Hip Throw**.
 - **Stamina 100**, regenerates 22/s after 0.6 s idle. Costs: moves `6 + 0.35 × power`, dodge 18, grab 15. Moves need at least half their cost. Below 25 stamina joints weaken (slower swings, easier to topple).
 - **Dodge:** 52 studs/s burst in the movement direction (backstep with no input), 0.6 s cooldown.
+- **Jump flip (Space):** the body is thrown straight up at 40 studs/s (about 7 studs high and 0.75 s in the air at gravity 108), costing 10 stamina with a 0.5 s cooldown; only from standing on the floor, not mid-move or while grabbing. In the air the fighter drops into the plain default pose (arms straight down at the sides, chest and head square) with the knees bent 28° and the hips 14°, and the controls spin the body at 540°/s about its own axes: W front flip, S back flip, A and D cartwheels. Letting go stops the spin where it is; nothing moves the body sideways (it keeps the momentum it jumped with). No attacks, guard or held fists in the air. Coming down near the floor the balance takes over again: land upright and the legs get 0.4 s of extra push (up to 6× gravity) to soak up the drop and can't stumble; land tipped and the body only gets as much support as it is upright, so landing on your head or back topples you. The server checks you stood upright on the floor, charges the stamina and doesn't count a fall until 0.6 s after the jump should have landed; after that a bad landing is a knockdown ("Fell over").
 
 ## Classes (preset attack styles)
 
@@ -301,7 +303,7 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 - **Move starts:** move resolved server-side from the player's own validated library/style; cooldown, stamina, busy and state checks; latency compensation capped at 0.2 s.
 - **Hits:** attacker and victim within reach (7.5 + move reach + style reach + lunge), the move is the one the server saw start and is inside its active window (−0.15 / +0.45 s slack), one hit per victim per swing, contact speed clamped to what the move can produce (`1.6 × peak + 30`, + the victim's own speed, since speed is measured relative to the struck part), victim not invulnerable, 8 claims/s rate limit.
 - **Moves:** every saved or loaded move runs through the validator; the server never trusts a move sent at fight time, only the stored validated copy.
-- **Physics:** checks for impossible character speed (>45 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge grace windows (a knockback's window is 1 s plus 1 s per 80 studs/s of the hit, so big hits can slide you to a stop); repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
+- **Physics:** checks for impossible character speed (>45 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge/jump grace windows (a knockback's window is 1 s plus 1 s per 80 studs/s of the hit, so big hits can slide you to a stop); repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
 - **Remotes:** typed payload checks, rejected on bad shape, token-bucket rate limits on every remote.
 - **Admin tuning:** while the experience is private, everyone may tune (`Config.TuningForEveryone`; turn it off before going public). Otherwise only admins (group rank `Config.AdminGroupRank` and up, the owner of a user-owned game, `Config.AdminUserIds`, or anyone in Studio) may change physics values; the server checks it on every change and clamps each value to its slider's range. While any value is tuned away from its default, the physics check only logs (speeds and gravity may legitimately be off).
 
@@ -309,7 +311,7 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 
 Admins get an **Admin [F2]** button (top bar and bottom right). The menu's top row takes you to the **admin room** and back, and resets its dummies. The admin room is an empty 90-stud room away from the maps, with a 5-stud floor grid for judging throws and four training dummies (`MapBuilder.Admin`; dummies walk back to their pads and reappear if thrown more than 30 studs). While you are in it, a **hit log** on the left lists your last 8 hits: the part, the punch speed, the damage and the knockback. Like the gym, the room is out of rounds, rewards and arena bots, and you respawn there.
 
-Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 57 physics values. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (damage per stud/s of punch speed, the damage cap, held-hand damage, the slowest hits that count, the knockout hit and time, hit reactions, knockback), punches (hip turn, chest twist, lean, wind-up coil, step), ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
+Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 64 physics values. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (damage per stud/s of punch speed, the damage cap, held-hand damage, the slowest hits that count, the knockout hit and time, hit reactions, knockback), punches (hip turn, chest twist, lean, wind-up coil, step), jump flips (jump speed, spin speed, knee bend, spin torque and responsiveness, landing grace and cushion), ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
 
 ### Project layout
 
@@ -361,6 +363,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes; open to everyone while private | Implemented (builds 17–18); its values were baked in as the defaults in build 19 |
 | Admin test room (empty room, four dummies, hit log with punch speed, damage and knockback); damage and knockback from punch speed relative to the struck part | Implemented (build 20) |
 | Elbow-out held fists; knockouts from big hits that floor you, with a screen vignette; hips, chest, lean and a step behind every punch | Implemented (build 21), not yet playtested in Roblox |
+| Space jump flip (default pose, knees bent, WASD spins the body in the air, land on your feet or fall); dodge moved to V | Implemented (build 22), not yet playtested in Roblox |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
 | Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |

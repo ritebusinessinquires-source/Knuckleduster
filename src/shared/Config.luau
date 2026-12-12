@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 21 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 22 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -72,6 +72,13 @@ Config.Balance = {
 	FallTilt = 38, -- degrees of chest tilt where support starts to fade...
 	FallTiltLimit = 66, -- ...and where it is gone
 	Grace = 1.0, -- s after standing up when a stumble can't drop you
+	-- in the air (jump flips)
+	AirTorque = 1.2, -- torque that spins the body, as a multiple of its mass x height x 196.2
+	AirSpeed = 30, -- responsiveness of that torque
+	AirLead = 70, -- degrees the spin target may run ahead of the body
+	LandHeight = 1.3, -- touchdown: the centre of mass comes down within this x standing height
+	LandGrace = 0.4, -- s after a clean (upright) landing when a stumble can't drop you...
+	LandLift = 6, -- ...and the legs may lift up to this x gravity to soak up the drop
 }
 
 -- Consciousness (replaces the old balance meter) -----------------------------
@@ -170,6 +177,17 @@ Config.MoveStaminaPerBudget = 0.35
 Config.DodgeStamina = 18
 Config.DodgeSpeed = 52
 Config.DodgeCooldown = 0.6
+
+-- Jump flip (Space) ---------------------------------------------------------
+-- Straight up, in the plain default pose with the legs a little bent; WASD spins the body in the
+-- air (W/S flip forward / back, A/D cartwheel left / right; let go to stop). Land on your feet or
+-- fall over.
+Config.JumpVelocity = 40 -- studs/s straight up (about 7 studs high at gravity 108)
+Config.FlipSpeed = 540 -- degrees/s the body spins while a direction is held
+Config.FlipKneeBend = 28 -- degrees the knees bend in the air (the hips bend half as much)
+Config.JumpStamina = 10
+Config.JumpCooldown = 0.5
+Config.JumpLandGrace = 0.6 -- s past the expected landing before the server counts a fall
 Config.GrabStamina = 15
 Config.GrabCooldown = 3
 Config.GrabMaxTime = 2.6
