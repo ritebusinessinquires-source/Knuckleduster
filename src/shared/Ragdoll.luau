@@ -62,6 +62,11 @@ local NEVER_COLLIDE: { { string } } = {
 	{ "LeftLowerArm", "UpperTorso" },
 	{ "RightLowerArm", "LowerTorso" },
 	{ "LeftLowerArm", "LowerTorso" },
+	-- a raised arm doesn't shove its own head about (the fist still can't go through it)
+	{ "RightUpperArm", "Head" },
+	{ "LeftUpperArm", "Head" },
+	{ "RightLowerArm", "Head" },
+	{ "LeftLowerArm", "Head" },
 }
 
 export type Muscle = {
@@ -323,7 +328,8 @@ function Ragdoll.Setup(model: Model)
 		pair(p0, p1)
 		m.Enabled = false -- kept only for its C0 / C1 (editor pedestal, measurements, IK)
 	end
-	-- own limbs collide, except joint neighbours, the forearms against the torso, and anything
+	-- own limbs collide, except joint neighbours, the forearms against the torso, the arms against
+	-- the head, and anything
 	-- that already overlaps at rest (an odd avatar part would otherwise burst the body apart)
 	for _, p in NEVER_COLLIDE do
 		local a, b = model:FindFirstChild(p[1]), model:FindFirstChild(p[2])

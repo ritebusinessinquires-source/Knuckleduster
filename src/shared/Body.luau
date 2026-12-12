@@ -49,11 +49,13 @@ Body.Height = 6.4 -- soles to the top of the head, standing straight
 local TORSO_W, DEPTH = 2, 1 -- torso width, body depth
 local ARM, LEG = 1, 0.94 -- arm and leg thickness (a hair of space between the legs, so they don't rub)
 local UPPER_TORSO_H, LOWER_TORSO_H = 1.7, 0.7
-local UPPER_ARM_H, LOWER_ARM_H = 1.3, 1.3
+local UPPER_ARM_H, LOWER_ARM_H = 1.6, 1.4
 local UPPER_LEG_H, LOWER_LEG_H = 1.4, 1.4
--- The shoulders turn about a point just inside the top of the arm and the hips about the top of
--- the leg (as R15): that keeps a raised fist out of the chest and the legs out of each other.
-local SHOULDER_PIVOT = 0.15
+-- The shoulders turn about a point half an arm's thickness below the top of the arm, on its
+-- centre line (as R6): an arm raised out to the side or forward then meets the chest flush, its
+-- top level with the shoulders, instead of standing off it. The hips turn about the top of the
+-- leg (as R15), which keeps the legs out of each other.
+local SHOULDER_PIVOT = ARM / 2
 local HEAD = Vector3.new(1.2, 1.2, 1.2)
 local ROOT = Vector3.new(2, 2, 1)
 -- the pelvis centre above the soles with straight legs, and the HumanoidRootPart's offset from it

@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 23 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 24 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -135,6 +135,7 @@ Config.HandStamina = 4
 -- Half Sword-style controls --------------------------------------------------
 Config.HandSensitivity = 0.0045 -- fist offset per pixel of mouse travel (~220 px = full sweep)
 Config.HandRange = 1.3 -- how far the fist offset can go each way (beyond 1 over-extends)
+Config.HandMaxHeight = 0 -- studs a held fist's centre may go above the top of the head
 -- The elbow follows the swing: it turns away from the way the mouse moves the fist (up behind an
 -- overhand or a hook, down under an uppercut), then settles back out to the side.
 Config.ElbowSwing = 1.2 -- how far the swing turns the elbow (0 = off)

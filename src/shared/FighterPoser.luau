@@ -48,14 +48,16 @@ export type State = {
 -- (the block body's measurements, as Rig.DefaultInfo)
 FighterPoser.DefaultBody = {
 	lieDrop = 2.65,
-	shoulders = { Right = Vector3.new(1.5, 2.05, 0), Left = Vector3.new(-1.5, 2.05, 0) },
-	l1 = 1.15,
-	l2 = 1.0,
+	shoulders = { Right = Vector3.new(1.5, 1.7, 0), Left = Vector3.new(-1.5, 1.7, 0) },
+	l1 = 1.1,
+	l2 = 1.1,
 	hips = { Right = Vector3.new(0.5, -0.35, 0), Left = Vector3.new(-0.5, -0.35, 0) },
 	thigh = 1.4,
 	shin = 1.4,
 	ankleDrop = 0.05,
 	standHeight = 3.2,
+	head = Vector3.new(0, 2.8, 0),
+	headSize = Vector3.new(1.2, 1.2, 1.2),
 } :: BodyInfo
 
 function FighterPoser.NewState(style: Style, body: BodyInfo?): State
@@ -327,26 +329,33 @@ function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3, s
 	local shoulder = body.shoulders[hand] or FighterPoser.DefaultBody.shoulders[hand]
 	local s = if mirror then Vector3.new(-shoulder.X, shoulder.Y, shoulder.Z) else shoulder
 	local p = if mirror then Vector3.new(-point.X, point.Y, point.Z) else point
-	-- the elbow turns with the swing as far as the joint allows: the full turn first, then less
-	-- and less, down to none (the first elbow that fits the joint wins, so a swing never costs
-	-- the fist its target)
+	-- The elbow wanted is the highest one (out to the side) turned by the whole swing. Of the
+	-- elbows that fit the joint (lower and lower ones, each turned by less and less of the swing),
+	-- the one closest to it wins: so the elbow follows the swing as far as the joint allows and a
+	-- swing never costs the fist its target. If none fits, the one that misses the range least.
 	local bias = FighterPoser.ElbowBias(hand, swing)
 	local steps: { number } = if bias.Magnitude > 1e-3 then SWING_STEPS else NO_SWING
-	local best, bestBend, bestOver = Vector3.zero, 0, math.huge
-	for _, k in steps do
-		for _, base in ELBOW_POLES do
-			local d = base + bias * k
-			-- (it never turns in: at least half the plain elbow's outward lean stays)
-			local sh, bend, over = solveArm(s, p, body.l1, body.l2, Vector3.new(math.max(d.X, base.X * 0.5), d.Y, d.Z))
-			if over < bestOver then
+	local function pole(base: Vector3, k: number): Vector3
+		local d = base + bias * k
+		-- (it never turns in: at least half the plain elbow's outward lean stays)
+		return Vector3.new(math.max(d.X, base.X * 0.5), d.Y, d.Z)
+	end
+	local want = pole(ELBOW_POLES[1], 1).Unit
+	local best, bestBend, bestOver, bestScore = Vector3.zero, 0, math.huge, -math.huge
+	local fitted = false
+	for _, base in ELBOW_POLES do
+		for _, k in steps do
+			local d = pole(base, k)
+			local sh, bend, over = solveArm(s, p, body.l1, body.l2, d)
+			if over < 1 then
+				local score = d.Unit:Dot(want)
+				if not fitted or score > bestScore then
+					fitted = true
+					best, bestBend, bestScore = sh, bend, score
+				end
+			elseif not fitted and over < bestOver then
 				best, bestBend, bestOver = sh, bend, over
 			end
-			if over < 1 then
-				break -- fits the joint: the highest (most outward) elbow that does
-			end
-		end
-		if bestOver < 1 then
-			break
 		end
 	end
 	local sh = best
@@ -357,23 +366,61 @@ function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3, s
 end
 
 -- Where a held fist goes for a mouse offset (Half Sword-style position control). (0, 0) is the
--- raised fist in front of the chin, where the hand starts when its button is pressed; moving
--- the mouse sweeps it across, up and down, and big sweeps reach out. With `thrust` (Alt) the
--- mouse's up/down drives the fist straight out and back instead: a controlled jab.
+-- raised fist in front of the chin, where the hand starts when its button is pressed. Toward the
+-- fist's own side it swings out round the shoulder until, at 1, the arm is straight out to the
+-- side (past 1 it over-extends that way); toward the other side it hooks across in front of the
+-- face; up and down raise and lower it (and big sweeps reach out). With `thrust` (Alt) the
+-- mouse's up/down drives the fist straight out and back instead: a controlled jab. Either way the
+-- fist never goes much above the top of the head (Config.HandMaxHeight) and never back into the
+-- head: near it, it stays in front of the face.
+local FIST_RADIUS = 0.5 -- half the fist's thickness (the arms are 1 stud thick)
+
 function FighterPoser.HandTarget(body: BodyInfo, hand: string, offset: Vector2, thrust: boolean): Vector3
 	local s = body.shoulders[hand] or FighterPoser.DefaultBody.shoulders[hand]
 	local reach = body.l1 + body.l2
 	local side = if hand == "Left" then -1 else 1
-	-- a boxing guard: fist a little inside and above the shoulder, elbow bent (~70% reach)
-	local neutral = s + Vector3.new(-side * reach * 0.4, reach * 0.25, -reach * 0.5)
+	-- a boxing guard: fist a little inside and above the shoulder, elbow bent (~73% reach)
+	local na, nf, ny = -reach * 0.4, reach * 0.55, reach * 0.27 -- (outward, forward, up)
+	local neutral = s + Vector3.new(side * na, ny, -nf)
 	local ox, oy = offset.X, offset.Y
+	local p: Vector3
 	if thrust then
-		-- mouse up punches straight out; down only draws the fist back a little (to the chin)
+		-- mouse up punches straight out; down only draws the fist back a little
 		local push = if oy > 0 then oy * reach * 0.9 else oy * reach * 0.3
-		return neutral + Vector3.new(ox * reach * 0.8, 0, -push)
+		p = neutral + Vector3.new(ox * reach * 0.8, 0, -push)
+	else
+		local u = ox * side -- toward this fist's own side
+		local lift = oy * reach * 0.8
+		if u > 0 then
+			-- out round the shoulder, the arm opening up until it is straight out to the side
+			local t = math.min(u, 1)
+			local a0 = math.atan2(na, nf) -- (angle from straight ahead toward the outside)
+			local a1 = math.rad(80)
+			local angle = a0 + (a1 - a0) * t
+			local h0 = math.sqrt(na * na + nf * nf)
+			local h = h0 + (reach - h0) * t + math.max(0, u - 1) * reach
+			local y = ny * (1 - t) + lift
+			-- (raising or lowering the guard also pushes it out a little, fading as the arm opens)
+			local f = math.min(1, math.abs(oy)) * reach * 0.35 * (1 - t)
+			p = s + Vector3.new(side * h * math.sin(angle), y, -h * math.cos(angle) - f)
+		else
+			-- across the body: a hook in front of the face
+			local out = math.min(1, offset.Magnitude) * reach * 0.35
+			p = neutral + Vector3.new(ox * reach * 0.95, lift, -out)
+		end
 	end
-	local out = math.min(1, offset.Magnitude) * reach * 0.35
-	return neutral + Vector3.new(ox * reach * 0.95, oy * reach * 0.8, -out)
+	-- not much above the head, and never into it
+	local head, hs = body.head, body.headSize
+	local top = head.Y + hs.Y / 2 + Config.HandMaxHeight
+	if p.Y > top then
+		p = Vector3.new(p.X, top, p.Z)
+	end
+	local gap = FIST_RADIUS + 0.15
+	local front = head.Z - hs.Z / 2 - gap
+	if math.abs(p.X - head.X) < hs.X / 2 + gap and math.abs(p.Y - head.Y) < hs.Y / 2 + FIST_RADIUS and p.Z > front then
+		p = Vector3.new(p.X, p.Y, front)
+	end
+	return p
 end
 
 local function smooth(x: number): number

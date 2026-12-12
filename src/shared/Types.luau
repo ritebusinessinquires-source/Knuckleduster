@@ -15,6 +15,8 @@ export type BodyInfo = {
 	shin: number, -- knee to the sole (no ankle: the foot is the end of the shin)
 	ankleDrop: number, -- how far above the floor the stepping legs aim the sole
 	standHeight: number, -- pelvis (LowerTorso centre) above the floor, legs straight
+	head: Vector3, -- the head's centre in HumanoidRootPart space (standing straight)
+	headSize: Vector3,
 }
 
 export type Ease = "Linear" | "Sine" | "Quad" | "Back"

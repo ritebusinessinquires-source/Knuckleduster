@@ -182,14 +182,16 @@ end
 -- The block body's measurements (Body.luau), used for anything a rig doesn't report.
 Rig.DefaultInfo = {
 	lieDrop = 2.65,
-	shoulders = { Right = Vector3.new(1.5, 2.05, 0), Left = Vector3.new(-1.5, 2.05, 0) },
-	l1 = 1.15,
-	l2 = 1.0,
+	shoulders = { Right = Vector3.new(1.5, 1.7, 0), Left = Vector3.new(-1.5, 1.7, 0) },
+	l1 = 1.1,
+	l2 = 1.1,
 	hips = { Right = Vector3.new(0.5, -0.35, 0), Left = Vector3.new(-0.5, -0.35, 0) },
 	thigh = 1.4,
 	shin = 1.4,
 	ankleDrop = 0.05,
 	standHeight = 3.2,
+	head = Vector3.new(0, 2.8, 0),
+	headSize = Vector3.new(1.2, 1.2, 1.2),
 } :: BodyInfo
 
 -- Reads the measurements procedural animation and balance need from the rig's joints at rest.
@@ -205,6 +207,8 @@ function Rig.Measure(character: Model, _humanoid: Humanoid?): BodyInfo
 		shin = d.shin,
 		ankleDrop = d.ankleDrop,
 		standHeight = d.standHeight,
+		head = d.head,
+		headSize = d.headSize,
 	}
 	local lower = character:FindFirstChild("LowerTorso")
 	local rootJ = childMotor(character, "LowerTorso", "Root")
@@ -247,6 +251,13 @@ function Rig.Measure(character: Model, _humanoid: Humanoid?): BodyInfo
 				info.l2 = math.max(0.2, (Body.FistOffset(forearm).Position - el.C1.Position).Magnitude)
 			end
 		end
+	end
+	-- the head (held fists keep clear of it)
+	local neck = childMotor(character, "Head", "Neck")
+	local head = character:FindFirstChild("Head")
+	if neck and head and head:IsA("BasePart") then
+		info.head = (upperCf * neck.C0 * neck.C1:Inverse()).Position
+		info.headSize = head.Size
 	end
 	return info
 end

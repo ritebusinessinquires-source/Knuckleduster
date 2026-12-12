@@ -145,7 +145,8 @@ do
 			local u, f = upper.Unit, fore.Unit
 			local fold = f - u * f:Dot(u)
 			local point = -fold.Unit
-			if fold.Magnitude < 0.1 or point.X * out < 0.6 then
+			-- (0.5: on the way out to the side the elbow also points back a little)
+			if fold.Magnitude < 0.1 or point.X * out < 0.5 then
 				print("elbow not out", hand, o.X, o.Y, tostring(point))
 				failures += 1
 			end
@@ -214,6 +215,57 @@ do
 	failures += swingBad
 	if swingBad == 0 then
 		print("elbow swing ok")
+	end
+	-- full sweep to the fist's own side: the arm straight out to the side (shoulder height), and
+	-- it opens out steadily on the way there; never much above the head; never into the face
+	local reachAll = body.l1 + body.l2
+	local head, hs = body.head, body.headSize
+	local top = head.Y + hs.Y / 2 + Config.HandMaxHeight
+	local reachBad = 0
+	for _, hand in { "Left", "Right" } do
+		local out = if hand == "Left" then -1 else 1
+		local s0 = body.shoulders[hand]
+		for _, u in { 1, 1.3 } do
+			local target = FighterPoser.HandTarget(body, hand, offset(u * out, 0), false)
+			local rel = target - s0
+			local _, el = FighterPoser.ReachPoint(body, hand, target)
+			if rel.X * out < reachAll * 0.95 or math.abs(rel.Y) > reachAll * 0.05 or el.X > 8 then
+				print("full sweep out should straighten the arm out to the side", hand, u, tostring(rel), el.X)
+				reachBad += 1
+			end
+		end
+		local last = -math.huge
+		for i = 0, 10 do
+			local rel = FighterPoser.HandTarget(body, hand, offset(i / 10 * out, 0), false) - s0
+			if rel.X * out < last - 1e-6 then
+				print("sweeping out should open the arm steadily", hand, i / 10)
+				reachBad += 1
+			end
+			last = rel.X * out
+		end
+		for _, thrust in { false, true } do
+			for ix = -13, 13 do
+				for iy = -13, 13 do
+					local o = offset(ix / 10, iy / 10)
+					local p = FighterPoser.HandTarget(body, hand, o, thrust)
+					if p.Y > top + 1e-6 then
+						print("fist above the head", hand, o.X, o.Y, thrust, p.Y, top)
+						reachBad += 1
+					end
+					local inside = math.abs(p.X - head.X) < hs.X / 2 + 0.5
+						and math.abs(p.Y - head.Y) < hs.Y / 2 + 0.5
+						and math.abs(p.Z - head.Z) < hs.Z / 2 + 0.5
+					if inside then
+						print("fist inside its own head", hand, o.X, o.Y, thrust, tostring(p))
+						reachBad += 1
+					end
+				end
+			end
+		end
+	end
+	failures += reachBad
+	if reachBad == 0 then
+		print("held fist reach ok")
 	end
 	-- neutral fists sit in front of the chin, inside the shoulders
 	local n = FighterPoser.HandTarget(body, "Right", offset(0, 0), false)
