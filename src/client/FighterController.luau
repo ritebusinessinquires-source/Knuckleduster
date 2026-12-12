@@ -71,8 +71,9 @@ local airborne = false -- jumped and not yet landed (Balance "air" mode)
 local testMove: Move? = nil
 local nextMaintain = 0
 -- Mouse-held hands (Half Sword-style position control): hold a button to raise that fist, then
--- the mouse moves it. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3).
-type HeldHand = { pressed: number, offset: Vector2 }
+-- the mouse moves it. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3);
+-- `swing` is how fast it is moving (offsets/s, smoothed), which turns the elbow.
+type HeldHand = { pressed: number, offset: Vector2, last: Vector2, swing: Vector2 }
 local handsHeld: { [string]: HeldHand } = {}
 local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
@@ -311,7 +312,8 @@ function FighterController.SetHand(hand: string, on: boolean)
 			return
 		end
 		local other = handsHeld[otherHand(hand)]
-		handsHeld[hand] = { pressed = t, offset = if other then other.offset else Vector2.zero }
+		local start = if other then other.offset else Vector2.zero
+		handsHeld[hand] = { pressed = t, offset = start, last = start, swing = Vector2.zero }
 		table.clear(handHits[hand])
 		HandRemote:FireServer(hand, true, FighterPoser.HandTarget(poser.body, hand, handsHeld[hand].offset, thrustHeld))
 		if t - (lastClick[hand] or -1) < Config.DoubleClickTime then
@@ -772,8 +774,9 @@ local function step(dt: number)
 	end
 	local grabbed = attr("Grabbed") == true
 	if next(handsHeld) and not grabbed then
-		-- each held fist goes where the mouse put it (root space; the torso stays square)
-		local hands = {}
+		-- each held fist goes where the mouse put it (root space; the torso stays square), and
+		-- the elbow turns with the way the mouse is moving it
+		local hands, swings = {}, {}
 		local send = t >= nextHandSend
 		if send then
 			nextHandSend = t + 1 / 12
@@ -781,13 +784,28 @@ local function step(dt: number)
 		for hand, held in handsHeld do
 			local point = FighterPoser.HandTarget(poser.body, hand, held.offset, thrustHeld)
 			hands[hand] = point
+			-- the mouse's motion, smoothed: quick to pick up a swing, slower to let it go
+			local v = (held.offset - held.last) / math.max(dt, 1 / 240)
+			held.last = held.offset
+			local tau = if v.Magnitude > held.swing.Magnitude then 0.05 else 0.25
+			held.swing = held.swing:Lerp(v, 1 - math.exp(-dt / tau))
+			local sw = held.swing / math.max(0.1, Config.ElbowSwingSpeed)
+			if sw.Magnitude > 1 then
+				sw = sw.Unit
+			end
+			if thrustHeld then
+				sw = Vector2.new(sw.X, 0) -- (Alt: up/down drives the fist out, not up)
+			end
+			swings[hand] = sw
 			if send then
-				HandRemote:FireServer(hand, true, point) -- so the server and other players see the arm
+				HandRemote:FireServer(hand, true, point, sw) -- so the server and other players see the arm
 			end
 		end
 		poser.hands = hands
+		poser.handSwing = swings
 	else
 		poser.hands = nil
+		poser.handSwing = nil
 	end
 	-- turning is weighted: the body follows the camera at a limited rate (slower while guarding
 	-- or swinging) and the head and chest lead the hips. While a fist is held the swing must come

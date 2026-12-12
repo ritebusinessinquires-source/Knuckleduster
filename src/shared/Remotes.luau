@@ -26,7 +26,7 @@ local EVENTS = {
 	"VoteMap", -- C->S map name
 	"Notify", -- S->C text
 	"Training", -- C->S boolean (enter / leave training)
-	"Hand", -- C->S hand ("Left"/"Right"), held boolean, fist target (root space)
+	"Hand", -- C->S hand ("Left"/"Right"), held boolean, fist target (root space), swing (mouse motion, turns the elbow)
 	"Stand", -- C->S downed player holding a direction (true) or letting go (false): get up
 	"Run", -- C->S boolean (Shift held)
 	"GiveUp", -- C->S collapse on purpose (K): a knockdown, credited to whoever hit you last

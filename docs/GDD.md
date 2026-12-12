@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 12, 2026 · v2.4 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 12, 2026 · v2.5 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -122,6 +122,7 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 
 **Hand control (Half Sword style).** Holding a mouse button raises that fist into a guard in front of the shoulder, and from then on the mouse moves the fist. This is position control: the mouse's travel since the press is where the fist goes (about 220 px for a full sweep), and the camera stays still.
 - **Swings:** sweep across for a hook, up for an uppercut, a big arc for a haymaker. Dragging past arm's length straightens the arm (over-extends).
+- **The elbow follows the swing.** Where the fist is sets the arm; how the mouse is moving it turns the elbow, which swings away from the motion: up and out behind a downward swing (an overhand) or a hook across the body, down under an uppercut. A brisk swing (about 900 px/s, `Config.ElbowSwingSpeed` 4 fist offsets/s) turns it all the way (`Config.ElbowSwing` 1.2); a slow drag barely does. The turn picks up within about 0.05 s and settles back to the elbow-out rest over about 0.25 s once the mouse stops. It goes only as far as the shoulder's range allows (less when the fist is far across the body), never costs the fist its target, and never turns the elbow inward (an outward backhand just lowers it). With Alt (straight punch) only the sideways motion counts. The server gets the swing with the fist target, so a body it simulates shows the same elbow.
 - **Alt:** up/down instead pushes the fist straight out and back, for a controlled jab.
 - **Both buttons:** a high guard. Both fists move together and can't hit.
 - **The hook trick:** hold both, release the punching hand, press it again and swing.
@@ -311,7 +312,7 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 
 Admins get an **Admin [F2]** button (top bar and bottom right). The menu's top row takes you to the **admin room** and back, and resets its dummies. The admin room is an empty 90-stud room away from the maps, with a 5-stud floor grid for judging throws and four training dummies (`MapBuilder.Admin`; dummies walk back to their pads and reappear if thrown more than 30 studs). While you are in it, a **hit log** on the left lists your last 8 hits: the part, the punch speed, the damage and the knockback. Like the gym, the room is out of rounds, rewards and arena bots, and you respawn there.
 
-Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 64 physics values. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (damage per stud/s of punch speed, the damage cap, held-hand damage, the slowest hits that count, the knockout hit and time, hit reactions, knockback), punches (hip turn, chest twist, lean, wind-up coil, step), jump flips (jump speed, spin speed, knee bend, spin torque and responsiveness, landing grace and cushion), ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
+Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 66 physics values. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (damage per stud/s of punch speed, the damage cap, held-hand damage, the slowest hits that count, the knockout hit and time, hit reactions, knockback), punches (hip turn, chest twist, lean, wind-up coil, step), jump flips (jump speed, spin speed, knee bend, spin torque and responsiveness, landing grace and cushion), ragdoll looseness and friction, balance, stepping, movement, mouse-hand sensitivity, how far the elbow follows the swing, and gravity. A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
 
 ### Project layout
 
@@ -364,6 +365,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Admin test room (empty room, four dummies, hit log with punch speed, damage and knockback); damage and knockback from punch speed relative to the struck part | Implemented (build 20) |
 | Elbow-out held fists; knockouts from big hits that floor you, with a screen vignette; hips, chest, lean and a step behind every punch | Implemented (build 21), not yet playtested in Roblox |
 | Space jump flip (default pose, knees bent, WASD spins the body in the air, land on your feet or fall); dodge moved to V | Implemented (build 22), not yet playtested in Roblox |
+| Held fists: the elbow turns with the way the mouse swings the fist | Implemented (build 23), not yet playtested in Roblox |
 | Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
 | Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |

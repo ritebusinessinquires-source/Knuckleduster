@@ -110,6 +110,8 @@ knob("Jump", "Balance.LandLift", "Landing cushion (x gravity)", 1, 12, 0.1)
 -- Hands
 knob("Hands", "HandSensitivity", "Mouse hand sensitivity", 0.0005, 0.015, 0.0001)
 knob("Hands", "HandRange", "Hand reach", 0.5, 2, 0.05)
+knob("Hands", "ElbowSwing", "Elbow follows the mouse swing", 0, 3, 0.05)
+knob("Hands", "ElbowSwingSpeed", "Mouse speed for the full elbow turn", 0.5, 15, 0.1)
 -- World
 knob("World", "Gravity", "Gravity", 20, 400, 1)
 

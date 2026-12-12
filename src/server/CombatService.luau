@@ -36,7 +36,7 @@ type Move = Types.Move
 local CombatService = {}
 
 -- A mouse-held hand: where it aims (UpperTorso space) and per-victim hit cooldowns.
-export type Hold = { aim: Vector3, hits: { [Model]: number } } -- aim = fist target, root space
+export type Hold = { aim: Vector3, swing: Vector2?, hits: { [Model]: number } } -- aim = fist target, root space; swing = mouse motion (-1..1)
 
 export type MoveInfo = { name: string, code: string?, presetId: string?, author: number }
 
@@ -1215,11 +1215,17 @@ posePlayers = function(dt: number)
 			state.move = nil
 		end
 		local hands: { [string]: Vector3 }? = nil
+		local swings: { [string]: Vector2 }? = nil
 		for hand, hold in f.holds do
 			hands = hands or {}
 			;(hands :: any)[hand] = hold.aim
+			if hold.swing then
+				swings = swings or {}
+				;(swings :: any)[hand] = hold.swing
+			end
 		end
 		state.hands = hands
+		state.handSwing = swings
 		local pose, strength = FighterPoser.Compute(state, dt)
 		local awake = Balance.Strength(f.consciousness)
 		local balanced = 1
@@ -1294,8 +1300,9 @@ function CombatService.Start()
 		end
 	end)
 
-	-- hand, held, aim (unit vector in HumanoidRootPart space; sent ~12x a second while held)
-	Remotes.Event("Hand").OnServerEvent:Connect(function(player, hand, on, aim)
+	-- hand, held, aim (fist target in HumanoidRootPart space; sent ~12x a second while held),
+	-- swing (how the mouse is moving the fist, -1..1 each way: turns the elbow)
+	Remotes.Event("Hand").OnServerEvent:Connect(function(player, hand, on, aim, swing)
 		if (hand ~= "Left" and hand ~= "Right") or type(on) ~= "boolean" or not RateLimiter.Allow(player, "Hand", 40, 40) then
 			return
 		end
@@ -1310,11 +1317,16 @@ function CombatService.Start()
 			if typeof(aim) == "Vector3" and aim.X == aim.X and aim.Y == aim.Y and aim.Z == aim.Z and aim.Magnitude < 5 then
 				point = aim
 			end
+			local sw: Vector2? = nil
+			if typeof(swing) == "Vector2" and swing.X == swing.X and swing.Y == swing.Y then
+				sw = if swing.Magnitude > 1 then swing.Unit else swing
+			end
 			local hold = f.holds[hand]
 			if hold then
 				hold.aim = point
+				hold.swing = sw
 			else
-				f.holds[hand] = { aim = point, hits = {} }
+				f.holds[hand] = { aim = point, swing = sw, hits = {} }
 			end
 			f.model:SetAttribute(attrName, point)
 		else

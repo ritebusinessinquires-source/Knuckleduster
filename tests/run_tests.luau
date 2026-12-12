@@ -151,6 +151,70 @@ do
 			end
 		end
 	end
+	-- the elbow follows the mouse's swing: up behind an overhand (mouse down), down under an
+	-- uppercut (mouse up), out for a hook across the body, never clearly inward; the fist still
+	-- lands where the mouse put it (as far as the joint allows)
+	local function elbowDir(hand, target, swing)
+		local sh, el = FighterPoser.ReachPoint(body, hand, target, swing)
+		sh, el = JointLimits.Clamp(hand .. "Shoulder", sh), JointLimits.Clamp(hand .. "Elbow", el)
+		local upper = rot(Vector3.new(0, -body.l1, 0), sh)
+		local fore = rot(rot(Vector3.new(0, -body.l2, 0), el), sh)
+		local u, f = upper.Unit, fore.Unit
+		local fold = f - u * f:Dot(u)
+		local s0 = body.shoulders[hand]
+		return -fold.Unit, (s0 + upper + fore - target).Magnitude
+	end
+	local function v2(x, y)
+		return { X = x, Y = y, Magnitude = math.sqrt(x * x + y * y) }
+	end
+	local swingBad = 0
+	for _, hand in { "Left", "Right" } do
+		local out = if hand == "Left" then -1 else 1
+		for _, o in { offset(0, 0), offset(0.3 * out, 0.2), offset(-0.3 * out, 0), offset(0, 0.3) } do
+			local target = FighterPoser.HandTarget(body, hand, o, false)
+			local base = elbowDir(hand, target, nil)
+			local still = elbowDir(hand, target, v2(0, 0))
+			local over = elbowDir(hand, target, v2(0, -1)) -- mouse down: overhand
+			local upper = elbowDir(hand, target, v2(0, 1)) -- mouse up: uppercut
+			local hook = elbowDir(hand, target, v2(-out, 0)) -- across the body
+			if (still - base).Magnitude > 1e-6 then
+				print("elbow moves with no swing", hand)
+				swingBad += 1
+			end
+			if over.Y < base.Y + 0.2 then
+				print("overhand should raise the elbow", hand, o.X, o.Y, base.Y, over.Y)
+				swingBad += 1
+			end
+			if upper.Y > base.Y - 0.2 then
+				print("uppercut should drop the elbow", hand, o.X, o.Y, base.Y, upper.Y)
+				swingBad += 1
+			end
+			if hook.X * out < base.X * out - 0.02 or hook.Y < base.Y - 0.02 then
+				print("hook should keep the elbow out and up", hand, o.X, o.Y, tostring(base), tostring(hook))
+				swingBad += 1
+			end
+		end
+		-- every swing direction: the fist lands on target and the elbow never points inward
+		for _, o in { offset(0, 0), offset(0.5, 0.3), offset(-0.5, -0.3), offset(0.2, -0.6) } do
+			local target = FighterPoser.HandTarget(body, hand, o, false)
+			local _, baseMiss = elbowDir(hand, target, nil) -- (some far-across targets are past the joint's range)
+			for a = 0, 330, 30 do
+				local sw = v2(math.cos(math.rad(a)), math.sin(math.rad(a)))
+				local dir, miss = elbowDir(hand, target, sw)
+				if miss > math.max(0.05, baseMiss + 0.02) then
+					print("swing IK miss", hand, o.X, o.Y, a, miss)
+					swingBad += 1
+				elseif dir.X * out < -0.2 then -- (down is fine; a hair inside, far across the body)
+					print("elbow turned inward", hand, o.X, o.Y, a, tostring(dir))
+					swingBad += 1
+				end
+			end
+		end
+	end
+	failures += swingBad
+	if swingBad == 0 then
+		print("elbow swing ok")
+	end
 	-- neutral fists sit in front of the chin, inside the shoulders
 	local n = FighterPoser.HandTarget(body, "Right", offset(0, 0), false)
 	local reach = body.l1 + body.l2

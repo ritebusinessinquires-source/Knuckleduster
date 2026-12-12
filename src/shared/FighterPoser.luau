@@ -29,6 +29,7 @@ export type State = {
 	phase: number, -- walk phase accumulator (radians)
 	breath: number, -- idle phase (radians)
 	hands: { [string]: Vector3 }?, -- held hands: "Left"/"Right" -> fist target in root space
+	handSwing: { [string]: Vector2 }?, -- how each held fist is being swung (the mouse's motion, -1..1)
 	downed: boolean,
 	limp: boolean, -- ragdolled: don't pose
 	getUp: number?, -- 0..1 through the get-up, nil when not getting up
@@ -265,6 +266,9 @@ local ELBOW_POLES = { -- tried in order: elbow out, then lower and lower
 	Vector3.new(0.35, -1, 0.15),
 }
 
+local SWING_STEPS: { number } = { 1, 0.75, 0.5, 0.25, 0 }
+local NO_SWING: { number } = { 0 }
+
 local function wrap(deg: number): number
 	return (deg + 180) % 360 - 180
 end
@@ -304,19 +308,45 @@ local function solveArm(s: Vector3, p: Vector3, l1: number, l2: number, poleDir:
 	return sh, bend, math.min(oa, ob)
 end
 
-function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3): (Vector3, Vector3)
+-- `swing` (optional) is how the fist is being swung: the mouse's recent motion, X right and Y up,
+-- each -1..1. The elbow turns away from the way the fist is going, as Config.ElbowSwing says:
+-- up and out behind a downward swing (an overhand) or a hook across the body, down under an
+-- uppercut. It never turns in past straight down (the arm always bends inward).
+function FighterPoser.ElbowBias(hand: string, swing: Vector2?): Vector3
+	local k = Config.ElbowSwing
+	if not swing or k <= 0 or swing.X ~= swing.X or swing.Y ~= swing.Y then
+		return Vector3.zero
+	end
+	-- (solved as a right arm: mirror the left hand's sideways motion)
+	local sx = if hand == "Left" then -swing.X else swing.X
+	return Vector3.new(-sx, -swing.Y, 0) * k
+end
+
+function FighterPoser.ReachPoint(body: BodyInfo, hand: string, point: Vector3, swing: Vector2?): (Vector3, Vector3)
 	local mirror = hand == "Left"
 	local shoulder = body.shoulders[hand] or FighterPoser.DefaultBody.shoulders[hand]
 	local s = if mirror then Vector3.new(-shoulder.X, shoulder.Y, shoulder.Z) else shoulder
 	local p = if mirror then Vector3.new(-point.X, point.Y, point.Z) else point
+	-- the elbow turns with the swing as far as the joint allows: the full turn first, then less
+	-- and less, down to none (the first elbow that fits the joint wins, so a swing never costs
+	-- the fist its target)
+	local bias = FighterPoser.ElbowBias(hand, swing)
+	local steps: { number } = if bias.Magnitude > 1e-3 then SWING_STEPS else NO_SWING
 	local best, bestBend, bestOver = Vector3.zero, 0, math.huge
-	for _, poleDir in ELBOW_POLES do
-		local sh, bend, over = solveArm(s, p, body.l1, body.l2, poleDir)
-		if over < bestOver then
-			best, bestBend, bestOver = sh, bend, over
+	for _, k in steps do
+		for _, base in ELBOW_POLES do
+			local d = base + bias * k
+			-- (it never turns in: at least half the plain elbow's outward lean stays)
+			local sh, bend, over = solveArm(s, p, body.l1, body.l2, Vector3.new(math.max(d.X, base.X * 0.5), d.Y, d.Z))
+			if over < bestOver then
+				best, bestBend, bestOver = sh, bend, over
+			end
+			if over < 1 then
+				break -- fits the joint: the highest (most outward) elbow that does
+			end
 		end
-		if over < 1 then
-			break -- fits the joint: the highest (most outward) elbow that does
+		if bestOver < 1 then
+			break
 		end
 	end
 	local sh = best
@@ -461,8 +491,9 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 
 	-- held hands reach for their targets (mouse-controlled on PC)
 	if state.hands then
+		local swings = state.handSwing
 		for hand, point in state.hands do
-			local sh, el = FighterPoser.ReachPoint(state.body, hand, point)
+			local sh, el = FighterPoser.ReachPoint(state.body, hand, point, swings and swings[hand])
 			pose[`{hand}Shoulder`] = sh
 			pose[`{hand}Elbow`] = el
 		end
