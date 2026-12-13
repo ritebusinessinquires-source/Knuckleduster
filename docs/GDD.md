@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 13, 2026 · v2.14 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 13, 2026 · v2.15 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -276,13 +276,13 @@ Progress unlocks breadth (styles, moves, cosmetics), never raw power: spins only
 
 | Item | Type | Notes |
 |---|---|---|
-| Move spins (1, 5, 12) | Developer products | Unlock moves only (all of them can be won from fight points); granted once per receipt, saved before Roblox is told |
+| Move spins: 1 (25 Robux), 5 (99), 12 (199) | Developer products 3744944315, 3744944337, 3744944360 | Unlock moves only (all of them can be won from fight points); granted once per receipt, saved before Roblox is told |
 | Cosmetics: hand wraps, auras, hit effects | Cash now; developer products later | Purely visual |
 | Taunts (Bow free, Flex, Shrug) | Cash now; developer product later | Purely visual, press T |
-| VIP | Game pass | Chat badge, private server discount (the gold name tag went with the overhead tags in build 37) |
+| VIP (149 Robux) | Game pass 2121365414 | A gold [VIP] tag on your chat messages, nothing else (the gold name tag went with the overhead tags in build 37) |
 | Private servers | Roblox private servers | For friend groups and creators |
 
-Game pass IDs live in `Config.GamePasses` and the spin product IDs in `Config.SpinProducts`; the shop shows "Coming soon" until they are set. **No pay-to-win:** nothing sold changes damage, balance or stamina.
+Game pass IDs live in `Config.GamePasses` and the spin product IDs in `Config.SpinProducts` (all four made through Open Cloud in build 44, with icons, on sale); the shop shows each price, and "Coming soon" for an id of 0. Prices are changed on the Creator Dashboard (then update `robux` / `Config.GamePassPrices`, which are only what the shop shows). **No pay-to-win:** nothing sold changes damage, balance or stamina.
 
 ## Technical architecture and anti-exploit
 
@@ -337,7 +337,7 @@ Build the feel first: each phase ends with a playtest gate.
 2. **One move, one hit.** Moves from data; contact detection; damage; knockdown and get-up. *Gate: landing a punch feels satisfying.* — built
 3. **Styles and netcode.** Brawler and Boxer; server hit validation; 8-player test. *Gate: fights feel fair at ~150 ms ping.* — built, needs the 8-player test
 4. **Move editor v1.** Pose, timeline, preview, save to DataStore, validation, equip to slots. *Gate: a new tester builds a working move in under 5 minutes.* — built
-5. **Soft launch.** Arena FFA, training, Kicker and Grappler, progression, cosmetics shop, Move spins and builds. *Gate: retention and session length worth scaling.* — built; needs game pass and developer product IDs, icon/thumbnails, audio
+5. **Soft launch.** Arena FFA, training, Kicker and Grappler, progression, cosmetics shop, Move spins and builds. *Gate: retention and session length worth scaling.* — built; needs icon/thumbnails, audio
 6. **Live updates.** Duels, team modes, new maps and styles, a fuller community board.
 
 ## Launch KPIs
@@ -395,6 +395,6 @@ Build the feel first: each phase ends with a playtest gate.
 | Continuous play (no round banner, scores or winners) with a 20 s map vote every 5 minutes; the move editor, share codes, community board and dodge removed; 50 preset moves won from Move spins (rarities, reel, animated preview, equip 4 on R T C X) including slide tackles and sweeps that trip, charges, leaping and spinning strikes; points per life with popups (+20 knock out, +30 kill, +50 headshot; every 60 is a spin); spin developer products; build rolls with trade-off stats; no particles on punches and impacts, only on wall and floor slams (and falls, and splinters) | Implemented (build 43), not yet playtested in Roblox |
 | Arena FFA, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |
-| Game passes, spin developer products | Code ready; IDs pending in `Config.GamePasses` and `Config.SpinProducts` |
+| VIP game pass, three Move spin developer products (made through Open Cloud, on sale, ids in `Config`) | Implemented (build 44); purchases not yet tested |
 | Duel, Team Brawl, King of the Ring | Roadmap |
 | Audio, thumbnails, icon | To do |

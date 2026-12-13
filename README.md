@@ -56,8 +56,8 @@ curl -X POST "https://apis.roblox.com/universes/v1/10784154856/places/1159028398
 
 ## Before launch
 
-- Create the game passes and the Move spin developer products (1, 5 and 12 spins) on the Creator
-  Dashboard and put their IDs in `src/shared/Config.luau` (`GamePasses`, `SpinProducts`).
+- The VIP game pass and the Move spin developer products (1, 5 and 12 spins) exist and are on sale;
+  their IDs are in `src/shared/Config.luau` (`GamePasses`, `SpinProducts`). Test a purchase.
 - Turn `Config.TuningForEveryone` off.
 - Enable API access to DataStores is automatic for published games; in Studio turn on
   *Game Settings → Security → Enable Studio Access to API Services* to test saving.

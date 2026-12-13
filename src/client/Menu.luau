@@ -276,7 +276,8 @@ renderers.Shop = function(frame)
 	section(`Move spins (you have {p.spins or 0})`)
 	for _, product in Config.SpinProducts do
 		local id = product.id
-		row(product.name, `{product.spins} spin{if product.spins == 1 then "" else "s"} for Menu > Moves`, if id == 0 then "Coming soon" else "Buy", id ~= 0, function()
+		local label = if id == 0 then "Coming soon" elseif product.robux then `{product.robux} Robux` else "Buy"
+		row(product.name, `{product.spins} spin{if product.spins == 1 then "" else "s"} for Menu > Moves`, label, id ~= 0, function()
 			if id ~= 0 then
 				MarketplaceService:PromptProductPurchase(player, id)
 			end
@@ -288,13 +289,15 @@ renderers.Shop = function(frame)
 	local function pass(name: string, title: string, desc: string)
 		local id = ids[name] or 0
 		local owned = p.passes and p.passes[name]
-		row(title, desc, if owned then "Owned" elseif id == 0 then "Coming soon" else "Buy", id ~= 0 and not owned, function()
+		local price = Config.GamePassPrices[name]
+		local label = if owned then "Owned" elseif id == 0 then "Coming soon" elseif price then `{price} Robux` else "Buy"
+		row(title, desc, label, id ~= 0 and not owned, function()
 			if id ~= 0 and not owned then
 				MarketplaceService:PromptGamePassPurchase(player, id)
 			end
 		end)
 	end
-	pass("VIP", "VIP", "Chat badge, private server discount")
+	pass("VIP", "VIP", "A gold [VIP] tag on your chat messages (cosmetic)")
 	UI.label("Spins only unlock moves (every move can also be won from fight points). Nothing for sale changes damage, balance or stamina.", { TextSize = 12, TextColor3 = T.Sub, LayoutOrder = 999, Parent = list })
 end
 

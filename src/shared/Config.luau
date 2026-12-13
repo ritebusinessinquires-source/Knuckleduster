@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 43 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 44 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -416,15 +416,20 @@ Config.BuildEffects = {
 	Daze = 0.05, -- ...and 5% less consciousness lost per hit
 }
 
--- Monetization: set these once the passes/products exist on the Creator Dashboard.
+-- Monetization: the ids of the passes / products on the Creator Dashboard (0 = not made yet: the
+-- shop shows "Coming soon"). `robux` is only what the shop shows; the price itself is set on
+-- the Dashboard (made through Open Cloud in build 44).
 Config.GamePasses = {
-	VIP = 0,
+	VIP = 2121365414, -- 149 Robux: gold [VIP] chat tag
 }
--- Developer products that sell Move spins (0 = not created yet: the shop shows "Coming soon").
+Config.GamePassPrices = {
+	VIP = 149,
+}
+-- Developer products that sell Move spins.
 Config.SpinProducts = {
-	{ id = 0, spins = 1, name = "1 Move spin" },
-	{ id = 0, spins = 5, name = "5 Move spins" },
-	{ id = 0, spins = 12, name = "12 Move spins" },
+	{ id = 3744944315, spins = 1, name = "1 Move spin", robux = 25 },
+	{ id = 3744944337, spins = 5, name = "5 Move spins", robux = 99 },
+	{ id = 3744944360, spins = 12, name = "12 Move spins", robux = 199 },
 }
 
 -- Levels: xp needed to go from level n to n+1
