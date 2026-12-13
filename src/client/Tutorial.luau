@@ -2,7 +2,7 @@
 -- The tutorial: a card at the left of the screen walks a new player through
 --   1. their Moves: spinning for starter moves (the server makes sure there are spins for it)
 --      and putting one on a key (equipping is free),
---   2. the basics on a training dummy: a held fist swung with the mouse, both fists locked on,
+--   2. the basics on a training dummy: a held fist swung with the mouse, locking on,
 --      a jab, a kick, their new move, a grab,
 --   3. an advanced move: run, jump and kick in the air to fly at the dummy leg first.
 -- It plays in its own ring (MapBuilder's tutorial ring: dummies, no hazards); the server moves
@@ -142,7 +142,7 @@ local STEPS: { Step } = {
 	},
 	{
 		title = "Lock on",
-		text = "Hold BOTH mouse buttons while facing the dummy: a red dot marks who you're locked onto, and you keep facing them until you let go.",
+		text = "Hold a mouse button while facing the dummy: a red dot marks who you're locked onto, and you keep facing them until you let go.",
 		done = function()
 			return seen.locked
 		end,

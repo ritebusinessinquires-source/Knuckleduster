@@ -3,7 +3,7 @@
 -- it, and the fighter turns toward where it looks at a limited rate (FighterController). While
 -- a fist is held the mouse moves the fist instead (MouseSink), so the camera stays put.
 -- Lock-on pulls the camera (and so the body) toward an opponent, marked with a dot at the middle
--- of their body: hold both mouse buttons to lock onto whoever you face until you let go, or
+-- of their body: hold either mouse button to lock onto whoever you face until you let go, or
 -- press L to toggle it.
 
 local CollectionService = game:GetService("CollectionService")
@@ -43,7 +43,7 @@ local LOCK_KEEP_RANGE = 45
 local LOCK_PULL = 240 -- degrees/s at most
 local lockTarget: Model? = nil
 local lockMarker: BillboardGui? = nil
-local held = false -- the lock lasts while both mouse buttons are held (else it's L's toggle)
+local held = false -- the lock lasts while a mouse button is held (else it's L's toggle)
 
 local function rootOf(m: Model?): BasePart?
 	local r = m and m:FindFirstChild("HumanoidRootPart")
@@ -145,8 +145,8 @@ function CameraController.ToggleLock(): boolean
 	return best ~= nil
 end
 
--- Both mouse buttons held (true) / one let go (false): lock onto the fighter you're facing for
--- as long as both are down. A lock L already made stays.
+-- A mouse button held (true) / both let go (false): lock onto the fighter you're facing for as
+-- long as one is down. A lock L already made stays.
 function CameraController.HoldLock(on: boolean)
 	if on then
 		if lockTarget then

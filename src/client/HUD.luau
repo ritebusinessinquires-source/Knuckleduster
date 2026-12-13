@@ -387,10 +387,10 @@ function HUD.Start()
 		UI.list(Enum.FillDirection.Vertical, 2),
 	})
 	local PC_HELP = {
-		"Hold LMB / RMB — move left / right fist (it starts where it is)",
+		"Hold LMB / RMB — move left / right fist (it starts where it is), locked onto whoever you face",
 		"Move the mouse — swing the held fist",
 		"Double-click LMB / RMB — jab",
-		"LMB + RMB — both fists together, locked onto whoever you face (block: arms in front of your head)",
+		"LMB + RMB — both fists together (block: arms in front of your head)",
 		"Alt + mouse — straight punch",
 		"R T C X — your moves (spin for them in Moves) · Z kick",
 		"Q / E — grab with left / right hand (again: let go)",

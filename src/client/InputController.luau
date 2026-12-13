@@ -7,7 +7,7 @@
 -- hand reaches out for a moment and grabs what it touches (E: the right; both = a two-handed grip
 -- that can lift); press again to let go; held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe),
 -- Space jump (WASD flips you in the air; Z, a click or the hotbar attacks up there: jump kicks),
--- Shift run, hold Ctrl crouch, hold both mouse buttons to lock onto whoever you face (L toggles
+-- Shift run, hold Ctrl crouch, hold either mouse button to lock onto whoever you face (L toggles
 -- lock-on), middle mouse frees the cursor (press again to take it back), B taunt, M menu, H
 -- controls panel, K collapse,
 -- G respawn when knocked out or dead. Knocked down: hold any direction to push up and rise (let
@@ -74,15 +74,28 @@ local function toggleCursor()
 	end
 end
 
--- both mouse buttons down = lock onto the fighter you face until one is let go
+-- Either mouse button held = lock onto the fighter you face until both are let go. It waits a
+-- moment (LOCK_HOLD) so a click or a double-click jab doesn't flick the lock on and off, and
+-- keeps looking while the button stays down: someone stepping in front of you gets locked onto.
+local LOCK_HOLD = 0.2
 local mouseHeld = { Left = false, Right = false }
+local holdToken = 0
 local function setMouseHeld(hand: string, on: boolean)
-	local both = mouseHeld.Left and mouseHeld.Right
+	local any = mouseHeld.Left or mouseHeld.Right
 	mouseHeld[hand] = on
-	local now = mouseHeld.Left and mouseHeld.Right
-	if now and not both then
-		CameraController.HoldLock(true)
-	elseif both and not now then
+	local now = mouseHeld.Left or mouseHeld.Right
+	if now and not any then
+		holdToken += 1
+		local token = holdToken
+		task.spawn(function()
+			task.wait(LOCK_HOLD)
+			while token == holdToken and not CameraController.LockTarget() do
+				CameraController.HoldLock(true)
+				task.wait(0.15)
+			end
+		end)
+	elseif any and not now then
+		holdToken += 1
 		CameraController.HoldLock(false)
 	end
 end
