@@ -537,7 +537,8 @@ function BotService.ResetDummies(spots: { CFrame })
 	keepTraining()
 end
 
--- dummySpots: the gym's and the admin room's dummies; sparSpot: the gym's sparring bot
+-- dummySpots: the gym's, the admin room's and the tutorial ring's dummies; sparSpot: the gym's
+-- sparring bot
 function BotService.Start(dummySpots: { CFrame }, sparSpot: CFrame)
 	folder = Instance.new("Folder")
 	folder.Name = "Bots"

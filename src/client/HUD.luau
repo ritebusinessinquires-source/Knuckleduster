@@ -515,7 +515,8 @@ function HUD.Start()
 	end)
 	RunService.Heartbeat:Connect(function()
 		if player:GetAttribute("InTraining") == true then
-			mapText.Text = "Training"
+			mapText.Text = if player:GetAttribute("InTutorial") == true then "Tutorial" else "Training"
+			mapText.TextColor3 = Color3.fromRGB(255, 240, 210)
 			return
 		end
 		local left = math.max(0, mapEndsAt - Workspace:GetServerTimeNow())
@@ -1006,27 +1007,28 @@ function HUD.Start()
 				HUD.Flash(0.25) -- (it was us)
 			end
 		elseif kind == "Burn" then
-			-- thrown in the fire: a sizzle and a spit of embers
+			-- in the fire (it sets you alight): a whoosh, a sizzle and a spit of embers
 			burst(pos, Color3.fromRGB(255, 140, 50), 0.7)
+			Sfx.At("SwingHeavy", pos, { volume = 1, pitch = 0.6, vary = 0.08 })
 			Sfx.At("Slide", pos, { volume = 0.7, pitch = 1.6, vary = 0.1 })
-			Sfx.At("HitLight", pos, { volume = 0.6, pitch = 0.7 })
+		elseif kind == "BurnTick" then
+			-- someone burning (server/HazardService): a crackle now and then, a hot flash if it's us
+			if math.random() < 0.5 then
+				Sfx.At("Slide", pos, { volume = 0.35, pitch = 2.2, vary = 0.15 })
+			end
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if root and root:IsA("BasePart") and (root.Position - pos).Magnitude < 3 then
+				HUD.Flash(0.12)
+			end
 		elseif kind == "Shock" then
 			burst(pos, Color3.fromRGB(150, 210, 255), 1)
 			Sfx.At("Block", pos, { volume = 1.1, pitch = 1.8 })
 			Sfx.At("HitHeavy", pos, { volume = 0.8, pitch = 1.3 })
 		elseif kind == "HazardWarn" then
-			-- a trap about to go: the grate clicks, the vent starts to hiss
-			if detail == "Vent" then
-				Sfx.At("Slide", pos, { volume = 0.6, pitch = 0.55 })
-			else
-				Sfx.At("Tick", pos, { volume = 1, pitch = 0.6 })
-			end
+			-- the steam vent about to blow: it starts to hiss
+			Sfx.At("Slide", pos, { volume = 0.6, pitch = 0.55 })
 		elseif kind == "HazardFire" then
-			if detail == "Vent" then
-				Sfx.At("SwingHeavy", pos, { volume = 1.4, pitch = 0.5 })
-			else
-				Sfx.At("Slam", pos, { volume = 0.8, pitch = 1.5 })
-			end
+			Sfx.At("SwingHeavy", pos, { volume = 1.4, pitch = 0.5 })
 		elseif kind == "Break" then
 			Sfx.At("Break", pos, { vary = 0.08 })
 			local c = if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70)

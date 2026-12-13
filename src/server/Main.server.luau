@@ -33,13 +33,24 @@ MoveService.Start()
 CombatService.Start()
 PropService.Start() -- broken props come back
 SlamService.Start() -- bodies slammed into walls and props
-HazardService.Start() -- fire, shocks, spike traps and the steam vent (MapBuilder tagged them)
+HazardService.Start() -- fire (it sets you alight), shocks and the steam vent (MapBuilder tagged them)
 ShopService.Start()
 RoundService.Start() -- sets the spawn provider before anyone spawns
+-- the tutorial plays in its own ring: in when it starts, back to the arena when it ends
+ShopService.TutorialArea = function(player: Player, inside: boolean)
+	if inside then
+		RoundService.SetArea(player, "Tutorial", true)
+	else
+		RoundService.SetArea(player, "Arena", true)
+	end
+end
 CharacterService.Start()
 local dummySpots = table.clone(MapBuilder.DummySpots)
 for _, spot in MapBuilder.AdminDummySpots do
 	table.insert(dummySpots, spot)
+end
+for _, spot in MapBuilder.TutorialDummySpots do
+	table.insert(dummySpots, spot) -- (the tutorial ring's)
 end
 BotService.Start(dummySpots, MapBuilder.BotSpot)
 ProfileService.Start() -- last: loading profiles triggers spawning

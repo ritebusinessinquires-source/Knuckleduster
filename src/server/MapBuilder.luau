@@ -1,10 +1,10 @@
 --!strict
 -- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar, the
--- Training gym and the admin test room. Each stands in its own backdrop (countryside or city
--- stretching off into the haze: nobody fights on a platform floating in the sky) and has
--- breakable props (crates, barrels, chairs, tables: server/PropService) and hazards
--- (server/HazardService): the Rooftop's open edges and steam vent, the Courtyard's fire pit and
--- spike traps, the Bar's fireplace and fuse box.
+-- Training gym, the tutorial ring and the admin test room. Each stands in its own backdrop
+-- (countryside or city stretching off into the haze: nobody fights on a platform floating in the
+-- sky). The arenas have breakable props (crates, barrels, chairs, tables: server/PropService) and
+-- hazards (server/HazardService): the Rooftop's open edges and steam vent, the Courtyard's fire
+-- pit, the Bar's fireplace and fuse box.
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
 local CollectionService = game:GetService("CollectionService")
@@ -30,6 +30,8 @@ MapBuilder.DummySpots = {} :: { CFrame }
 MapBuilder.Admin = nil :: MapInfo?
 MapBuilder.AdminDummySpots = {} :: { CFrame }
 MapBuilder.BotSpot = CFrame.new()
+MapBuilder.Tutorial = nil :: MapInfo?
+MapBuilder.TutorialDummySpots = {} :: { CFrame }
 
 local root: Folder
 
@@ -70,19 +72,22 @@ local function sign(parent: Instance, cf: CFrame, text: string, color: Color3)
 		Color = Color3.fromRGB(35, 30, 28),
 		Material = Enum.Material.WoodPlanks,
 	})
-	local gui = Instance.new("SurfaceGui")
-	gui.Face = Enum.NormalId.Front
-	gui.PixelsPerStud = 40
-	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.Parent = board
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBlack
-	label.TextScaled = true
-	label.TextColor3 = color
-	label.Text = text
-	label.Parent = gui
+	-- (lettered on both faces: it reads right from either side)
+	for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = face
+		gui.PixelsPerStud = 40
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		gui.Parent = board
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Size = UDim2.fromScale(1, 1)
+		label.Font = Enum.Font.GothamBlack
+		label.TextScaled = true
+		label.TextColor3 = color
+		label.Text = text
+		label.Parent = gui
+	end
 end
 
 local function torch(parent: Instance, pos: Vector3)
@@ -372,48 +377,6 @@ local function firePit(parent: Instance, pos: Vector3, radius: number)
 	})
 	flames(coals, radius * 2.2)
 	hazardZone(m, "Fire", CFrame.new(pos + Vector3.new(0, 2.2, 0)), Vector3.new(radius * 1.8, 4.4, radius * 1.8))
-	m.Parent = parent
-end
-
--- A floor spike trap: a grate that glows, then spikes shoot up through it.
-local function spikeTrap(parent: Instance, pos: Vector3, size: number)
-	local m = Instance.new("Model")
-	m.Name = "SpikeTrap"
-	part(m, {
-		Name = "Grate",
-		Size = Vector3.new(size, 0.16, size),
-		CFrame = CFrame.new(pos + Vector3.new(0, 0.13, 0)),
-		Color = Color3.fromRGB(70, 66, 62),
-		Material = Enum.Material.DiamondPlate,
-	})
-	part(m, { -- warning stripes round the edge
-		Name = "TrapRim",
-		Size = Vector3.new(size + 0.8, 0.12, size + 0.8),
-		CFrame = CFrame.new(pos + Vector3.new(0, 0.11, 0)),
-		Color = Color3.fromRGB(220, 180, 40),
-		Material = Enum.Material.SmoothPlastic,
-		CanCollide = false,
-	})
-	local n = 4
-	for ix = 1, n do
-		for iz = 1, n do
-			local off = Vector3.new((ix - 0.5) / n * size - size / 2, 0, (iz - 0.5) / n * size - size / 2)
-			local low = CFrame.new(pos + off + Vector3.new(0, -1.3, 0)) * CFrame.Angles(0, math.rad(45), 0)
-			local high = low + Vector3.new(0, 2.4, 0)
-			local spike = part(m, {
-				Name = "Spike",
-				Size = Vector3.new(0.35, 2.2, 0.35),
-				CFrame = low,
-				Color = Color3.fromRGB(200, 196, 186),
-				Material = Enum.Material.Metal,
-				CanCollide = false,
-				CanQuery = false,
-			})
-			spike:SetAttribute("KD_Low", low)
-			spike:SetAttribute("KD_High", high)
-		end
-	end
-	hazardZone(m, "Spikes", CFrame.new(pos + Vector3.new(0, 1.5, 0)), Vector3.new(size, 3, size))
 	m.Parent = parent
 end
 
@@ -741,11 +704,8 @@ local function buildPit(): MapInfo
 			PropService.Spot("Pit", "Chair", CFrame.lookAt(pos + o, pos))
 		end
 	end
-	-- hazards: a fire pit in the middle of the ring, spike traps either side of it
+	-- hazard: a fire pit in the middle of the ring (it sets you on fire)
 	firePit(model, center, 3.4)
-	for _, x in { -14, 14 } do
-		spikeTrap(model, center + Vector3.new(x, 0, 0), 6)
-	end
 	model.Parent = root
 	return { name = "Pit", display = "The Courtyard", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
 end
@@ -985,6 +945,78 @@ local function buildTraining(): MapInfo
 	return { name = "Training", display = "Training Gym", spawns = spawns, center = c, model = model }
 end
 
+-- Tutorial ring ---------------------------------------------------------------------------
+-- Where the tutorial plays (client/Tutorial; RoundService moves a player in and out): a boxing
+-- ring out in the fields, ropes all round, three training dummies on pads across from where you
+-- start and room for a run-up to the flying kick. No hazards and nothing to break.
+local function buildTutorial(): MapInfo
+	local c = Vector3.new(2000, 0, 2000)
+	local model = Instance.new("Model")
+	model.Name = "Tutorial"
+	local HALF = 21 -- ropes this far from the middle
+	part(model, { Name = "Floor", Size = Vector3.new(HALF * 2 + 6, 2, HALF * 2 + 6), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(46, 58, 104), Material = Enum.Material.Fabric })
+	part(model, { Name = "Canvas", Size = Vector3.new(HALF * 2, 0.06, HALF * 2), CFrame = CFrame.new(c + Vector3.new(0, 0.03, 0)), Color = Color3.fromRGB(226, 216, 192), Material = Enum.Material.Fabric, CanCollide = false })
+	part(model, {
+		Name = "CenterMark",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.05, 9, 9),
+		CFrame = CFrame.new(c + Vector3.new(0, 0.07, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(150, 40, 40),
+		Material = Enum.Material.Fabric,
+		CanCollide = false,
+	})
+	-- corner posts (red and blue corners, white neutrals) and three ropes a side
+	local corners = { Vector3.new(HALF, 0, HALF), Vector3.new(-HALF, 0, HALF), Vector3.new(-HALF, 0, -HALF), Vector3.new(HALF, 0, -HALF) }
+	local padColors = { Color3.fromRGB(200, 40, 40), Color3.fromRGB(235, 235, 235), Color3.fromRGB(40, 80, 200), Color3.fromRGB(235, 235, 235) }
+	for i, o in corners do
+		part(model, { Name = "Post", Size = Vector3.new(0.9, 5.6, 0.9), CFrame = CFrame.new(c + o + Vector3.new(0, 2.8, 0)), Color = Color3.fromRGB(196, 186, 160), Material = Enum.Material.Metal })
+		part(model, { Name = "CornerPad", Size = Vector3.new(1.3, 3.4, 1.3), CFrame = CFrame.new(c + o + Vector3.new(0, 3, 0)), Color = padColors[i], Material = Enum.Material.Fabric, CanCollide = false })
+	end
+	local ropeColors = { Color3.fromRGB(200, 40, 40), Color3.fromRGB(240, 240, 240), Color3.fromRGB(40, 80, 200) }
+	for i = 1, 4 do
+		local a, b = corners[i], corners[i % 4 + 1]
+		local mid = c + (a + b) / 2
+		local along = (b - a).Unit
+		for k, y in { 1.6, 2.9, 4.2 } do
+			part(model, {
+				Name = "Rope",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(HALF * 2, 0.3, 0.3),
+				CFrame = CFrame.fromMatrix(mid + Vector3.new(0, y, 0), along, Vector3.yAxis),
+				Color = ropeColors[k],
+				Material = Enum.Material.Fabric,
+				CanCollide = false,
+			})
+		end
+		-- (the ropes keep you in: an invisible wall just behind them)
+		local out = Vector3.new(along.Z, 0, -along.X)
+		if out:Dot(mid - c) < 0 then
+			out = -out
+		end
+		wall(model, CFrame.lookAt(mid + out * 0.8 + Vector3.new(0, 20, 0), mid + out * 2 + Vector3.new(0, 20, 0)), Vector3.new(HALF * 2 + 4, 40, 1))
+	end
+	-- the dummies' pads, across the ring from where you start
+	local spots = {}
+	for i, x in { -9, 0, 9 } do
+		local pos = c + Vector3.new(x, 0, -10)
+		part(model, { Name = "Pad", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.3, 6, 6), CFrame = CFrame.new(pos + Vector3.new(0, 0.1, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(255, 140, 60), Material = Enum.Material.SmoothPlastic, CanCollide = false })
+		spots[i] = CFrame.lookAt(pos + Vector3.new(0, 3.5, 0), pos + Vector3.new(0, 3.5, 10))
+	end
+	MapBuilder.TutorialDummySpots = spots
+	sign(model, CFrame.new(c + Vector3.new(0, 9, -HALF - 4)), "TUTORIAL", Color3.fromRGB(236, 196, 104))
+	for _, x in { -6, 6 } do
+		part(model, { Name = "SignPost", Size = Vector3.new(0.6, 7, 0.6), CFrame = CFrame.new(c + Vector3.new(x, 3.5, -HALF - 4)), Color = Color3.fromRGB(70, 50, 36), Material = Enum.Material.Wood })
+	end
+	countryside(model, c, Random.new(61), HALF + 12)
+	model.Parent = root
+	local spawns = {}
+	for i = 0, 4 do
+		local pos = c + Vector3.new(-10 + i * 5, 3.5, 11)
+		table.insert(spawns, CFrame.lookAt(pos, pos + Vector3.new(0, 0, -1)))
+	end
+	return { name = "Tutorial", display = "Tutorial", spawns = spawns, center = c, model = model }
+end
+
 -- Admin test room -------------------------------------------------------------------------
 -- An empty box with a grid floor and a row of training dummies, for admins to try physics changes
 -- (F2) on. Only admins can go there (the Admin button; RoundService).
@@ -1045,6 +1077,7 @@ function MapBuilder.Build()
 	MapBuilder.Maps.Rooftop = buildRooftop()
 	MapBuilder.Maps.Bar = buildBar()
 	MapBuilder.Training = buildTraining()
+	MapBuilder.Tutorial = buildTutorial()
 	MapBuilder.Admin = buildAdmin()
 	-- haze: the backdrops fade into it at the horizon instead of ending
 	local air = Lighting:FindFirstChildOfClass("Atmosphere") or Instance.new("Atmosphere")

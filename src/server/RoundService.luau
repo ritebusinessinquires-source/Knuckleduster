@@ -3,7 +3,7 @@
 -- opens for Config.VoteTime seconds while the fighting carries on; when it closes the arena moves
 -- to the most-voted map (nobody moves if the current map wins). Downing someone pays Cash and XP
 -- (not for bots) and points toward Move spins (shared/Points.luau). Training is a separate area
--- players can enter and leave whenever they like.
+-- players can enter and leave whenever they like; new players start in the tutorial ring.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -48,6 +48,10 @@ CharacterService.SpawnProvider = function(player: Player): CFrame
 	local admin = MapBuilder.Admin
 	if player:GetAttribute("InAdminRoom") == true and admin then
 		return randomSpawn(admin.spawns)
+	end
+	local tutorial = MapBuilder.Tutorial
+	if player:GetAttribute("InTutorial") == true and tutorial then
+		return randomSpawn(tutorial.spawns)
 	end
 	if not inArena(player) and MapBuilder.Training then
 		return randomSpawn((MapBuilder.Training :: MapBuilder.MapInfo).spawns)
@@ -203,18 +207,21 @@ local function onDown(attacker: CombatService.Fighter?, victim: CombatService.Fi
 	})
 end
 
-type Area = "Arena" | "Training" | "Admin"
+type Area = "Arena" | "Training" | "Admin" | "Tutorial"
 
 local function areaOf(player: Player): Area
 	if player:GetAttribute("InAdminRoom") == true then
 		return "Admin"
+	elseif player:GetAttribute("InTutorial") == true then
+		return "Tutorial"
 	end
 	return if player:GetAttribute("InTraining") == true then "Training" else "Arena"
 end
 
--- Moves a player between the arena, the training gym and the admin room (admins only). The gym
--- and the admin room both count as training: no rewards, no points, no arena bots.
-local function setArea(player: Player, area: Area)
+-- Moves a player between the arena, the training gym, the tutorial ring and the admin room
+-- (admins only). All but the arena count as training: no rewards, no points, no arena bots.
+-- `force`: even mid-fight (the tutorial moving you in and out).
+local function setArea(player: Player, area: Area, force: boolean?)
 	if areaOf(player) == area then
 		return
 	end
@@ -222,20 +229,24 @@ local function setArea(player: Player, area: Area)
 		return
 	end
 	local f = player.Character and CombatService.Get(player.Character)
-	if f and (f.downed or f.grabbedBy or f.grab or os.clock() - f.lastHit < 4) then
+	if not force and f and (f.downed or f.grabbedBy or f.grab or os.clock() - f.lastHit < 4) then
 		NotifyRemote:FireClient(player, "You can't leave mid-fight. Wait a few seconds after being hit.")
 		return
 	end
 	local on = area ~= "Arena"
 	player:SetAttribute("InTraining", on)
 	player:SetAttribute("InAdminRoom", area == "Admin")
+	player:SetAttribute("InTutorial", area == "Tutorial")
 	if f then
 		f.inTraining = on
 		CombatService.Reset(f)
 	end
 	local admin = MapBuilder.Admin
+	local tutorial = MapBuilder.Tutorial
 	if area == "Admin" and admin then
 		CharacterService.Place(player, randomSpawn(admin.spawns))
+	elseif area == "Tutorial" and tutorial then
+		CharacterService.Place(player, randomSpawn(tutorial.spawns))
 	elseif area == "Training" and MapBuilder.Training then
 		CharacterService.Place(player, randomSpawn((MapBuilder.Training :: MapBuilder.MapInfo).spawns))
 	else
@@ -290,7 +301,14 @@ function RoundService.Start()
 		end
 		task.defer(refreshBots)
 	end)
-	ProfileService.OnLoaded(function(player)
+	ProfileService.OnLoaded(function(player, data)
+		-- a new player (or one who left halfway through) starts in the tutorial ring, where
+		-- client/Tutorial plays it. (Set before the first spawn: this runs ahead of
+		-- CharacterService's own OnLoaded, which Main starts after RoundService.)
+		if data.tutorial == "" or data.tutorial == "started" then
+			player:SetAttribute("InTraining", true)
+			player:SetAttribute("InTutorial", true)
+		end
 		task.delay(1, function()
 			refreshBots()
 			if player.Parent then

@@ -826,7 +826,7 @@ end
 -- of the health, kills the fighter wherever it lands (an arm or a leg as much as the head) and
 -- whatever the fighter is doing: standing, in the air, held, down, knocked out or getting up.
 -- The body drops limp on the spot.
-function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?, partName: string?)
+function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?, partName: string?, daze: number?)
 	local t = now()
 	if victim.isDummy then
 		victim.lastHit = t
@@ -863,7 +863,8 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		syncAttributes(victim)
 		return
 	end
-	victim.consciousness = math.max(0, victim.consciousness - damage * consciousnessHit(partName) * victim.fx.daze)
+	-- (`daze` scales how much it knocks out of you: burning hurts without knocking you out)
+	victim.consciousness = math.max(0, victim.consciousness - damage * consciousnessHit(partName) * victim.fx.daze * (daze or 1))
 	victim.lastHit = t
 	if damage >= Config.KnockoutHit then
 		victim.bigHitAt = t -- if this puts the body on the floor, it's a knockout (see upkeep)
@@ -896,25 +897,26 @@ end
 -- fighter (they swung them into it), else to whoever last hit them if that was within
 -- Config.FallCredit seconds ("<their move> + <what>"). `effect`: the clients' effect at `pos`;
 -- `push`: a shove that goes with it (a hazard throwing the body).
+-- Who gets the credit for the world hurting `victim` right now (see WorldDamage), and the kill
+-- feed's name for it.
+function CombatService.WorldCredit(victim: Fighter, what: string): (Fighter?, MoveInfo?)
+	local holder = victim.grabbedBy
+	if holder and holder.grab and holder.grab.target == victim then
+		return holder, { name = what, author = 0 }
+	end
+	local last = victim.lastAttacker
+	if last and now() - last.time < Config.FallCredit and last.fighter.model.Parent then
+		local base = string.match(last.info.name, "^(.-) %+ ") or last.info.name -- (not "Hook + wall slam + wall slam")
+		return last.fighter, { name = `{base} + {string.lower(what)}`, code = last.info.code, presetId = last.info.presetId, author = last.info.author }
+	end
+	return nil, nil
+end
+
 function CombatService.WorldDamage(victim: Fighter, damage: number, what: string, pos: Vector3, partName: string?, effect: string?, push: Vector3?)
 	if damage <= 0 or victim.respawning or not victim.model.Parent then
 		return
 	end
-	local t = now()
-	local credit: Fighter? = nil
-	local info: MoveInfo? = nil
-	local holder = victim.grabbedBy
-	if holder and holder.grab and holder.grab.target == victim then
-		credit = holder
-		info = { name = what, author = 0 }
-	else
-		local last = victim.lastAttacker
-		if last and t - last.time < Config.FallCredit then
-			credit = last.fighter
-			local base = string.match(last.info.name, "^(.-) %+ ") or last.info.name -- (not "Hook + wall slam + wall slam")
-			info = { name = `{base} + {string.lower(what)}`, code = last.info.code, presetId = last.info.presetId, author = last.info.author }
-		end
-	end
+	local credit, info = CombatService.WorldCredit(victim, what)
 	CombatService.ApplyDamage(victim, damage, credit, info, push, partName)
 	EffectRemote:FireAllClients(effect or "Slam", pos, damage, nil)
 end

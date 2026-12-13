@@ -297,8 +297,14 @@ function ShopService.Redeem(player: Player, code: any): { [string]: any }
 	return { ok = true, spins = spins, cash = cash }
 end
 
--- The tutorial: "Start" makes sure there are Config.TutorialSpins spins to spin starter moves
--- with (once), "Done" pays Config.TutorialCash (once), "Skip" just marks it seen.
+-- Moves a player into the tutorial ring (true) or back to the arena (false). Main.server sets it
+-- (RoundService does the moving).
+ShopService.TutorialArea = function(_player: Player, _inside: boolean) end
+
+-- The tutorial (client/Tutorial). "Start" puts the player in the tutorial ring and makes sure
+-- there are Config.TutorialSpins spins to spin starter moves with (once); "Done" pays
+-- Config.TutorialCash (once); "Leave" takes them back to the arena; "Skip" marks it seen and
+-- takes them back.
 function ShopService.Tutorial(player: Player, action: any): { [string]: any }
 	if not RateLimiter.Allow(player, "Tutorial", 1, 3) then
 		return result(false, "Slow down a little.")
@@ -314,6 +320,10 @@ function ShopService.Tutorial(player: Player, action: any): { [string]: any }
 				data.spins = math.max(data.spins, Config.TutorialSpins)
 			end)
 		end
+		ShopService.TutorialArea(player, true)
+		return result(true)
+	elseif action == "Leave" then
+		ShopService.TutorialArea(player, false)
 		return result(true)
 	elseif action == "Done" then
 		if d.tutorial ~= "done" then -- (skipped it once and came back to finish: that still pays)
@@ -330,6 +340,7 @@ function ShopService.Tutorial(player: Player, action: any): { [string]: any }
 				data.tutorial = "skipped"
 			end)
 		end
+		ShopService.TutorialArea(player, false)
 		return result(true)
 	end
 	return result(false, "Unknown step.")

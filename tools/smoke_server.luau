@@ -57,6 +57,9 @@ step("BotService.Start", function()
 	for _, s in M.MapBuilder.AdminDummySpots do
 		table.insert(spots, s)
 	end
+	for _, s in M.MapBuilder.TutorialDummySpots do
+		table.insert(spots, s)
+	end
 	M.BotService.Start(spots, M.MapBuilder.BotSpot)
 end)
 step("ProfileService.Start", function()
@@ -74,6 +77,79 @@ step("a resized body", function()
 	require(Shared.Aura).Apply(m, "Ember", Color3.new(1, 0.5, 0))
 	assert(Body.RootHeightOf(m) > Body.RootHeight, "a taller body stands higher")
 	m:Destroy()
+end)
+step("tutorial ring and areas", function()
+	local tutorial = M.MapBuilder.Tutorial
+	assert(tutorial and #tutorial.spawns > 0, "no tutorial ring")
+	local inRing = 0
+	for model, f in M.CombatService.All() do
+		if f.isDummy and (model:GetPivot().Position - tutorial.center).Magnitude < 25 then
+			inRing += 1
+		end
+	end
+	print(`  {inRing} dummies in the tutorial ring`)
+	assert(inRing > 0, "no dummies in the tutorial ring")
+	-- a stand-in player (attributes only: no body to move) through the area switch
+	local attrs: { [string]: any } = {}
+	local fake: any = {
+		Name = "SmokePlayer",
+		UserId = -1,
+		Parent = nil,
+		Character = nil,
+		GetAttribute = function(_, k)
+			return attrs[k]
+		end,
+		SetAttribute = function(_, k, v)
+			attrs[k] = v
+		end,
+	}
+	M.RoundService.SetArea(fake, "Tutorial", true)
+	assert(attrs.InTutorial == true and attrs.InTraining == true, "not in the tutorial")
+	local at = M.CharacterService.SpawnProvider(fake)
+	assert((at.Position - tutorial.center).Magnitude < 40, "spawns outside the tutorial ring")
+	M.RoundService.SetArea(fake, "Arena", true)
+	assert(attrs.InTutorial == false and attrs.InTraining == false, "still in the tutorial")
+end)
+step("fire sets you alight", function()
+	local zone
+	for _, z in CollectionService:GetTagged("KD_Hazard") do
+		if z:GetAttribute("KD_HazardKind") == "Fire" and z:IsDescendantOf(M.MapBuilder.Get("Pit").model) then
+			zone = z
+		end
+	end
+	assert(zone, "no fire in the Courtyard")
+	local victim
+	for model, f in M.CombatService.All() do
+		if f.isDummy and model.Parent then
+			victim = f
+			break
+		end
+	end
+	assert(victim, "no dummy to burn")
+	local home = victim.model:GetPivot()
+	for _, d in victim.model:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = true -- (no physics here: hold it where it's put)
+		end
+	end
+	local before = victim.health
+	victim.model:PivotTo(CFrame.new(zone.Position))
+	task.wait(1.2)
+	assert(victim.model:GetAttribute("KD_Burning") == true, "didn't catch fire")
+	victim.model:PivotTo(home + Vector3.new(0, 0, 30)) -- (out of the fire: it burns on)
+	local mid = victim.health
+	task.wait(2)
+	assert(victim.model:GetAttribute("KD_Burning") == true, "went out when it left the fire")
+	print(`  health {math.floor(before)} -> {math.floor(mid)} (in the fire) -> {math.floor(victim.health)} (2 s later, burning)`)
+	assert(victim.health < mid and mid < before, "burning didn't hurt")
+	assert(#victim.model:GetDescendants() > 0)
+	local flames = 0
+	for _, d in victim.model:GetDescendants() do
+		if d.Name == "KD_Burning" then
+			flames += 1
+		end
+	end
+	assert(flames >= 10, "no flames on the body")
 end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

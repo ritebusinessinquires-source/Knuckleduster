@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 46 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 47 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -285,13 +285,15 @@ Config.FallDamagePerStud = 2.2
 Config.MaxFallDamage = 70
 Config.LethalFall = 19 -- studs: a fall this far kills outright (thrown off the Rooftop onto the street)
 
--- Map hazards (server/HazardService): fire burns `damage` every `every` s while you're in it; the
--- fuse box shocks and throws you off (`push` studs/s); floor spikes and the steam vent sit `idle`
--- s, warn for `warn` s, then are live for `up` s, launching whoever is on them.
+-- Map hazards (server/HazardService): fire sets you on fire; the fuse box shocks and throws you off
+-- (`push` studs/s); the steam vent sits `idle` s, warns for `warn` s, then is live for `up` s,
+-- launching whoever is over it.
 Config.Hazards = {
-	Fire = { damage = 6, every = 0.5 },
+	-- touching fire: `damage` (at most once per `every` s) and you're on fire for `burnTime` s
+	-- from the last touch, losing `burnShare` of your health a second (every `tick` s; `daze` of
+	-- the usual knock to your consciousness): 10 s x 11% is death from full health
+	Fire = { damage = 4, every = 1, burnTime = 10, burnShare = 0.11, tick = 0.5, daze = 0.2 },
 	Shock = { damage = 15, every = 1.2, push = 45 },
-	Spikes = { damage = 16, every = 10, idle = 3.5, warn = 0.9, up = 0.7, launch = 48 },
 	Vent = { damage = 3, every = 10, idle = 5, warn = 1.3, up = 0.8, launch = 46, throw = 22 },
 }
 

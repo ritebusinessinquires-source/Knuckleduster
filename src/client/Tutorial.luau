@@ -2,11 +2,13 @@
 -- The tutorial: a card at the left of the screen walks a new player through
 --   1. their Moves: spinning for starter moves (the server makes sure there are spins for it)
 --      and putting one on a key (equipping is free),
---   2. the Training gym and the basics on a dummy: a held fist swung with the mouse, both fists
---      locked on, a jab, a kick, their new move, a grab,
+--   2. the basics on a training dummy: a held fist swung with the mouse, both fists locked on,
+--      a jab, a kick, their new move, a grab,
 --   3. an advanced move: run, jump and kick in the air to fly at the dummy leg first.
--- Each step waits for the player to do it. It starts by itself for a player who hasn't seen it
--- (they can skip), and Menu > Codes or the menu's "?" replays it. Finishing pays
+-- It plays in its own ring (MapBuilder's tutorial ring: dummies, no hazards); the server moves
+-- the player in when it starts and back to the arena when it ends. Each step waits for the player
+-- to do it. It plays by itself for a player who hasn't finished or skipped it (a new player
+-- spawns in the ring), and Menu > Codes or the menu's "?" replays it. Finishing pays
 -- Config.TutorialCash once (server/ShopService).
 
 local Players = game:GetService("Players")
@@ -127,15 +129,13 @@ local STEPS: { Step } = {
 		end,
 	},
 	{
-		title = "Go to Training",
-		text = "Close the menu (M), then press Training at the top of the screen.",
-		done = function()
-			return player:GetAttribute("InTraining") == true and not Menu.IsOpen()
-		end,
-	},
-	{
 		title = "Swing a fist",
 		text = "Walk up to a dummy. Hold the LEFT or RIGHT mouse button and move the mouse: that fist follows it. Hit the dummy twice.",
+		enter = function()
+			if Menu.IsOpen() then
+				Menu.Close() -- (the moves are done: on to the fighting)
+			end
+		end,
 		done = function()
 			return seen.holdHits >= 2
 		end,
@@ -291,17 +291,16 @@ local function waitUntil(run: number, cond: () -> boolean): boolean
 end
 
 local function run(id: number)
-	-- welcome
-	local go = false
-	show("TUTORIAL", "Welcome, fighter", "Win your first moves, then learn to fight. It takes about two minutes and pays " .. Config.TutorialCash .. " Cash.", 0, "Let's go", function()
-		go = true
-	end)
+	-- welcome (no button: it just plays), and into the tutorial ring (spins to spin with, the
+	-- first time)
+	show("TUTORIAL", "Welcome, fighter", "Win your first moves, then learn to fight. It takes about two minutes and pays " .. Config.TutorialCash .. " Cash.", 0, nil, nil)
+	invoke("Start")
+	local shownAt = os.clock()
 	if not waitUntil(id, function()
-		return go
+		return os.clock() - shownAt > 3.5
 	end) then
 		return
 	end
-	invoke("Start") -- (spins to spin with, the first time)
 	for i, step in STEPS do
 		resetSeen()
 		show(`STEP {i} OF {#STEPS}`, step.title, step.text, (i - 1) / #STEPS, nil, nil)
@@ -321,7 +320,7 @@ local function run(id: number)
 	Sfx.Reward("Legendary")
 	local paid = if r.ok and r.cash then ` +{r.cash} Cash.` else ""
 	local finished = false
-	show("TUTORIAL COMPLETE", "You're ready!", `Now go win some fights.{paid} Press Training again to get back to the arena; level up and go on killstreaks for more Move spins.`, 1, "Finish", function()
+	show("TUTORIAL COMPLETE", "You're ready!", `Now go win some fights.{paid} Level up and go on killstreaks for more Move spins; the Training gym is open whenever you want to practise.`, 1, "Fight!", function()
 		finished = true
 	end)
 	waitUntil(id, function()
@@ -330,6 +329,7 @@ local function run(id: number)
 	if running == id then
 		running += 1
 		hide()
+		invoke("Leave") -- (back to the arena)
 	end
 end
 
@@ -342,9 +342,8 @@ end
 function Tutorial.Skip()
 	running += 1
 	hide()
-	if profile().tutorial ~= "done" then
-		invoke("Skip")
-	end
+	-- (marks it seen if it isn't done, and takes you back to the arena either way)
+	task.spawn(invoke, "Skip")
 end
 
 function Tutorial.Running(): boolean
@@ -393,7 +392,7 @@ function Tutorial.Begin()
 			task.wait(0.1)
 		end
 	end)
-	-- a new player: offer it once the profile is here
+	-- a new player (or one who left halfway through): it plays as soon as the profile is here
 	local offered = false
 	local function check()
 		local p = State.Profile
@@ -401,8 +400,8 @@ function Tutorial.Begin()
 			return
 		end
 		offered = true
-		if p.tutorial == "" then
-			task.delay(2, Tutorial.Start)
+		if p.tutorial == "" or p.tutorial == "started" then
+			task.delay(1, Tutorial.Start)
 		end
 	end
 	State.ProfileChanged:Connect(check)
