@@ -1,8 +1,9 @@
 --!strict
--- Sound effects. Every effect is a slice of one uploaded "sound sprite" (tools/make_sfx.py made
--- it from scratch): a Sound plays its slice through Sound.PlaybackRegion, so forty-odd effects
--- cost one audio asset. Sfx.Play is heard flat (the interface), Sfx.At from a spot in the world
--- and Sfx.On from a part (it moves with it).
+-- Sound effects. Most are a slice of one uploaded "sound sprite" (tools/make_sfx.py made it from
+-- scratch): a Sound plays its slice through Sound.PlaybackRegion, so forty-odd effects cost one
+-- audio asset. Hits are recordings from Roblox's sound library (CLIPS), a few variants each.
+-- Sfx.Play is heard flat (the interface), Sfx.At from a spot in the world and Sfx.On from a part
+-- (it moves with it).
 
 local ContentProvider = game:GetService("ContentProvider")
 local Debris = game:GetService("Debris")
@@ -62,6 +63,42 @@ local LIST: { [string]: { number } } = {
 }
 Sfx.List = LIST
 
+-- Recorded hits from Roblox's own licensed sound library (the ProSoundEffects uploads, free to use
+-- in any experience): name -> variants { asset id, start (s), length (s), volume }. Each play picks
+-- one at random; starts skip the silence before the impact, volumes even the recordings out.
+local CLIPS: { [string]: { { number } } } = {
+	PunchLight = { -- bare fist slaps
+		{ 9113512867, 0, 0.6, 2.8 },
+		{ 9113485307, 0.011, 0.5, 2.3 },
+		{ 9113512874, 0.395, 0.396, 2.3 },
+		{ 9113512738, 0.263, 0.336, 2.7 },
+	},
+	PunchHeavy = { -- "Punch Kit Beefy Hit"
+		{ 9117969584, 0.013, 0.458, 0.85 },
+		{ 9117969687, 0.006, 0.538, 0.88 },
+		{ 9117969892, 0.021, 0.508, 0.7 },
+		{ 9117970227, 0.005, 0.483, 0.72 },
+	},
+	PunchHead = { -- jaw and cheek hits
+		{ 9113494499, 0, 0.39, 3.4 },
+		{ 9113494383, 0, 0.408, 2.6 },
+		{ 9113522919, 0, 0.428, 2.9 },
+	},
+	PunchKick = { -- leather boots into a stomach
+		{ 9113530387, 0.152, 0.491, 4.2 },
+		{ 9113531059, 0.585, 0.369, 3.0 },
+		{ 9113531442, 0.621, 0.378, 3.7 },
+	},
+	PunchBlock = { -- a meaty thud on an arm
+		{ 9116490173, 0.224, 0.533, 2.9 },
+		{ 9116258806, 0, 0.589, 4.2 },
+	},
+	BodyThud = { -- a body hitting the floor hard
+		{ 9113524242, 0.252, 1.0, 0.7 },
+	},
+}
+Sfx.Clips = CLIPS
+
 export type Options = {
 	volume: number?, -- x the effect's own volume
 	pitch: number?, -- playback speed (1 = as made)
@@ -101,20 +138,33 @@ local function ensure()
 	template.Parent = holder
 end
 
--- Client, once: makes the sound template and starts loading the sprite.
+-- Client, once: makes the sound template and starts loading the sprite and the recorded hits.
 function Sfx.Start()
 	ensure()
+	local load: { Instance } = { template }
+	for _, set in CLIPS do
+		for _, clip in set do
+			local s = Instance.new("Sound")
+			s.Name = `KD_Clip{clip[1]}`
+			s.SoundId = `rbxassetid://{clip[1]}`
+			s.Parent = holder
+			table.insert(load, s)
+		end
+	end
 	task.spawn(function()
 		pcall(function()
-			ContentProvider:PreloadAsync({ template })
+			ContentProvider:PreloadAsync(load)
 		end)
 	end)
 end
 
 local function make(name: string, opts: Options?, ui: boolean): (Sound?, number)
 	ensure()
+	-- a slice of the sprite, or one of a recorded hit's variants
 	local e = LIST[name]
-	if not e or playing >= MAX_PLAYING then
+	local set = CLIPS[name]
+	local clip = if not e and set then set[rng:NextInteger(1, #set)] else nil
+	if not (e or clip) or playing >= MAX_PLAYING then
 		return nil, 0
 	end
 	-- the same effect twice within 30 ms is one sound (a burst of hits in one frame)
@@ -124,14 +174,25 @@ local function make(name: string, opts: Options?, ui: boolean): (Sound?, number)
 	end
 	lastPlayed[name] = t
 	local o: Options = opts or {}
+	local start, length, volume
+	if clip then
+		start, length, volume = clip[2], clip[3], clip[4]
+	elseif e then
+		start, length, volume = e[1], e[2], e[3]
+	else
+		return nil, 0
+	end
 	local s = template:Clone()
 	s.Name = name
-	s.PlaybackRegion = NumberRange.new(e[1], e[1] + e[2])
-	s.Volume = e[3] * (o.volume or 1)
+	if clip then
+		s.SoundId = `rbxassetid://{clip[1]}`
+	end
+	s.PlaybackRegion = NumberRange.new(start, start + length)
+	s.Volume = math.min(10, volume * (o.volume or 1))
 	local vary = o.vary or 0
-	s.PlaybackSpeed = (o.pitch or 1) * (1 + (if vary > 0 then rng:NextNumber(-vary, vary) else 0))
+	s.PlaybackSpeed = math.clamp((o.pitch or 1) * (1 + (if vary > 0 then rng:NextNumber(-vary, vary) else 0)), 0.3, 3)
 	s.SoundGroup = if ui then uiGroup else group
-	return s, e[2] / s.PlaybackSpeed
+	return s, length / s.PlaybackSpeed
 end
 
 local function go(s: Sound, length: number, parent: Instance, extra: Instance?)

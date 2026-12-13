@@ -573,6 +573,16 @@ do
 	assert(HitMath.Damage(0 / 0, 1) == 0 and HitMath.Damage(-5, 1) == 0, "bad speeds do nothing")
 	assert(HitMath.Knockback(HitMath.Damage(40, 1)) > HitMath.Knockback(HitMath.Damage(25, 1)), "faster punches knock back further")
 	assert(HitMath.Knockback(HitMath.Damage(160, 1.6)) <= Config.MaxKnockback, "knockback is capped")
+	-- a hit's sound follows its power: harder is deeper and louder, and nothing breaks it
+	assert(HitMath.Power(full) == 1 and HitMath.Power(full / 2) == 0.5 and HitMath.Power(full, 1.4) == 1.4, "power is speed over full power, x the move's power")
+	assert(HitMath.Power(0 / 0) == 0 and HitMath.Power(-3) == 0 and HitMath.Power(1e9) == 2, "power is clamped")
+	assert(HitMath.SoundPitch(0.3) > HitMath.SoundPitch(1) and HitMath.SoundPitch(1) > HitMath.SoundPitch(1.6), "harder hits sound deeper")
+	assert(HitMath.SoundVolume(0.3) < HitMath.SoundVolume(1), "harder hits sound louder")
+	for _, p in { 0, 0.2, 1, 2, 5, -1, 0 / 0 } do
+		local pitch, vol = HitMath.SoundPitch(p), HitMath.SoundVolume(p)
+		assert(pitch >= 0.7 and pitch <= 1.35 and vol > 0 and vol <= 1.5, "pitch and volume stay sane")
+	end
+	print(`hit sounds ok (tap pitch {HitMath.SoundPitch(0.3)}, full power {HitMath.SoundPitch(1)}, haymaker {HitMath.SoundPitch(1.6)})`)
 	-- big hits floor you (no sliding away on your feet), bigger ones leave you unconscious, and
 	-- a jab doesn't floor you
 	assert(Config.KnockdownHit <= Config.KnockoutHit and Config.KnockoutHit < Config.MaxHealth, "knockdown <= unconscious < dead")

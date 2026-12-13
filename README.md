@@ -25,7 +25,7 @@ and a tutorial walks new players through spinning, equipping and fighting. Play 
 | `src/server` | `ServerScriptService.Server` | Combat authority, profiles, Move spins and equipping, map cycle and vote, points and killstreaks, bots, shop (build rolls, spin products, codes, tutorial rewards), map builder (with backdrops and hazards), breakable props, slams (walls and floors), hazards (`HazardService`) |
 | `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input, camera (lock-on dot), HUD (level bar, map timer), menu (Moves, Build, Shop, Codes), Moves panel (spin reel, preview), tutorial, sounds (`Sfx`, `FighterSounds`) |
 | `tests` | — | Runs the pure shared modules under plain Luau |
-| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`); `make_sfx.py`: the sound sprite (every sound effect in one uploaded audio asset; offsets in `client/Sfx`) |
+| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`); `make_sfx.py`: the sound sprite (the synthesized effects in one uploaded audio asset; offsets in `client/Sfx`; hits use recordings from Roblox's sound library); `smoke_test.py` + `smoke_server.luau`: headless server boot check; `check_nesting.py`: missing-`end` check |
 
 ## Build
 
@@ -41,8 +41,17 @@ Live-sync into Studio with `rojo serve` and the Rojo plugin.
 selene src
 ```
 
+Before publishing, also:
+
+```bash
+python3 tools/check_nesting.py path/to/stylua   # a function swallowed by a missing `end`
+python3 tools/smoke_test.py                     # boots the server headlessly on an unpublished version
+```
+
+`smoke_test.py` needs `ROBLOX_API_KEY` with place write and Luau execution access.
+
 `tests/run_tests.luau` validates every preset move, checks that bad moves are rejected, and checks
-the spin pool (50 moves, odds, spins), builds, points and killstreak spins, body scale (height and weight-based width) and floor slams and lethal falls. It needs a Luau runner that provides `loadmodule(path, env)` (see
+the spin pool (50 moves, odds, spins), builds, points and killstreak spins, hit damage and hit-sound pitch, body scale (height and weight-based width) and floor slams and lethal falls. It needs a Luau runner that provides `loadmodule(path, env)` (see
 `tests/shim.luau`); in Studio you can instead require the shared modules from the command bar.
 
 ## Publish

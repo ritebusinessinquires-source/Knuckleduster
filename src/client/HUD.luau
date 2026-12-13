@@ -19,6 +19,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
+local HitMath = require(Shared.HitMath)
 local Icons = require(Shared.Icons)
 local Injury = require(Shared.Injury)
 local MovePool = require(Shared.MovePool)
@@ -952,7 +953,7 @@ function HUD.Start()
 		HUD.Toast(text, T.Sub)
 	end)
 
-	Remotes.Event("Effect").OnClientEvent:Connect(function(kind, pos, damage, color, detail)
+	Remotes.Event("Effect").OnClientEvent:Connect(function(kind, pos, damage, color, detail, power)
 		if typeof(pos) ~= "Vector3" then
 			return
 		end
@@ -961,17 +962,25 @@ function HUD.Start()
 		-- of them makes a sound)
 		if kind == "Hit" then
 			flashSilhouette(pos)
-			local loud = math.clamp(0.55 + dmg / 30, 0.55, 1.4)
-			local name = if detail == "Head"
-				then "HitHead"
-				elseif detail == "Kick" then "HitKick"
-				elseif detail == "Arm" then "Block"
-				elseif detail == "Throw" then "Throw"
-				elseif dmg >= 16 then "HitHeavy"
-				else "HitLight"
-			Sfx.At(name, pos, { volume = loud, vary = 0.08, pitch = if dmg >= 25 then 0.92 else 1 })
+			-- the sound follows how hard it landed (the server's HitMath.Power: 1 = full power):
+			-- a tap is high and light, a full-power hit deep and loud
+			local p = if type(power) == "number" then power else math.clamp(dmg / 40, 0.2, 1.2)
+			local pitch, loud = HitMath.SoundPitch(p), HitMath.SoundVolume(p)
 			if detail == "Throw" then
-				Sfx.At("Knockdown", pos, { volume = 0.8, vary = 0.05 })
+				Sfx.At("Throw", pos, { volume = loud, vary = 0.05 })
+				Sfx.At("BodyThud", pos, { volume = loud, pitch = pitch, vary = 0.04 })
+			else
+				local name = if detail == "Head"
+					then "PunchHead"
+					elseif detail == "Kick" then "PunchKick"
+					elseif detail == "Arm" then "PunchBlock"
+					elseif p >= 0.75 or dmg >= 16 then "PunchHeavy"
+					else "PunchLight"
+				Sfx.At(name, pos, { volume = loud, pitch = pitch, vary = 0.04 })
+				if p >= 0.9 then
+					-- a deep thump under the hardest hits, for weight
+					Sfx.At("HitHeavy", pos, { volume = 0.45 * loud, pitch = pitch * 0.8 })
+				end
 			end
 		elseif kind == "PropHit" then
 			Sfx.At("PropHit", pos, { volume = math.clamp(0.5 + dmg / 20, 0.5, 1.2), vary = 0.1 })
@@ -984,8 +993,8 @@ function HUD.Start()
 			end
 		elseif kind == "Fall" then
 			burst(pos, Color3.fromRGB(200, 180, 150), 1)
-			Sfx.At("Land", pos, { volume = 1.4, pitch = 0.85 })
-			Sfx.At("Knockdown", pos, { volume = 0.8 })
+			Sfx.At("Land", pos, { volume = 1.2, pitch = 0.85 })
+			Sfx.At("BodyThud", pos, { volume = math.clamp(0.6 + dmg / 50, 0.6, 1.4), pitch = math.clamp(1.1 - dmg / 150, 0.75, 1.1), vary = 0.05 })
 		elseif kind == "Slam" then
 			-- slammed into a wall, a prop or the floor: a puff of dust off it and hit debris
 			dmg = if type(damage) == "number" then damage else 10

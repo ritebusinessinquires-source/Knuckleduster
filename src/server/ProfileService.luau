@@ -252,6 +252,7 @@ local function leaderstats(player: Player, d: Data)
 	if kd and kd:IsA("IntValue") then
 		kd.Value = d.stats.knockdowns
 	end
+end
 
 function ProfileService.Get(player: Player): Data?
 	local s = sessions[player]
@@ -319,8 +320,6 @@ function ProfileService.AddRewards(player: Player, cash: number, xp: number)
 		end
 		(levelUpRemote :: RemoteEvent):FireClient(player, { level = level, spins = gained * Config.SpinsPerLevel })
 	end
-end
-
 end
 
 local function onPlayerAdded(player: Player)

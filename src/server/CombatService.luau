@@ -919,8 +919,9 @@ function CombatService.WorldDamage(victim: Fighter, damage: number, what: string
 	EffectRemote:FireAllClients(effect or "Slam", pos, damage, nil)
 end
 
--- What a hit sounds like on the clients (the Effect remote's last value): "Head", "Arm" (it
--- landed on a guard), "Kick", or nil for a body blow.
+-- What a hit sounds like on the clients (the Effect remote's 5th value): "Head", "Arm" (it
+-- landed on a guard), "Kick", or nil for a body blow. The 6th is its power (HitMath.Power): the
+-- clients pitch and loudness follow it.
 local function hitSound(partName: string, kick: boolean?): string?
 	if kick then
 		return "Kick"
@@ -1009,7 +1010,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		local up = Vector3.new(0, Config.KnockdownLift, 0)
 		knockback(victim, push * Config.KnockdownFling + up, 1, part.Name)
 	end
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name, move.hand == "Kick"))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name, move.hand == "Kick"), HitMath.Power(speed, move.power))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1029,7 +1030,7 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name), HitMath.Power(speed))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1077,7 +1078,7 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 	local info: MoveInfo = { name = Impact.Name(striker.Name, t < attacker.jumpAirUntil), author = 0 }
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name), HitMath.Power(speed))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1497,7 +1498,7 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 		task.delay(0.1, function()
 			if target.model.Parent then
 				CombatService.ApplyDamage(target, damage, f, info, push)
-				EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f), "Throw")
+				EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f), "Throw", math.clamp(power, 0.3, 1.5))
 			end
 		end)
 	end

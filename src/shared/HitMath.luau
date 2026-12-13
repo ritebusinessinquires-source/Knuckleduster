@@ -61,4 +61,26 @@ function HitMath.Direction(away: Vector3, swing: Vector3?): Vector3
 	return if d.Magnitude > 0.01 then d.Unit else a
 end
 
+-- How hard a hit landed, for its sound: the striker's speed against Config.FullPowerSpeed (1 = a
+-- full-power hit), times a move's own power. 0 for nothing, at most 2.
+function HitMath.Power(speed: number, movePower: number?): number
+	local full = Config.FullPowerSpeed
+	if not (speed > 0) or not (full > 0) then
+		return 0
+	end
+	return math.clamp(speed / full * (movePower or 1), 0, 2)
+end
+
+-- A hit's sound follows its power: a tap is high and light, a full-power hit deep and loud, and a
+-- haymaker past full power deeper still. Playback speed (1 = as recorded) and a volume scale.
+function HitMath.SoundPitch(power: number): number
+	local p = math.clamp(if power == power then power else 0, 0, 2)
+	return math.clamp(1.3 - 0.42 * p, 0.74, 1.3)
+end
+
+function HitMath.SoundVolume(power: number): number
+	local p = math.clamp(if power == power then power else 0, 0, 2)
+	return math.clamp(0.45 + 0.65 * p, 0.45, 1.5)
+end
+
 return HitMath
