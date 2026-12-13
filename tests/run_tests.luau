@@ -536,13 +536,14 @@ do
 	local upper = HitMath.Direction(away, Vector3.new(6, 45, -4))
 	assert(upper.Y > 0.8 and math.abs(upper.X) < 0.3, "an uppercut lifts the victim " .. tostring(upper))
 	local chop = HitMath.Direction(away, Vector3.new(0, -50, -5)) -- (an overhand coming down)
-	assert(chop.Y >= 0 and chop.Z < -0.9, "a downward blow never knocks into the floor " .. tostring(chop))
+	assert(chop.Y < -0.8, "an overhand drives the victim down into the floor " .. tostring(chop))
 	local straight = HitMath.Direction(away, Vector3.new(0, 0, -50))
 	assert(straight.Z < -0.999, "a straight punch knocks straight away")
 	local pull = HitMath.Direction(away, Vector3.new(10, 0, 40)) -- (fist coming back toward the attacker)
 	assert(pull.Z <= 1e-9, "never back toward the attacker " .. tostring(pull))
-	assert(HitMath.Direction(away, nil).Z < -0.999 and HitMath.Direction(away, Vector3.new(0, -30, 0)).Z < -0.999, "no swing (or straight down): straight away")
-	print(string.format("knockback direction ok (hook to the right -> (%.2f, %.2f, %.2f), uppercut -> (%.2f, %.2f, %.2f))", hook.X, hook.Y, hook.Z, upper.X, upper.Y, upper.Z))
+	assert(HitMath.Direction(away, nil).Z < -0.999 and HitMath.Direction(away, Vector3.new(0, 1, 0)).Z < -0.999, "no swing (or barely one): straight away")
+	assert(HitMath.Direction(away, Vector3.new(0, -30, 0)).Y < -0.9, "a hammer fist straight down slams them down")
+	print(string.format("knockback direction ok (hook to the right -> (%.2f, %.2f, %.2f), uppercut -> (%.2f, %.2f, %.2f), overhand -> (%.2f, %.2f, %.2f))", hook.X, hook.Y, hook.Z, upper.X, upper.Y, upper.Z, chop.X, chop.Y, chop.Z))
 end
 
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose

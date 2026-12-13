@@ -787,7 +787,9 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		local out = victim.consciousness <= 0 or victim.health <= 0 or damage >= Config.KnockoutHit
 		CombatService.Knockdown(victim, attacker, info, out)
 		if push then
-			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1, partName)
+			-- (the pop up fades the more the hit drives down: a slam goes into the floor)
+			local down = if push.Magnitude > 0.01 then math.max(0, -push.Unit.Y) else 0
+			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift * (1 - down), 0), 1, partName)
 		end
 	elseif push then
 		-- still awake: the shove itself may be enough to knock the body over (Balance.luau)
@@ -812,8 +814,8 @@ local function armHeld(f: Fighter, side: string): boolean
 	return false
 end
 
--- Which way a hit knocks the victim: the way the fist (or foot) was travelling, uppercuts up
--- included (shared/HitMath). `swing` is the striker's velocity against the part it hit.
+-- Which way a hit knocks the victim: the way the fist (or foot) was travelling, uppercuts up and
+-- overhands down included (shared/HitMath). `swing` is the striker's velocity against the part it hit.
 local function hitDirection(attacker: Fighter, victim: Fighter, swing: Vector3?): Vector3
 	local away = victim.root.Position - attacker.root.Position
 	if Vector3.new(away.X, 0, away.Z).Magnitude < 0.01 then

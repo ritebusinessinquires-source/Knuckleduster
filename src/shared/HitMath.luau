@@ -40,9 +40,9 @@ end
 -- Which way a hit knocks the victim (a unit vector). `away` points from the attacker to the
 -- victim; `swing` is the striker's velocity against the part it hit (nil: none known). The knock
 -- follows the swing in all three directions (Config.KnockbackSwing of it): a hook from the side
--- knocks them sideways, an uppercut lifts them, a straight punch drives them back. The rest
--- points straight away from the attacker along the floor. Never back toward the attacker, and
--- never down (a downward blow only presses the body into the floor: its sideways part counts).
+-- knocks them sideways, an uppercut lifts them, a straight punch drives them back, an overhand
+-- or a hammer fist drives them down into the floor (Gang Beasts style: they buckle and crumple).
+-- The rest points straight away from the attacker along the floor. Never back toward the attacker.
 function HitMath.Direction(away: Vector3, swing: Vector3?): Vector3
 	local a = Vector3.new(away.X, 0, away.Z)
 	a = if a.Magnitude > 0.01 then a.Unit else Vector3.new(0, 0, -1)
@@ -54,11 +54,8 @@ function HitMath.Direction(away: Vector3, swing: Vector3?): Vector3
 	if back < 0 then
 		s -= a * back -- (drop the part that would pull the victim in)
 	end
-	if s.Y < 0 then
-		s = Vector3.new(s.X, 0, s.Z) -- (nor into the floor)
-	end
 	if s.Magnitude < 0.05 then
-		return a -- (straight down, or straight back at the attacker)
+		return a -- (straight back at the attacker)
 	end
 	local d = a:Lerp(s.Unit, math.clamp(Config.KnockbackSwing, 0, 1))
 	return if d.Magnitude > 0.01 then d.Unit else a

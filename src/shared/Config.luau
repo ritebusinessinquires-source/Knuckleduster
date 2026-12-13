@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 34 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 35 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -157,7 +157,7 @@ Config.GroundHitConsciousnessDrain = 12 -- taken from the get-up pool per ground
 Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get hit and you drop again
 Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
 Config.KnockdownFling = 0.6 -- knockback multiplier on the hit that knocks you down
-Config.KnockdownLift = 14 -- extra upward studs/s on that hit
+Config.KnockdownLift = 14 -- extra upward studs/s on that hit (less the more it drives down: none for a straight-down slam)
 Config.FallTiltUp = 0.45 -- you've fallen when your chest's up vector is below this, with your hips down by the floor...
 Config.FallFloorHeight = 0.8 -- ...(within this many stand heights of it). Your own client reports it at once;
 Config.FallTiltTime = 0.3 -- the server also counts it on its own after this long (at once coming down from a jump)
@@ -234,8 +234,9 @@ Config.ArmParts = {
 Config.KnockbackPerDamage = 0.65 -- studs/s of knockback per point of damage...
 Config.MaxKnockback = 80 -- ...up to this (a killing blow flings the body, it doesn't launch it)
 -- A hit knocks the victim the way the fist (or foot) was travelling: a hook from the side knocks
--- them sideways, an uppercut lifts them. This much of the direction follows the swing; the rest
--- points straight away from the attacker. (Never back toward the attacker, never down.)
+-- them sideways, an uppercut lifts them, an overhand drives them down into the floor. This much
+-- of the direction follows the swing; the rest points straight away from the attacker. (Never
+-- back toward the attacker.)
 Config.KnockbackSwing = 0.95
 
 -- Fall damage (there are no ring-outs) -------------------------------------
