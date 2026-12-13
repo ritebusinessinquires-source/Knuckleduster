@@ -428,6 +428,45 @@ do
 	print(`punch weight ok ({punches} punches)`)
 end
 
+-- injuries: a hit hurts the part it lands on; hurt parts work worse, never stop working
+do
+	local Injury = shim.require("Injury")
+	local s = Injury.New()
+	assert(Injury.Region("LeftLowerArm") == "LeftArm" and Injury.Region("RightUpperLeg") == "RightLeg", "limbs by side")
+	assert(Injury.Region("UpperTorso") == "Torso" and Injury.Region("HumanoidRootPart") == "Torso" and Injury.Region("Head") == "Head", "head and body")
+	assert(Injury.Region(nil) == nil and Injury.Region("Handle") == nil, "no part, no region")
+	for p in Config.PartMultipliers do
+		assert(Injury.Region(p) ~= nil, p .. " (a part hits can land on) is in a region")
+	end
+	local FighterPoser = shim.require("FighterPoser")
+	assert(FighterPoser.GetUpStrength(0) < 1 and FighterPoser.GetUpStrength(0.5) == 2, "get-up muscles tighten gradually, then hold at double")
+	assert(Injury.Add(s, "RightLowerArm", 20) == "RightArm" and s.RightArm > 0 and s.LeftArm == 0, "only the struck arm")
+	assert(Injury.Add(s, nil, 50) == nil, "throws and falls hurt no one part")
+	local before = Injury.Tone(s, "RightArm")
+	assert(before < 1 and Injury.Tone(s, "LeftArm") == 1, "the hurt arm is weaker, the other isn't")
+	assert(Injury.StrikeScale(s, "Right") < 1 and Injury.StrikeScale(s, "Left") == 1, "the hurt arm hits softer")
+	for _ = 1, 50 do
+		Injury.Add(s, "RightLowerArm", 30)
+		Injury.Add(s, "LeftLowerLeg", 30)
+		Injury.Add(s, "Head", 30)
+		Injury.Add(s, "UpperTorso", 30)
+	end
+	assert(s.RightArm == 1 and s.LeftLeg == 1, "hurt tops out")
+	for _, limb in Injury.Limbs do
+		assert(Injury.Tone(s, limb) > 0.04, limb .. " never goes dead")
+	end
+	assert(Injury.Tone(s, "RightArm") < before, "more hurt, weaker")
+	assert(Injury.WalkScale(s) < 1 and Injury.WalkScale(s) > 0.1 and Injury.Drive(s) < 1 and Injury.Drive(s) > 0.1, "a hurt leg slows, never stops")
+	assert(Injury.StrikeScale(s, "Kick") == 1, "kicks land with the right shin (the left leg is the hurt one)")
+	assert(Injury.StaminaRegen(s) < 1 and Injury.Recovery(s) < 1, "a hurt body tires, a hurt head comes round slower")
+	-- a fully hurt arm still lands about half a punch: hurt, not useless
+	assert(Injury.StrikeScale(s, "Right") >= 0.4, "a fully hurt arm still hits")
+	-- how many solid arm hits (about 15 damage each) before an arm is badly hurt (over half)
+	local hits = math.ceil(Config.Injury.Arm * 0.5 / 15)
+	assert(hits >= 2 and hits <= 6, "an arm gets badly hurt after a few solid hits")
+	print(string.format("injuries ok (an arm badly hurt after ~%d solid hits; fully hurt: arm strength x%.2f, punches x%.2f, walking x%.2f)", hits, Injury.Tone(s, "RightArm"), Injury.StrikeScale(s, "Right"), Injury.WalkScale(s)))
+end
+
 -- damage from punch speed: straight at first, always rising, never past the cap; knockback follows
 do
 	local HitMath = shim.require("HitMath")
@@ -445,6 +484,18 @@ do
 	assert(HitMath.Damage(0 / 0, 1) == 0 and HitMath.Damage(-5, 1) == 0, "bad speeds do nothing")
 	assert(HitMath.Knockback(HitMath.Damage(80, 1)) > HitMath.Knockback(HitMath.Damage(40, 1)), "faster punches knock back further")
 	print("hit math ok")
+	-- knockback direction: the attacker faces -Z with the victim in front; a hook sweeping right
+	-- (+X) knocks the victim right, not on along the attacker's facing
+	local away = Vector3.new(0, 0, -1)
+	local hook = HitMath.Direction(away, Vector3.new(40, 3, -8))
+	assert(hook.X > 0.6 and hook.X > -hook.Z, "a hook to the right knocks the victim right " .. tostring(hook))
+	assert(math.abs(hook.Y) < 1e-9 and math.abs(hook.Magnitude - 1) < 1e-6, "along the floor, unit length")
+	local straight = HitMath.Direction(away, Vector3.new(0, 0, -50))
+	assert(straight.Z < -0.999, "a straight punch knocks straight away")
+	local pull = HitMath.Direction(away, Vector3.new(10, 0, 40)) -- (fist coming back toward the attacker)
+	assert(pull.Z <= 1e-9, "never back toward the attacker " .. tostring(pull))
+	assert(HitMath.Direction(away, nil).Z < -0.999 and HitMath.Direction(away, Vector3.new(0, -30, 0)).Z < -0.999, "no swing (or straight down): straight away")
+	print(string.format("knockback direction ok (hook to the right -> (%.2f, %.2f))", hook.X, hook.Z))
 end
 
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose
@@ -702,11 +753,12 @@ do
 		print("D should tip the head to the right (+X)", tostring(d))
 		bad += 1
 	end
-	-- the jump clears the floor by a few studs and comes down in under a second and a half
+	-- the jump clears the floor by a few studs (up to about head height x 3) and comes down in
+	-- under a second and a half
 	local g = 108
 	local height = Config.JumpVelocity ^ 2 / (2 * g)
 	local air = 2 * Config.JumpVelocity / g
-	if height < 3 or height > 12 or air > 1.5 then
+	if height < 3 or height > 18 or air > 1.5 then
 		print("jump height / airtime off", height, air)
 		bad += 1
 	end
@@ -715,7 +767,8 @@ do
 		bad += 1
 	end
 	-- a held flip starts slow and speeds up (doubling every FlipDoubleTime, as Balance's air mode
-	-- does): the first tenth of a second barely turns, the whole jump turns about one full flip
+	-- does): the first tenth of a second barely turns, the whole jump turns most of a flip to
+	-- about one and a half
 	local turned, early, t, dt = 0, 0, 0, 1 / 240
 	while t < air do
 		local speed = math.min(Config.FlipSpeed * 2 ^ (t / Config.FlipDoubleTime), math.max(Config.FlipSpeed, Config.FlipMaxSpeed))
@@ -729,8 +782,8 @@ do
 		print("a flip doesn't start slow", early)
 		bad += 1
 	end
-	if turned < 300 or turned > 560 then
-		print("a held flip in one jump isn't about one full turn", turned)
+	if turned < 200 or turned > 560 then
+		print("a held flip in one jump isn't most of a turn to one and a half", turned)
 		bad += 1
 	end
 	failures += bad

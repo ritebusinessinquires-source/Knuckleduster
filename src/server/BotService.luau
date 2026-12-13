@@ -14,6 +14,7 @@ local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
 local Grip = require(Shared.Grip)
+local Injury = require(Shared.Injury)
 local MoveRunner = require(Shared.MoveRunner)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -155,9 +156,10 @@ local function detectHits(bot: Bot, live: boolean)
 			local victim = CombatService.Get(victimModel)
 			if victim and victim ~= f and not cur.hits[victim.model] and os.clock() >= victim.invulnUntil and Config.PartMultipliers[p.Name] then
 				-- the punch's speed relative to the part it lands on (as players' hits measure it)
-				local speed = (vel - p:GetVelocityAtPosition(tip)).Magnitude
+				local rel = vel - p:GetVelocityAtPosition(tip)
+				local speed = rel.Magnitude
 				if speed >= Config.MinContactSpeed then
-					CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10 + victim.root.AssemblyLinearVelocity.Magnitude))
+					CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10 + victim.root.AssemblyLinearVelocity.Magnitude), rel)
 				end
 			end
 		end
@@ -298,7 +300,7 @@ local function step(dt: number)
 					}, pose)
 					bot.yaw = b.getUpYaw
 				end
-				bot.driver:SetStrength(2)
+				bot.driver:SetStrength(FighterPoser.GetUpStrength(state.getUp))
 				bot.driver:SetPose(pose)
 			end
 			continue
@@ -356,7 +358,7 @@ local function step(dt: number)
 			loose = Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (since / Config.HitLooseTime)
 		end
 		local awake = Balance.Strength(f.consciousness)
-		local speed = walkSpeed * (0.6 + 0.4 * awake)
+		local speed = walkSpeed * (0.6 + 0.4 * awake) * Injury.WalkScale(f.injury) -- (hurt legs walk slower)
 		if f.guarding then
 			speed *= 0.6
 		elseif cur then
@@ -367,11 +369,15 @@ local function step(dt: number)
 		for _, side in Grip.Hands do
 			bot.driver:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
 		end
+		-- hurt limbs: weaker muscles, and hurt legs push the body around less hard
+		for _, limb in Injury.Limbs do
+			bot.driver:SetLimbTone(limb, Injury.Tone(f.injury, limb))
+		end
 		local balanced = 1
 		if b then
 			balanced = Balance.Step(b, dt, {
 				mode = "stand",
-				restrain = restrain,
+				restrain = restrain * Injury.Drive(f.injury),
 				move = bot.moveDir * speed,
 				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch)
 				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),

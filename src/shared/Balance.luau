@@ -109,6 +109,7 @@ export type Controller = {
 	airT0: number, -- when the jump left the floor
 	touchdown: boolean, -- in the air: coming down onto the floor (time to stand)
 	landUntil: number, -- a clean landing: the legs may push harder than usual until then
+	riseUntil: number, -- just stood up: the body can't rise faster than B.GetUpRise until then
 	ray: RaycastParams,
 	sent: { [Instance]: any },
 }
@@ -228,6 +229,7 @@ function Balance.new(model: Model, info: BodyInfo): Controller?
 		airT0 = 0,
 		touchdown = false,
 		landUntil = 0,
+		riseUntil = 0,
 		ray = ray,
 		sent = {},
 	}
@@ -345,6 +347,18 @@ local function tiltSupport(c: Controller): number
 	return math.clamp(1 - (tilt - B.FallTilt) / math.max(1, B.FallTiltLimit - B.FallTilt), 0, 1)
 end
 
+-- Getting up (and just after): the body never rises faster than B.GetUpRise. The lift and the
+-- legs straightening against the floor together could otherwise throw it into the air.
+local function capRise(c: Controller)
+	local cap = B.GetUpRise
+	for _, p in c.parts do
+		local v = p.AssemblyLinearVelocity
+		if v.Y > cap then
+			p.AssemblyLinearVelocity = Vector3.new(v.X, cap, v.Z)
+		end
+	end
+end
+
 local function enter(c: Controller, mode: Mode, input: Input, now: number)
 	local was = c.mode
 	c.mode = mode
@@ -378,6 +392,7 @@ local function enter(c: Controller, mode: Mode, input: Input, now: number)
 	else
 		if was == "getup" or was == "limp" then
 			c.grace = now + B.Grace
+			c.riseUntil = now + B.RiseHold
 		end
 		c.sf = math.max(c.sf, 0.9)
 	end
@@ -406,6 +421,7 @@ function Balance.Dash(c: Controller, velocity: Vector3, duration: number)
 	c.dash = { v = flat(velocity), untilT = os.clock() + duration }
 	local up = velocity.Y
 	if up ~= 0 then
+		c.riseUntil = 0
 		for _, p in c.parts do
 			p.AssemblyLinearVelocity += Vector3.new(0, up, 0)
 		end
@@ -420,6 +436,7 @@ function Balance.Jump(c: Controller, up: number, yaw: number)
 		p.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 0) + up, v.Z)
 	end
 	c.airCf = CFrame.Angles(0, math.rad(yaw), 0)
+	c.riseUntil = 0
 	c.flipHeld = 0
 	c.airT0 = os.clock()
 	c.touchdown = false
@@ -551,7 +568,10 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		local yawCf = CFrame.Angles(0, math.rad(c.getUpYaw), 0)
 		local hT = c.ground + info.standHeight * (1 + (B.StandHeight - 1) * e) - info.lieDrop * (input.getUpDrop or 0)
 		local ay = g * (0.25 + 0.75 * e) + 110 * (hT - pelvisPos.Y) - 19 * vPel.Y
-		ay = math.clamp(ay, 0, 2.2 * g)
+		-- (it may pull down as well: above the keys' height the body is held there, not left to
+		-- fly on whatever the legs pushed into it)
+		ay = math.clamp(ay, -0.6 * g, 2.2 * g)
+		capRise(c)
 		local anchor = c.anchor or flat(pelvisPos)
 		local aH = flat(anchor - pelvisPos) * 25 - flat(vPel) * 9
 		if aH.Magnitude > 60 then
@@ -577,6 +597,9 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	end
 
 	-- standing (a grab only pulls on the body: shared/Grip.luau; the balance fights it like any push)
+	if now < c.riseUntil then
+		capRise(c) -- (just stood up)
+	end
 	local yawCf = CFrame.Angles(0, math.rad(input.yaw), 0)
 	local fwd, right = yawCf.LookVector, yawCf.RightVector
 	local dash = c.dash

@@ -21,6 +21,7 @@ local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local Grip = require(Shared.Grip)
+local Injury = require(Shared.Injury)
 local MoveMath = require(Shared.MoveMath)
 local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
@@ -649,11 +650,13 @@ local function detectHits(cur: Current, live: boolean)
 			end
 		end
 		for m, p in touched do
-			-- the punch's speed: the fist's, relative to the part it lands on
-			local speed = (vel - p:GetVelocityAtPosition(tip)).Magnitude
+			-- the punch's speed: the fist's, relative to the part it lands on (and which way it
+			-- was going: the hit knocks them that way)
+			local rel = vel - p:GetVelocityAtPosition(tip)
+			local speed = rel.Magnitude
 			if speed >= Config.MinContactSpeed then
 				cur.hits[m] = true
-				HitClaimRemote:FireServer(m, p.Name, speed, cur.binding)
+				HitClaimRemote:FireServer(m, p.Name, speed, cur.binding, rel)
 			end
 		end
 	end
@@ -682,10 +685,11 @@ local function detectHandHits(hand: string)
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.5, 0.5, 0.5), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
 			if m and m:GetAttribute("KD_Fighter") and Config.PartMultipliers[p.Name] and t >= (hits[m] or 0) then
-				local speed = (vel - p:GetVelocityAtPosition(tip)).Magnitude -- relative to what it hits
+				local rel = vel - p:GetVelocityAtPosition(tip) -- relative to what it hits
+				local speed = rel.Magnitude
 				if speed >= Config.HandMinSpeed then
 					hits[m] = t + Config.HandHitCooldown
-					HitClaimRemote:FireServer(m, p.Name, speed, `Hold{hand}`)
+					HitClaimRemote:FireServer(m, p.Name, speed, `Hold{hand}`, rel)
 				end
 			end
 		end
@@ -820,6 +824,13 @@ local function step(dt: number)
 	for _, side in Grip.Hands do
 		d:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
 	end
+	-- injuries (the server publishes them): a hurt limb's muscles are weaker, hurt legs walk
+	-- slower and push the body around less hard
+	local injury = Injury.Read(c)
+	for _, limb in Injury.Limbs do
+		d:SetLimbTone(limb, Injury.Tone(injury, limb))
+	end
+	restrain *= Injury.Drive(injury)
 	if t >= nextMaintain then
 		nextMaintain = t + 0.5
 		d:Maintain()
@@ -864,7 +875,7 @@ local function step(dt: number)
 				}, pose)
 				bodyYaw = b.getUpYaw -- stand up facing the way we rose
 			end
-			d:SetStrength(2)
+			d:SetStrength(FighterPoser.GetUpStrength(poser.getUp))
 			d:SetLegTone(1)
 			d:SetPose(pose)
 		end
@@ -1048,7 +1059,7 @@ local function step(dt: number)
 	if c:GetAttribute("Grabbing") == true then
 		speed *= 0.5
 	end
-	speed *= 0.6 + 0.4 * awake
+	speed *= (0.6 + 0.4 * awake) * Injury.WalkScale(injury)
 	local balanced = 1
 	if b then
 		local inAir = airborne

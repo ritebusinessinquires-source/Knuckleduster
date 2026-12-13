@@ -15,6 +15,7 @@ local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local HitMath = require(Shared.HitMath)
+local Injury = require(Shared.Injury)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveMath = require(Shared.MoveMath)
@@ -102,8 +103,9 @@ export type Fighter = {
 	holds: { [string]: Hold }, -- mouse-held hands
 	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
 	sentConsciousness: number,
-	sentHealth: number,
 	sentStamina: number,
+	injury: Injury.State, -- how hurt each part of the body is (shared/Injury.luau)
+	sentInjury: { [string]: number },
 	airTime: number?,
 	standHeight: number, -- pelvis height standing straight (Rig.Measure)
 	fallTime: number, -- how long the body has been tipped over / slumped
@@ -192,9 +194,12 @@ local function syncAttributes(f: Fighter, force: boolean?)
 		f.sentConsciousness = f.consciousness
 		setAttr(f, "Consciousness", math.floor(f.consciousness * 10 + 0.5) / 10)
 	end
-	if force or math.abs(f.health - f.sentHealth) >= 0.5 then
-		f.sentHealth = f.health
-		setAttr(f, "Health", math.floor(f.health * 10 + 0.5) / 10)
+	-- (health is never published: it stays in the background, here)
+	for region, level in f.injury do
+		if force or math.abs(level - (f.sentInjury[region] or -1)) >= 0.02 then
+			f.sentInjury[region] = level
+			setAttr(f, Injury.Attribute(region), math.floor(level * 100 + 0.5) / 100)
+		end
 	end
 	if force or math.abs(f.stamina - f.sentStamina) >= 0.5 then
 		f.sentStamina = f.stamina
@@ -291,8 +296,9 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		holds = {},
 		lastAttacker = nil,
 		sentConsciousness = -1,
-		sentHealth = -1,
 		sentStamina = -1,
+		injury = Injury.New(),
+		sentInjury = {},
 		standHeight = Rig.Measure(model).standHeight,
 		fallTime = 0,
 		fallGrace = t + 2,
@@ -377,6 +383,7 @@ function CombatService.Reset(f: Fighter)
 	end
 	f.consciousness = Config.MaxConsciousness
 	f.health = Config.MaxHealth
+	f.injury = Injury.New()
 	f.out = nil
 	f.respawning = false
 	setAttr(f, "Out", nil)
@@ -616,6 +623,10 @@ local function goOut(f: Fighter, kind: string)
 	if f.out ~= "Dead" then
 		f.out = kind
 	end
+	if f.gettingUp then
+		setAttr(f, "GetUpT", 0)
+		goLimp(f) -- (out cold halfway up: drops limp where it is)
+	end
 	f.consciousness = 0
 	f.canGetUp = false
 	f.wantsUp = false
@@ -687,7 +698,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	end
 	goLimp(victim)
 	if knockout then
-		goOut(victim, if victim.health <= 0 then "Dead" else "KO")
+		goOut(victim, "KO") -- (a killing blow knocks you out cold: shared/Injury.luau)
 	end
 	syncAttributes(victim, true)
 	EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
@@ -706,28 +717,38 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	end
 end
 
+-- Kill feed line for a fighter going out on the floor ("KO" / "Dead").
+local function feedOut(victim: Fighter, attacker: Fighter?, info: MoveInfo?, out: string)
+	KillFeedRemote:FireAllClients({
+		attacker = if attacker then (if attacker.player then attacker.player.DisplayName else attacker.model.Name) else nil,
+		victim = if victim.player then victim.player.DisplayName else victim.model.Name,
+		move = info and info.name or (if attacker then "Hit" else "Fall"),
+		code = info and info.code,
+		presetId = info and info.presetId,
+		attackerUserId = attacker and attacker.player and attacker.player.UserId,
+		out = out,
+	})
+end
+
+-- Every hit comes off the fighter's health (never shown: its overall state in the background)
+-- and hurts the part it lands on (shared/Injury.luau). A killing blow, one that takes the last
+-- of the health, knocks the fighter out cold wherever it lands (an arm or a leg as much as the
+-- head) and whatever the fighter is doing: standing, in the air, held, down or getting up.
+-- Beaten again with no health left, an out fighter is dead.
 function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?, partName: string?)
 	local t = now()
 	if victim.isDummy then
 		victim.lastHit = t
 	end
+	Injury.Add(victim.injury, partName, damage)
+	local lethal = victim.health > 0 and damage >= victim.health
 	victim.health = math.max(0, victim.health - damage)
 	if victim.downed then
 		if victim.health <= 0 and victim.out ~= "Dead" then
-			-- beaten on the floor until there was nothing left
-			local wasOut = victim.out
-			goOut(victim, "Dead")
-			if wasOut ~= "Dead" then
-				KillFeedRemote:FireAllClients({
-					attacker = if attacker then (if attacker.player then attacker.player.DisplayName else attacker.model.Name) else nil,
-					victim = if victim.player then victim.player.DisplayName else victim.model.Name,
-					move = info and info.name or (if attacker then "Hit" else "Fall"),
-					code = info and info.code,
-					presetId = info and info.presetId,
-					attackerUserId = attacker and attacker.player and attacker.player.UserId,
-					out = "Dead",
-				})
-			end
+			-- the killing blow on the floor knocks out cold; beaten on with nothing left, dead
+			local kind = if lethal and not victim.out then "KO" else "Dead"
+			goOut(victim, kind)
+			feedOut(victim, attacker, info, kind)
 		end
 		if victim.out then
 			if push then
@@ -745,6 +766,7 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		if push then
 			knockback(victim, push * 0.4, 0, partName)
 		end
+		syncAttributes(victim)
 		return
 	end
 	victim.consciousness = math.max(0, victim.consciousness - damage * consciousnessHit(partName))
@@ -757,7 +779,7 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	end
 	syncAttributes(victim)
 	if victim.consciousness <= 0 or victim.health <= 0 then
-		-- knocked out cold (or dead)
+		-- knocked out cold: out of consciousness, or a killing blow (wherever it landed)
 		CombatService.Knockdown(victim, attacker, info, true)
 		if push then
 			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1, partName)
@@ -785,7 +807,26 @@ local function armHeld(f: Fighter, side: string): boolean
 	return false
 end
 
-function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number): number?
+-- Which way a hit knocks the victim: the way the fist (or foot) was travelling, along the floor
+-- (shared/HitMath). `swing` is the striker's velocity against the part it hit.
+local function hitDirection(attacker: Fighter, victim: Fighter, swing: Vector3?): Vector3
+	local away = victim.root.Position - attacker.root.Position
+	if Vector3.new(away.X, 0, away.Z).Magnitude < 0.01 then
+		away = attacker.root.CFrame.LookVector
+	end
+	return HitMath.Direction(away, swing)
+end
+
+-- A claimed swing (the client's measure of its fist's velocity against what it hit): a finite
+-- Vector3, or nil. It only steers the knockback; its size never matters.
+local function readSwing(v: any): Vector3?
+	if typeof(v) ~= "Vector3" or v ~= v or v.Magnitude > 2000 then
+		return nil
+	end
+	return v
+end
+
+function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, swing: Vector3?): number?
 	local cur = attacker.current
 	if not cur then
 		return nil
@@ -803,6 +844,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	if (move.hand == "Left" or move.hand == "Right") and armHeld(attacker, move.hand) then
 		damage *= Config.GripArmDamage -- (thrown with an arm someone holds)
 	end
+	damage *= Injury.StrikeScale(attacker.injury, move.striker or move.hand) -- (a hurt arm or leg hits softer)
 	-- hitting an arm that holds you knocks that hand off
 	local grabber = victim.grab
 	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Arm") then
@@ -811,10 +853,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 			CombatService.ReleaseGrab(victim, false, side)
 		end
 	end
-	local dir = victim.root.Position - attacker.root.Position
-	dir = Vector3.new(dir.X, 0, dir.Z)
-	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
-	local push = dir * HitMath.Knockback(damage)
+	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
 	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
@@ -824,7 +863,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 end
 
 -- A hit from a mouse-held hand (no move running). Damage follows the swing speed, as for moves.
-function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, hand: string): number
+function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, hand: string, swing: Vector3?): number
 	local mult = (Config.PartMultipliers[part.Name] or 0.8) * Config.HandDamageScale
 	local damage = HitMath.Damage(speed, mult)
 	if victim.guarding and Config.ArmParts[part.Name] then
@@ -833,13 +872,11 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	if armHeld(attacker, hand) then
 		damage *= Config.GripArmDamage -- (swung with an arm someone holds)
 	end
+	damage *= Injury.StrikeScale(attacker.injury, hand) -- (a hurt arm hits softer)
 	attacker.stamina = math.max(0, attacker.stamina - Config.HandStamina)
 	attacker.lastStaminaUse = now()
-	local dir = victim.root.Position - attacker.root.Position
-	dir = Vector3.new(dir.X, 0, dir.Z)
-	dir = if dir.Magnitude > 0.01 then dir.Unit else attacker.root.CFrame.LookVector
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
-	local push = dir * HitMath.Knockback(damage)
+	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
@@ -1322,10 +1359,16 @@ local function upkeep(dt: number)
 		end
 		-- stamina and consciousness come back
 		if t - f.lastStaminaUse > Config.StaminaRegenDelay and f.stamina < Config.MaxStamina then
-			f.stamina = math.min(Config.MaxStamina, f.stamina + Config.StaminaRegen * dt)
+			f.stamina = math.min(Config.MaxStamina, f.stamina + Config.StaminaRegen * Injury.StaminaRegen(f.injury) * dt)
 		end
 		if not f.downed and t - f.lastHit > (if f.isDummy then 1 else Config.ConsciousnessRegenDelay) and f.consciousness < Config.MaxConsciousness then
-			f.consciousness = math.min(Config.MaxConsciousness, f.consciousness + Config.ConsciousnessRegen * (if f.isDummy then 3 else 1) * dt)
+			f.consciousness = math.min(Config.MaxConsciousness, f.consciousness + Config.ConsciousnessRegen * (if f.isDummy then 3 else Injury.Recovery(f.injury)) * dt)
+		end
+		if f.isDummy and t - f.lastHit > 1 then
+			-- (training dummies shake their injuries off too)
+			for region, level in f.injury do
+				f.injury[region] = math.max(0, level - 0.5 * dt)
+			end
 		end
 		-- fallen over: the body tipped past the point of no return (or slumped to the floor).
 		-- Coming down from a jump there's no waiting: tipped over with the hips down by the
@@ -1538,11 +1581,15 @@ posePlayers = function(dt: number)
 		for _, side in Grip.Hands do
 			s.driver:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
 		end
+		-- hurt limbs: weaker muscles, and hurt legs push the body around less hard
+		for _, limb in Injury.Limbs do
+			s.driver:SetLimbTone(limb, Injury.Tone(f.injury, limb))
+		end
 		local balanced = 1
 		if b then
 			balanced = Balance.Step(b, dt, {
 				mode = if state.getUp then "getup" else "stand",
-				restrain = restrain,
+				restrain = restrain * Injury.Drive(f.injury),
 				move = Vector3.zero,
 				yaw = s.yaw + state.hipYaw,
 				strength = if state.getUp then 1 else awake,
@@ -1556,7 +1603,7 @@ posePlayers = function(dt: number)
 				s.yaw = b.getUpYaw
 			end
 		end
-		s.driver:SetStrength(if state.getUp then 2 else strength * state.style.stats.jointStrength * awake * balanced)
+		s.driver:SetStrength(if state.getUp then FighterPoser.GetUpStrength(state.getUp) else strength * state.style.stats.jointStrength * awake * balanced)
 		s.driver:SetPose(pose)
 	end
 end
@@ -1615,7 +1662,8 @@ function CombatService.Start()
 		end
 	end)
 
-	Remotes.Event("HitClaim").OnServerEvent:Connect(function(player, victimModel, partName, speed, binding)
+	-- victim, part, speed, binding, swing (the striker's velocity against the part: which way to knock)
+	Remotes.Event("HitClaim").OnServerEvent:Connect(function(player, victimModel, partName, speed, binding, swing)
 		if not RateLimiter.Allow(player, "HitClaim", Config.MaxClaimsPerSecond, Config.MaxClaimsPerSecond) then
 			return
 		end
@@ -1629,14 +1677,14 @@ function CombatService.Start()
 			if hv and hp then
 				-- (the speed is relative to the struck part: a victim moving into the fist adds to it)
 				local cap = Config.HandSpeedCap + hv.root.AssemblyLinearVelocity.Magnitude
-				CombatService.ApplyHandHit(f, hv, hp, math.min(speed, cap), hand)
+				CombatService.ApplyHandHit(f, hv, hp, math.min(speed, cap), hand, readSwing(swing))
 			end
 			return
 		end
 		local victim, part = validateClaim(f, victimModel, partName, speed, binding)
 		if victim and part then
 			local cap = speedCap(f.current) + victim.root.AssemblyLinearVelocity.Magnitude
-			CombatService.ApplyHit(f, victim, part, math.min(speed, cap))
+			CombatService.ApplyHit(f, victim, part, math.min(speed, cap), readSwing(swing))
 		end
 	end)
 

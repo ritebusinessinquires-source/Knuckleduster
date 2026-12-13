@@ -432,6 +432,13 @@ local function smooth(x: number): number
 	return x * x * (3 - 2 * x)
 end
 
+-- Muscle strength through a get-up (`p` 0..1): the limp body's muscles tighten over the first
+-- quarter instead of snapping straight into the first key (a snap shoves the limbs into the
+-- floor, which throws the body up), then hold the keys at double strength.
+function FighterPoser.GetUpStrength(p: number?): number
+	return 0.6 + 1.4 * smooth(math.clamp((p or 0) / 0.25, 0, 1))
+end
+
 -- Weight behind punches. Every one-handed punch (preset or custom) coils the body away a little
 -- through the wind-up, then turns the hips and chest into the punch as the fist goes out, with a
 -- forward lean, holds through the hit and unwinds by the end. Returns -Config.PunchCoil (coiled)

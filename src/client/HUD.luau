@@ -1,8 +1,10 @@
 --!strict
 -- In-fight HUD (Half Punch look): gold-framed button bar, round timer and scores, a controls
 -- panel (H), kill feed with "Copy move", map vote, round results, the knockdown / get-up prompt,
--- a body-silhouette damage icon with consciousness and stamina, slot bar, overhead name/consciousness tags
--- and hit effects (red chips that stay on the floor, a white flash on knockdowns).
+-- a body-silhouette injury icon (each part coloured by how hurt it is: shared/Injury.luau) with
+-- consciousness and stamina, slot bar, overhead name/consciousness tags and hit effects (red chips
+-- that stay on the floor, a white flash on knockdowns). Health is never shown, and hits pop up no
+-- numbers: it stays in the background (a killing blow knocks you out wherever it lands).
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -15,6 +17,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Icons = require(Shared.Icons)
+local Injury = require(Shared.Injury)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
 
@@ -170,21 +173,10 @@ local function addTag(model: Model)
 		Parent = bb,
 	})
 	local fill = UI.new("Frame", { BackgroundColor3 = T.Accent, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = back })
-	local healthBack = UI.new("Frame", {
-		BackgroundColor3 = T.Bg,
-		BackgroundTransparency = 0.3,
-		Size = UDim2.new(0.8, 0, 0, 4),
-		Position = UDim2.new(0.1, 0, 0, 29),
-		BorderSizePixel = 0,
-		Parent = bb,
-	})
-	local healthFill = UI.new("Frame", { BackgroundColor3 = T.Bad, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = healthBack })
 	local baseName = name.Text
 	local function refresh()
 		local b = (model:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
 		fill.Size = UDim2.fromScale(math.clamp(b / Config.MaxConsciousness, 0, 1), 1)
-		local h = (model:GetAttribute("Health") or Config.MaxHealth) :: number
-		healthFill.Size = UDim2.fromScale(math.clamp(h / Config.MaxHealth, 0, 1), 1)
 		local vip = model:GetAttribute("VIP") == true
 		name.TextColor3 = if vip then T.Accent2 else T.Text
 		local out = model:GetAttribute("Out")
@@ -199,7 +191,7 @@ local function addTag(model: Model)
 			fill.BackgroundColor3 = T.Accent
 		end
 	end
-	for _, a in { "Consciousness", "Health", "Out", "Downed", "Guarding", "VIP" } do
+	for _, a in { "Consciousness", "Out", "Downed", "Guarding", "VIP" } do
 		model:GetAttributeChangedSignal(a):Connect(refresh)
 	end
 	refresh()
@@ -253,30 +245,6 @@ local function burst(pos: Vector3, color: Color3, size: number)
 	e.Parent = p
 	e:Emit(math.floor(8 + size * 10))
 	Debris:AddItem(p, 1)
-end
-
-local function damageNumber(pos: Vector3, damage: number, color: Color3)
-	local a = Instance.new("Part")
-	a.Anchored = true
-	a.CanCollide = false
-	a.CanQuery = false
-	a.Transparency = 1
-	a.Size = Vector3.one * 0.2
-	a.Position = pos
-	a.Parent = Workspace
-	local bb = UI.new("BillboardGui", { Size = UDim2.fromOffset(80, 40), AlwaysOnTop = true, Adornee = a, Parent = a })
-	local l = UI.label(tostring(math.floor(damage + 0.5)), {
-		Size = UDim2.fromScale(1, 1),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = T.Title,
-		TextSize = math.clamp(16 + damage, 18, 40),
-		TextColor3 = color,
-		TextStrokeTransparency = 0.2,
-		Parent = bb,
-	})
-	TweenService:Create(bb, TweenInfo.new(0.8), { StudsOffset = Vector3.new(0, 3, 0) }):Play()
-	TweenService:Create(l, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
-	Debris:AddItem(a, 0.9)
 end
 
 -- Half Punch hit debris: little red squares fly out of every hit and stay on the floor for a
@@ -339,7 +307,8 @@ local function chipBurst(pos: Vector3, count: number, speed: number)
 	end
 end
 
--- Body-silhouette damage icon (bottom-left): tinted by consciousness, the part you were hit on flashes.
+-- Body-silhouette injury icon (bottom-left): each part coloured by how hurt it is, the part you
+-- were hit on flashes.
 type Silhouette = { frame: Frame, parts: { [string]: Frame } }
 local silhouette: Silhouette? = nil
 
@@ -353,17 +322,12 @@ local SIL_PARTS = {
 	{ "RightLeg", 23, 37, 10, 29 },
 }
 
-local function silhouettePart(partName: string): string
-	if partName == "Head" then
-		return "Head"
-	elseif string.find(partName, "Torso") or partName == "HumanoidRootPart" then
-		return "Torso"
+-- unhurt green, through amber, to red as hurt as it gets
+local function injuryColor(level: number): Color3
+	if level <= 0.5 then
+		return T.Good:Lerp(T.Accent2, level * 2)
 	end
-	local side = if string.sub(partName, 1, 4) == "Left" then "Left" else "Right"
-	if string.find(partName, "Arm") or string.find(partName, "Hand") then
-		return side .. "Arm"
-	end
-	return side .. "Leg"
+	return T.Accent2:Lerp(T.Bad, math.min(1, (level - 0.5) * 2))
 end
 
 local function flashSilhouette(pos: Vector3)
@@ -384,7 +348,8 @@ local function flashSilhouette(pos: Vector3)
 	if not best then
 		return
 	end
-	local f = sil.parts[silhouettePart(best.Name)]
+	local region = Injury.Region(best.Name)
+	local f = region and sil.parts[region]
 	if f then
 		f.BackgroundColor3 = Color3.new(1, 1, 1)
 		f:SetAttribute("FlashUntil", os.clock() + 0.25)
@@ -427,13 +392,12 @@ function HUD.Start()
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 74, 1, -18),
-		Size = UDim2.fromOffset(260, 92),
+		Size = UDim2.fromOffset(260, 70),
 		Parent = gui,
 	})
 	local styleLabel = UI.label("BRAWLER", { Font = T.Title, TextSize = 18, TextColor3 = T.Accent, Parent = stats })
-	local healthFill, healthText = bar(stats, 24, T.Bad, "Health")
-	local balFill, balText = bar(stats, 46, T.Accent, "Consciousness")
-	local stamFill, stamText = bar(stats, 68, Color3.fromRGB(150, 215, 90), "Stamina")
+	local balFill, balText = bar(stats, 24, T.Accent, "Consciousness")
+	local stamFill, stamText = bar(stats, 46, Color3.fromRGB(150, 215, 90), "Stamina")
 
 	-- top centre: gold-framed button bar (Half Punch style)
 	local buttons = UI.new("Frame", {
@@ -933,9 +897,6 @@ function HUD.Start()
 			burst(pos, c, math.clamp(dmg / 25, 0.3, 1.2))
 			chipBurst(pos, math.clamp(math.floor(dmg / 4), 2, 9), 10 + dmg * 0.4)
 			flashSilhouette(pos)
-			if dmg >= 1 then
-				damageNumber(pos, dmg, c)
-			end
 		elseif kind == "Knockdown" or kind == "DummyDown" then
 			burst(pos, Color3.fromRGB(230, 210, 170), 1.4)
 			chipBurst(pos, 12, 18)
@@ -946,9 +907,6 @@ function HUD.Start()
 			end
 		elseif kind == "Fall" then
 			burst(pos, Color3.fromRGB(200, 180, 150), 1)
-			if type(damage) == "number" and damage >= 1 then
-				damageNumber(pos, damage, T.Bad)
-			end
 		end
 	end)
 
@@ -960,28 +918,22 @@ function HUD.Start()
 		end
 		local bal = (char:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
 		local stam = (char:GetAttribute("Stamina") or Config.MaxStamina) :: number
-		local hp = (char:GetAttribute("Health") or Config.MaxHealth) :: number
-		healthFill.Size = UDim2.fromScale(math.clamp(hp / Config.MaxHealth, 0, 1), 1)
-		healthText.Text = `Health {math.ceil(hp)}`
 		balFill.Size = UDim2.fromScale(math.clamp(bal / Config.MaxConsciousness, 0, 1), 1)
 		stamFill.Size = UDim2.fromScale(math.clamp(stam / Config.MaxStamina, 0, 1), 1)
 		balText.Text = if bal < Config.DazedBelow then `Consciousness {math.floor(bal)} — dazed!` else `Consciousness {math.floor(bal)}`
 		stamText.Text = if stam < Config.LowStaminaThreshold then "Stamina — exhausted!" else `Stamina {math.floor(stam)}`
 		local styleId = (char:GetAttribute("Style") or Styles.Default) :: string
 		styleLabel.Text = string.upper(styleId) .. (if char:GetAttribute("Guarding") then "  ·  GUARD" else "")
-		-- silhouette: green -> amber -> red with consciousness; white where you were just hit
-		local frac = math.clamp(bal / Config.MaxConsciousness, 0, 1)
-		local tint = if frac > 0.6 then T.Good elseif frac > 0.3 then T.Accent2 else T.Bad
+		-- silhouette: each part green -> amber -> red as it gets hurt; grey while down; white
+		-- where you were just hit
 		-- (our own fall shows the moment we report it; the server's knockdown follows)
 		local downedNow = char:GetAttribute("Downed") == true or FighterController.Falling()
-		if downedNow then
-			tint = Color3.fromRGB(120, 110, 105)
-		end
+		local injury = Injury.Read(char)
 		local now = os.clock()
-		for _, f in silParts do
+		for region, f in silParts do
 			local untilT = f:GetAttribute("FlashUntil")
 			if not (type(untilT) == "number" and now < untilT) then
-				f.BackgroundColor3 = tint
+				f.BackgroundColor3 = if downedNow then Color3.fromRGB(120, 110, 105) else injuryColor(injury[region] or 0)
 			end
 		end
 		if downedNow and not wasDowned then

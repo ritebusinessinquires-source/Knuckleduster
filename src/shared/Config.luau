@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 30 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 31 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -21,7 +21,7 @@ Config.ArmSpeed = 3.4 -- (arm responsiveness)
 Config.MuscleLegs = 2.9
 Config.MuscleTorso = 1
 Config.LimpTorque = 0.03 -- knocked down: fraction of each muscle left (well under gravity)
-Config.BodyFriction = 0.4
+Config.BodyFriction = 0.77
 Config.FootFriction = 0.9 -- shins: their bottoms are the soles
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
 
@@ -31,9 +31,9 @@ Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body
 Config.PunchCoil = 0.3 -- how far the body winds away first, as a fraction of the turn
 Config.PunchHipTurn = 22 -- degrees the hips turn into the punch
 Config.PunchChestTurn = 26 -- degrees the chest twists on top of that
-Config.PunchLean = 9 -- degrees the chest leans forward into it
+Config.PunchLean = 16 -- degrees the chest leans forward into it
 Config.KickLean = 14 -- degrees the chest leans back against a kick at hip height (more for higher kicks)
-Config.PunchStep = 7 -- studs/s step forward as the fist goes out (moves with their own lunge use that)
+Config.PunchStep = 9.5 -- studs/s step forward as the fist goes out (moves with their own lunge use that)
 
 -- Body look ------------------------------------------------------------------
 -- The torso, arms and legs as skinned meshes that stretch round the joints (Body.LoadSkins);
@@ -55,32 +55,36 @@ Config.AdminUserIds = {} :: { number }
 -- the centre of mass. When the centre of mass gets too far outside the feet (or the body tips
 -- too far) the lift and torque fade out and the fighter falls over for real.
 Config.Balance = {
-	WalkScale = 0.8, -- walking speed, as a fraction of the style's walkSpeed (legs have to keep up)
+	WalkScale = 0.9, -- walking speed, as a fraction of the style's walkSpeed (legs have to keep up)
 	StandHeight = 0.95, -- pelvis height while standing, as a fraction of straight-legged height
 	LiftGain = 160, -- 1/s^2: how hard the lift corrects the pelvis height
-	DriveGain = 9, -- 1/s: how hard the body chases the walking speed
-	DriveAccel = 75, -- studs/s^2: most it can accelerate or brake by itself
+	DriveGain = 10.5, -- 1/s: how hard the body chases the walking speed
+	DriveAccel = 155, -- studs/s^2: most it can accelerate or brake by itself
 	CentreGain = 14, -- standing still: how hard the hips are pulled back over the feet
-	UprightTorque = 0.8, -- hip torque, as a multiple of the body's weight x height
-	ChestTorque = 0.55, -- chest torque, as a multiple of the upper body's weight x torso height
+	UprightTorque = 1.55, -- hip torque, as a multiple of the body's weight x height
+	ChestTorque = 1.6, -- chest torque, as a multiple of the upper body's weight x torso height
 	UprightSpeed = 18, -- responsiveness of the upright torque
-	CaptureTime = 0.14, -- s: how far ahead the centre of mass is projected (the capture point)
-	StepError = 0.28, -- studs the capture point may leave the feet before a step
+	CaptureTime = 0.02, -- s: how far ahead the centre of mass is projected (the capture point)
+	StepError = 0.3, -- studs the capture point may leave the feet before a step
 	FootDrift = 0.6, -- studs a foot may drift from where it belongs before it steps back
-	StepTime = 0.27, -- s: one step standing; walking steps get quicker with speed
+	StepTime = 0.28, -- s: one step standing; walking steps get quicker with speed
 	MinStepTime = 0.16,
 	MaxStep = 2.2, -- studs from the planted foot
-	StepLift = 0.4, -- studs the foot lifts (plus a little with speed)
-	StanceWidth = 0.22, -- studs each foot sits outside its hip
-	Stagger = 0.22, -- studs the lead (left) foot sits forward, the rear foot back
+	StepLift = 0.8, -- studs the foot lifts (plus a little with speed)
+	StanceWidth = 0.56, -- studs each foot sits outside its hip
+	Stagger = -0.17, -- studs the lead (left) foot sits forward, the rear foot back
 	FallRadius = 0.8, -- studs the capture point may be outside the feet at strength 0 (+0.6 at 1)
 	FallFade = 1.0, -- studs over which the lift and torque fade out past that
 	FallTilt = 38, -- degrees of chest tilt where support starts to fade...
 	FallTiltLimit = 66, -- ...and where it is gone
 	Grace = 1.0, -- s after standing up when a stumble can't drop you
+	-- getting up: the lift raises the body to the get-up keys' height and holds it there (it can
+	-- pull down as well as push up, so the legs straightening against the floor can't throw it)
+	GetUpRise = 8, -- studs/s the body may rise at most, getting up and for RiseHold s after
+	RiseHold = 0.5,
 	-- in the air (jump flips)
 	AirTorque = 1.2, -- torque that spins the body, as a multiple of its mass x height x 196.2
-	AirSpeed = 30, -- responsiveness of that torque
+	AirSpeed = 64, -- responsiveness of that torque
 	AirLead = 70, -- degrees the spin target may run ahead of the body
 	LandHeight = 1.3, -- touchdown: the centre of mass comes down within this x standing height
 	LandGrace = 0.4, -- s after a clean (upright) landing when a stumble can't drop you...
@@ -105,14 +109,34 @@ Config.KnockoutHit = 18
 Config.KnockoutFallWindow = 1.5
 
 -- Health, knockouts and respawning ------------------------------------------
--- Health only goes down (every hit's full damage, falls, hits on the floor) until you respawn.
--- Knocked out or dead (no health left) you don't get up: the screen closes in (client/Vignette)
+-- Health is never shown: it is your overall state in the background. It only goes down (every
+-- hit's full damage, falls, hits on the floor) until you respawn, and a hit that takes the last of
+-- it knocks you out cold wherever it lands (beaten again with none left, you're dead).
+-- Knocked out or dead you don't get up: the screen closes in (client/Vignette)
 -- and you respawn after RespawnTime, or sooner by pressing G (gamepad R1, the touch Grab button).
 Config.MaxHealth = 150
 Config.RespawnTime = 5
 Config.RespawnEarliest = 0.4 -- seconds out before G works (a held grab key doesn't skip it)
 Config.RespawnFade = 0.2 -- seconds the screen takes to go black before the respawn
 Config.FallCredit = 4 -- seconds a fall still counts as the last attacker's knockdown
+
+-- Injuries -------------------------------------------------------------------
+-- Every hit also hurts the part it lands on (shared/Injury.luau), and stays hurt until you
+-- respawn, like health. Nothing shows a number: the HUD's body icon colours each part.
+Config.Injury = {
+	Head = 90, -- damage that leaves the head as hurt as it gets...
+	Torso = 160, -- ...the body...
+	Arm = 70, -- ...an arm (upper arm and forearm together)...
+	Leg = 90, -- ...a leg
+	ArmWeak = 0.5, -- a fully hurt arm's muscles lose this much strength...
+	ArmDamage = 0.45, -- ...and its punches this much damage
+	LegWeak = 0.45, -- a fully hurt leg's muscles lose this much strength...
+	LegDamage = 0.4, -- ...and its kicks this much damage
+	LegSlow = 0.35, -- walking speed lost with the worse leg fully hurt...
+	LegDrive = 0.4, -- ...and how much less hard the legs push the body around (shoves move it more)
+	TorsoTire = 0.5, -- stamina comes back this much slower with the body fully hurt
+	HeadDaze = 0.5, -- consciousness comes back this much slower with the head fully hurt
+}
 
 -- Fighters ------------------------------------------------------------------
 Config.MaxStamina = 100
@@ -128,7 +152,7 @@ Config.GroundHitConsciousnessDrain = 12 -- taken from the get-up pool per ground
 -- direction to get up
 Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get hit and you drop again
 Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
-Config.KnockdownFling = 1.6 -- knockback multiplier on the hit that knocks you down
+Config.KnockdownFling = 0.6 -- knockback multiplier on the hit that knocks you down
 Config.KnockdownLift = 14 -- extra upward studs/s on that hit
 Config.FallTiltUp = 0.45 -- you've fallen when your chest's up vector is below this, with your hips down by the floor...
 Config.FallFloorHeight = 0.8 -- ...(within this many stand heights of it). Your own client reports it at once;
@@ -138,7 +162,7 @@ Config.FallTiltTime = 0.3 -- the server also counts it on its own after this lon
 -- Damage comes from the speed of the punch: the fist's (or foot's) speed relative to the part it
 -- lands on x DamageScale x the part's multiplier, bending smoothly toward MaxHitDamage near the
 -- top (shared/HitMath). Knockback = damage x KnockbackPerDamage, so it follows the speed too.
-Config.DamageScale = 0.3 -- damage per stud/s of punch speed (before the part multiplier)
+Config.DamageScale = 0.76 -- damage per stud/s of punch speed (before the part multiplier)
 Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
 Config.HandMinSpeed = 12 -- held (mouse-controlled) hands must be swung to hit
 Config.HandSpeedCap = 130 -- most a held-hand hit's speed can count for (anti-cheat)
@@ -147,9 +171,9 @@ Config.HandDamageScale = 0.7 -- held-hand hits vs. move hits at the same speed
 Config.HandStamina = 4
 
 -- Half Sword-style controls --------------------------------------------------
-Config.HandSensitivity = 0.0045 -- fist offset per pixel of mouse travel (~220 px = full sweep)
+Config.HandSensitivity = 0.0041 -- fist offset per pixel of mouse travel (~220 px = full sweep)
 Config.HandRange = 1.3 -- how far the fist offset can go each way (beyond 1 over-extends)
-Config.HandMaxHeight = 0 -- studs a held fist's centre may go above the top of the head
+Config.HandMaxHeight = 0.5 -- studs a held fist's centre may go above the top of the head
 -- The elbow follows the swing: it turns away from the way the mouse moves the fist (up behind an
 -- overhand or a hook, down under an uppercut), then settles back out to the side.
 Config.ElbowSwing = 1.2 -- how far the swing turns the elbow (0 = off)
@@ -183,7 +207,11 @@ Config.ArmParts = {
 	LeftLowerArm = true,
 	RightLowerArm = true,
 } :: { [string]: boolean }
-Config.KnockbackPerDamage = 3.5 -- studs/s of knockback per point of damage
+Config.KnockbackPerDamage = 2.1 -- studs/s of knockback per point of damage
+-- A hit knocks the victim the way the fist (or foot) was travelling: a hook from the side knocks
+-- them sideways. This much of the direction follows the swing; the rest points straight away
+-- from the attacker. (Never back toward the attacker.)
+Config.KnockbackSwing = 0.75
 
 -- Fall damage (there are no ring-outs) -------------------------------------
 Config.FallSafeHeight = 12
@@ -202,13 +230,13 @@ Config.DodgeCooldown = 0.6
 -- air (W/S flip forward / back, A/D cartwheel left / right; let go to stop) and the legs hinge
 -- apart with the spin. Kicks and punches still work up there (jump kicks). Land on your feet or
 -- fall over.
-Config.JumpVelocity = 40 -- studs/s straight up (about 7 studs high at gravity 108)
+Config.JumpVelocity = 55 -- studs/s straight up (about 14 studs high and 1 s in the air at gravity 108)
 -- A flip starts slow and speeds up the longer the direction is held: the spin speed doubles
--- every FlipDoubleTime seconds, up to FlipMaxSpeed (about one full flip in a jump's air time).
-Config.FlipSpeed = 120 -- degrees/s the spin starts at
+-- every FlipDoubleTime seconds, up to FlipMaxSpeed (a held flip turns about 300 degrees in a jump's air time).
+Config.FlipSpeed = 90 -- degrees/s the spin starts at
 Config.FlipDoubleTime = 0.2 -- seconds for the spin speed to double
-Config.FlipMaxSpeed = 1080 -- degrees/s at most
-Config.FlipKneeBend = 28 -- degrees the knees bend in the air (the hips bend half as much)
+Config.FlipMaxSpeed = 360 -- degrees/s at most
+Config.FlipKneeBend = 45 -- degrees the knees bend in the air (the hips bend half as much)
 Config.FlipLegSpread = 75 -- degrees the legs swing apart with the spin (W/S split front and back, A/D straddle)
 Config.AirLegTone = 0.45 -- leg muscle strength in the air (lower = the legs swing freer on their hinges)
 Config.AirKickPush = 16 -- studs/s forward a kick in the air throws you (more with the move's own lunge)
@@ -237,7 +265,7 @@ Config.GripPull = 60 -- studs/s² most one hand pulls the whole body (sideways o
 Config.GripTwoHands = 1.6 -- both hands pull this much harder...
 Config.GripLift = 1.4 -- ...and can lift, up to this many times the body's weight
 Config.GripReaction = 0.5 -- share of the pull the holder feels back on its own chest
-Config.GripHeldDrive = 0.35 -- share of its walking / bracing drive a body keeps while one hand holds it...
+Config.GripHeldDrive = 0.3 -- share of its walking / bracing drive a body keeps while one hand holds it...
 Config.GripHeldDrive2 = 0.15 -- ...and while both do (so the grip wins: it can't just walk off)
 Config.GripArmTone = 0.3 -- an arm someone holds: its shoulder and elbow muscles at this strength...
 Config.GripArmDamage = 0.35 -- ...and its hits (moves and mouse swings) do this share of the damage

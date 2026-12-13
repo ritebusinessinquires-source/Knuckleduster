@@ -41,6 +41,7 @@ export type Driver = {
 	strength: number,
 	legTone: number, -- extra multiplier on the hips' and knees' muscles (loose legs in the air)
 	armTone: { [string]: number }, -- per side ("Left"/"Right"): the shoulder's and elbow's muscles (an arm someone holds)
+	limbTone: { [string]: number }, -- per limb ("LeftArm", "RightLeg", ...): a hurt limb's muscles (shared/Injury)
 	simulate: boolean,
 	info: BodyInfo, -- measurements for FighterPoser and Balance (lying depth, arms, legs)
 	SetPose: (self: Driver, pose: Pose) -> (),
@@ -48,6 +49,7 @@ export type Driver = {
 	SetStrength: (self: Driver, mult: number) -> (),
 	SetLegTone: (self: Driver, mult: number) -> (),
 	SetArmTone: (self: Driver, side: string, mult: number) -> (),
+	SetLimbTone: (self: Driver, limb: string, mult: number) -> (),
 	Maintain: (self: Driver) -> (),
 	PartSpeed: (self: Driver, part: BasePart) -> number,
 	PartVelocity: (self: Driver, part: BasePart) -> Vector3,
@@ -274,6 +276,7 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 		strength = 1,
 		legTone = 1,
 		armTone = { Left = 1, Right = 1 },
+		limbTone = { LeftArm = 1, RightArm = 1, LeftLeg = 1, RightLeg = 1 },
 		simulate = simulate,
 		info = Rig.Measure(character, humanoid),
 	} :: any
@@ -317,13 +320,15 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 						mu.target.CFrame = j.motor.C0 * CFrame.fromEulerAnglesXYZ(math.rad(target.X), math.rad(target.Y), math.rad(target.Z))
 					end
 					local regionTorque, regionSpeed = Ragdoll.RegionTone(name)
-					local legTone = self.legTone
-					if legTone ~= 1 and (string.find(name, "Hip", 1, true) or string.find(name, "Knee", 1, true)) then
-						regionTorque *= legTone
-						regionSpeed *= math.sqrt(legTone)
-					end
-					if string.find(name, "Shoulder", 1, true) or string.find(name, "Elbow", 1, true) then
-						local armTone = self.armTone[if string.sub(name, 1, 4) == "Left" then "Left" else "Right"] or 1
+					local side = if string.sub(name, 1, 4) == "Left" then "Left" else "Right"
+					if string.find(name, "Hip", 1, true) or string.find(name, "Knee", 1, true) then
+						local legTone = self.legTone * (self.limbTone[side .. "Leg"] or 1)
+						if legTone ~= 1 then
+							regionTorque *= legTone
+							regionSpeed *= math.sqrt(legTone)
+						end
+					elseif string.find(name, "Shoulder", 1, true) or string.find(name, "Elbow", 1, true) then
+						local armTone = (self.armTone[side] or 1) * (self.limbTone[side .. "Arm"] or 1)
 						if armTone ~= 1 then
 							regionTorque *= armTone
 							regionSpeed *= math.sqrt(armTone)
@@ -366,6 +371,11 @@ local function makeDriver(character: Model, humanoid: Humanoid, simulate: boolea
 	-- One arm's muscles on top of that: 1 normal, lower = weaker and slower (someone holds it).
 	function driver.SetArmTone(self: Driver, side: string, mult: number)
 		self.armTone[side] = math.clamp(mult, 0.05, 2)
+	end
+
+	-- A hurt limb's muscles, on top of everything else: 1 unhurt, lower = weaker and slower.
+	function driver.SetLimbTone(self: Driver, limb: string, mult: number)
+		self.limbTone[limb] = math.clamp(mult, 0.05, 2)
 	end
 
 	-- Re-finds joints and muscles if the character's parts were replaced or arrived late.
