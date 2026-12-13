@@ -196,6 +196,50 @@ local function chipBurst(pos: Vector3, count: number, speed: number)
 	end
 end
 
+-- Splinters from a prop that breaks: planks of its colour fly out, tumble and lie a while
+-- (client-side only, like the chips).
+local SPLINTER_LIFE = 8
+local function splinterBurst(pos: Vector3, color: Color3, size: number)
+	local folder = chipFolder
+	if not folder then
+		local f = Instance.new("Folder")
+		f.Name = "KD_Chips"
+		f.Parent = Workspace
+		chipFolder = f
+		folder = f
+	end
+	local count = math.clamp(math.floor(size * 2.2), 6, 16)
+	for _ = 1, count do
+		local c = Instance.new("Part")
+		c.Name = "Splinter"
+		c.Size = Vector3.new(chipRng:NextNumber(0.2, 0.45), chipRng:NextNumber(0.15, 0.3), chipRng:NextNumber(0.8, 2.2))
+		c.Color = color:Lerp(Color3.new(0, 0, 0), chipRng:NextNumber(0, 0.3))
+		c.Material = Enum.Material.Wood
+		c.CanQuery = false
+		c.CanTouch = false
+		c.CastShadow = false
+		c.CollisionGroup = "KD_Chip"
+		c.CFrame = CFrame.new(pos + chipRng:NextUnitVector() * size * 0.15) * CFrame.Angles(chipRng:NextNumber(0, 6.3), chipRng:NextNumber(0, 6.3), 0)
+		local dir = chipRng:NextUnitVector()
+		c.AssemblyLinearVelocity = Vector3.new(dir.X, math.abs(dir.Y) + 0.5, dir.Z) * chipRng:NextNumber(10, 24)
+		c.AssemblyAngularVelocity = chipRng:NextUnitVector() * 14
+		c.Parent = folder
+		table.insert(chips, c)
+		task.delay(SPLINTER_LIFE, function()
+			if c.Parent then
+				TweenService:Create(c, TweenInfo.new(1), { Transparency = 1 }):Play()
+				Debris:AddItem(c, 1.1)
+			end
+		end)
+	end
+	while #chips > CHIP_MAX do
+		local old = table.remove(chips, 1)
+		if old then
+			old:Destroy()
+		end
+	end
+end
+
 -- Body-silhouette injury icon (bottom-left): each part coloured by how hurt it is, the part you
 -- were hit on flashes.
 type Silhouette = { frame: Frame, parts: { [string]: Frame } }
@@ -786,6 +830,21 @@ function HUD.Start()
 			end
 		elseif kind == "Fall" then
 			burst(pos, Color3.fromRGB(200, 180, 150), 1)
+		elseif kind == "Slam" then
+			-- slammed into a wall or a prop: a puff of dust off it and hit debris
+			local dmg = if type(damage) == "number" then damage else 10
+			burst(pos, Color3.fromRGB(214, 198, 170), math.clamp(dmg / 18, 0.6, 1.8))
+			chipBurst(pos, math.clamp(math.floor(dmg / 3), 3, 12), 12 + dmg * 0.3)
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if root and root:IsA("BasePart") and (root.Position - pos).Magnitude < 4 then
+				HUD.Flash(0.25) -- (it was us)
+			end
+		elseif kind == "PropHit" then
+			burst(pos, if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70), 0.5)
+		elseif kind == "Break" then
+			local c = if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70)
+			burst(pos, c, 1.6)
+			splinterBurst(pos, c, if type(damage) == "number" then damage else 5)
 		end
 	end)
 

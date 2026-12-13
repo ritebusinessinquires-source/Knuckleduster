@@ -20,6 +20,8 @@ local ShopService = require(script.Parent.ShopService)
 local BotService = require(script.Parent.BotService)
 local RoundService = require(script.Parent.RoundService)
 local AdminService = require(script.Parent.AdminService)
+local PropService = require(script.Parent.PropService)
+local SlamService = require(script.Parent.SlamService)
 
 MapBuilder.Build()
 if Config.SkinnedBodies then
@@ -28,6 +30,8 @@ end
 AdminService.Start() -- live physics tuning (before anyone spawns)
 MoveService.Start()
 CombatService.Start()
+PropService.Start() -- broken props come back
+SlamService.Start() -- bodies slammed into walls and props
 ShopService.Start()
 RoundService.Start() -- sets the spawn provider before anyone spawns
 CharacterService.Start()

@@ -820,6 +820,32 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	end
 end
 
+-- Damage from the world (a slam into a wall or a prop): credited to whoever is holding the
+-- fighter (they swung them into it), else to whoever last hit them if that was within
+-- Config.FallCredit seconds ("<their move> + <what>"). `effect`: the clients' effect at `pos`.
+function CombatService.WorldDamage(victim: Fighter, damage: number, what: string, pos: Vector3, partName: string?, effect: string?)
+	if damage <= 0 or victim.respawning or not victim.model.Parent then
+		return
+	end
+	local t = now()
+	local credit: Fighter? = nil
+	local info: MoveInfo? = nil
+	local holder = victim.grabbedBy
+	if holder and holder.grab and holder.grab.target == victim then
+		credit = holder
+		info = { name = what, author = 0 }
+	else
+		local last = victim.lastAttacker
+		if last and t - last.time < Config.FallCredit then
+			credit = last.fighter
+			local base = string.match(last.info.name, "^(.-) %+ ") or last.info.name -- (not "Hook + wall slam + wall slam")
+			info = { name = `{base} + {string.lower(what)}`, code = last.info.code, presetId = last.info.presetId, author = last.info.author }
+		end
+	end
+	CombatService.ApplyDamage(victim, damage, credit, info, nil, partName)
+	EffectRemote:FireAllClients(effect or "Slam", pos, damage, nil)
+end
+
 -- Shared by validated player claims and trusted server bots.
 -- Is `side`'s arm ("Left"/"Right") held by whoever grabbed `f`? (Its hits are weak.)
 local function armHeld(f: Fighter, side: string): boolean

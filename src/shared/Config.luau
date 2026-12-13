@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 41 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 42 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -65,14 +65,14 @@ Config.AdminUserIds = {} :: { number }
 -- too far) the lift and torque fade out and the fighter falls over for real.
 Config.Balance = {
 	WalkScale = 0.9, -- walking speed, as a fraction of the style's walkSpeed (legs have to keep up)
-	StandHeight = 0.95, -- pelvis height while standing, as a fraction of straight-legged height
-	LiftGain = 160, -- 1/s^2: how hard the lift corrects the pelvis height
+	StandHeight = 0.99, -- pelvis height while standing, as a fraction of straight-legged height
+	LiftGain = 185, -- 1/s^2: how hard the lift corrects the pelvis height
 	DriveGain = 10.5, -- 1/s: how hard the body chases the walking speed
 	DriveAccel = 155, -- studs/s^2: most it can accelerate or brake by itself
-	CentreGain = 14, -- standing still: how hard the hips are pulled back over the feet
-	UprightTorque = 1.55, -- hip torque, as a multiple of the body's weight x height
+	CentreGain = 22.5, -- standing still: how hard the hips are pulled back over the feet
+	UprightTorque = 1.6, -- hip torque, as a multiple of the body's weight x height
 	ChestTorque = 1.6, -- chest torque, as a multiple of the upper body's weight x torso height
-	UprightSpeed = 18, -- responsiveness of the upright torque
+	UprightSpeed = 31.5, -- responsiveness of the upright torque
 	CaptureTime = 0.02, -- s: how far ahead the centre of mass is projected (the capture point)
 	StepError = 0.3, -- studs the capture point may leave the feet before a step
 	FootDrift = 0.6, -- studs a foot may drift from where it belongs before it steps back
@@ -85,14 +85,14 @@ Config.Balance = {
 	CrouchLean = 12, -- ...degrees the body leans forward...
 	CrouchWiden = 0.15, -- ...and studs each foot moves further out
 	Stagger = -0.17, -- studs the lead (left) foot sits forward, the rear foot back
-	FallRadius = 0.8, -- studs the capture point may be outside the feet at strength 0 (+0.6 at 1)
+	FallRadius = 1.05, -- studs the capture point may be outside the feet at strength 0 (+0.6 at 1)
 	FallFade = 1.0, -- studs over which the lift and torque fade out past that
-	FallTilt = 38, -- degrees of chest tilt where support starts to fade...
+	FallTilt = 17, -- degrees of chest tilt where support starts to fade...
 	FallTiltLimit = 66, -- ...and where it is gone
 	Grace = 1.0, -- s after standing up when a stumble can't drop you
 	-- getting up: the lift raises the body to the get-up keys' height and holds it there (it can
 	-- pull down as well as push up, so the legs straightening against the floor can't throw it)
-	GetUpRise = 8, -- studs/s the body may rise at most, getting up and for RiseHold s after
+	GetUpRise = 4.5, -- studs/s the body may rise at most, getting up and for RiseHold s after
 	RiseHold = 0.5,
 	-- in the air (jump flips)
 	AirTorque = 1.2, -- torque that spins the body, as a multiple of its mass x height x 196.2
@@ -250,6 +250,26 @@ Config.MaxKnockback = 80 -- ...up to this (a killing blow flings the body, it do
 -- of the direction follows the swing; the rest points straight away from the attacker. (Never
 -- back toward the attacker.)
 Config.KnockbackSwing = 0.95
+
+-- Slams (server/SlamService): a body flung into a wall or a solid item hurts --------
+-- Only a body that's been launched counts (down, held, or hit in the last second): walking,
+-- running or dodging into a wall never hurts. The speed is how fast it was going into the
+-- surface; floors don't count (falls have their own damage).
+Config.SlamMinSpeed = 30 -- studs/s into a wall before a slam hurts (a throw goes 55)
+Config.SlamDamage = 6 -- damage at SlamMinSpeed...
+Config.SlamDamagePerSpeed = 0.8 -- ...plus this much per stud/s faster...
+Config.MaxSlamDamage = 45 -- ...up to this
+Config.SlamCooldown = 0.5 -- s between one body's slams
+
+-- Breakable props (server/PropService): crates, barrels, chairs and tables on every map. Fists,
+-- feet and bodies slammed into them break them; they come back after PropRespawn seconds, and all
+-- of them at the start of every round.
+Config.PropHealth = { Crate = 45, Barrel = 60, Chair = 30, Table = 70 }
+Config.PropMinSpeed = 16 -- studs/s (relative) before a hit hurts a prop
+Config.PropDamagePerSpeed = 1 -- prop damage per stud/s of the hit
+Config.PropBodyScale = 1.5 -- a whole body slammed into a prop hits it this much harder than a fist
+Config.PropSlamScale = 0.5 -- a body slammed into a prop takes this share of a wall slam's damage (the prop gives)
+Config.PropRespawn = 30 -- s before a broken prop comes back
 
 -- Fall damage (there are no ring-outs) -------------------------------------
 Config.FallSafeHeight = 12

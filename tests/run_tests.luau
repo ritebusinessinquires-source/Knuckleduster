@@ -600,6 +600,18 @@ do
 	assert(Injury.StrikeWith(hurt, "RightUpperLeg") < 1 and Injury.StrikeWith(hurt, "LeftUpperLeg") == 1 and Injury.StrikeWith(hurt, "Head") == 1, "a hurt leg's knee hits softer")
 	print(string.format("impacts ok (flying knee at 45 to the head %.0f, shin at 45 to the body %.0f, body slam at 30 %.0f, a bump %.1f)",
 		knee, HitMath.Damage(45, P.UpperTorso * Impact.StrikerScale("RightLowerLeg")), HitMath.Damage(30, P.UpperTorso * Impact.StrikerScale("UpperTorso")), bump))
+	-- slams (server/SlamService): a throw into a wall hurts and knocks you down, a body knocked
+	-- slowly into one doesn't; props break from a punch or two, faster from a body
+	assert(Impact.SlamDamage(Config.SlamMinSpeed - 1) == 0, "slower than SlamMinSpeed doesn't hurt")
+	local thrown = Impact.SlamDamage(Config.ThrowSpeed)
+	assert(thrown >= Config.KnockdownHit and thrown < Config.MaxHealth / 2, "a throw into a wall knocks you down, not out of the fight")
+	assert(Impact.SlamDamage(1000) == Config.MaxSlamDamage, "slams are capped")
+	assert(Config.SlamMinSpeed > Config.DodgeSpeed * 0.5 and Config.SlamMinSpeed > 16 * Config.RunSpeedMult, "running into a wall isn't a slam (and a launched check covers dodges)")
+	assert(Impact.PropDamage(Config.PropMinSpeed - 1, true) == 0, "a nudge doesn't hurt a prop")
+	local punch = Impact.PropDamage(40, false)
+	assert(punch < Config.PropHealth.Table and punch * 2 >= Config.PropHealth.Crate, "a crate takes a couple of good punches, a table more")
+	assert(Impact.PropDamage(Config.ThrowSpeed, true) >= Config.PropHealth.Crate, "a body thrown into a crate smashes it")
+	print(string.format("slams ok (thrown into a wall %.0f, into a crate %.0f; a 40 studs/s punch takes %.0f off a prop)", thrown, thrown * Config.PropSlamScale, punch))
 	-- a killing blow from any part ends the fight: health is checked against every hit's damage
 	local hookBody = HitMath.Damage(55, P.UpperTorso)
 	print(string.format("power: jab (35) body %.0f / head %.0f, hook (55) body %.0f / head %.0f, full power (%d) body %.0f / head %.0f of %d health",

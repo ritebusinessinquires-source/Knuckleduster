@@ -162,6 +162,20 @@ knob("Impacts", "ImpactStrikers.UpperArm", "Shoulder / elbow power (x part)", 0,
 knob("Impacts", "ImpactStrikers.LowerArm", "Forearm / fist power outside moves (x part)", 0, 2, 0.05)
 knob("Impacts", "ImpactStrikers.UpperLeg", "Knee power (x part)", 0, 2, 0.05)
 knob("Impacts", "ImpactStrikers.LowerLeg", "Shin / foot power (x part)", 0, 2, 0.05)
+-- Slams and props (server/SlamService, server/PropService)
+knob("Slams", "SlamMinSpeed", "Slowest slam into a wall that hurts (studs/s)", 10, 120, 1)
+knob("Slams", "SlamDamage", "Slam damage at that speed", 0, 60, 1)
+knob("Slams", "SlamDamagePerSpeed", "...plus per stud/s faster", 0, 4, 0.05)
+knob("Slams", "MaxSlamDamage", "Most damage one slam can do", 0, 150, 1)
+knob("Slams", "PropSlamScale", "Slam into a prop: share of a wall slam's damage", 0, 2, 0.05)
+knob("Slams", "PropMinSpeed", "Slowest hit that hurts a prop (studs/s)", 0, 60, 1)
+knob("Slams", "PropDamagePerSpeed", "Prop damage per stud/s of the hit", 0, 5, 0.05)
+knob("Slams", "PropBodyScale", "A body slammed into a prop hits it x (vs a fist)", 0.5, 5, 0.05)
+knob("Slams", "PropHealth.Crate", "Crate health", 5, 300, 5)
+knob("Slams", "PropHealth.Barrel", "Barrel health", 5, 300, 5)
+knob("Slams", "PropHealth.Chair", "Chair health", 5, 300, 5)
+knob("Slams", "PropHealth.Table", "Table health", 5, 300, 5)
+knob("Slams", "PropRespawn", "A broken prop comes back after (s)", 3, 300, 1)
 -- Injuries: hurt parts work worse (shared/Injury.luau)
 knob("Injuries", "Injury.Arm", "Damage that fully hurts an arm", 10, 400, 5)
 knob("Injuries", "Injury.Leg", "Damage that fully hurts a leg", 10, 400, 5)
@@ -182,7 +196,7 @@ Tuning.Knobs = knobs
 
 -- The admin menu's categories (its tabs), each a few of the sections above, in order.
 Tuning.Categories = {
-	{ name = "Combat", sections = { "Hits", "Punches", "Impacts" } },
+	{ name = "Combat", sections = { "Hits", "Punches", "Impacts", "Slams" } },
 	{ name = "Body", sections = { "Muscles", "Ragdoll", "Injuries" } },
 	{ name = "Balance", sections = { "Balance", "Stepping" } },
 	{ name = "Moving", sections = { "Movement", "Jump" } },

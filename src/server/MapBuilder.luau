@@ -1,10 +1,14 @@
 --!strict
 -- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar, the
--- Training gym and the admin test room.
+-- Training gym and the admin test room. Each stands in its own backdrop (countryside or city
+-- stretching off into the haze: nobody fights on a platform floating in the sky) and has
+-- breakable props (crates, barrels, chairs, tables: server/PropService).
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
-local ServerStorage = game:GetService("ServerStorage")
+local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
+
+local PropService = require(script.Parent.PropService)
 
 local MapBuilder = {}
 
@@ -97,6 +101,195 @@ local function torch(parent: Instance, pos: Vector3)
 	fire.Size = 3
 	fire.Heat = 4
 	fire.Parent = flame
+end
+
+-- Breakable props ------------------------------------------------------------------------------
+
+-- A stack of crates standing at `at`: `count` of them, two side by side and the rest on top.
+local function crateStack(map: string, at: CFrame, count: number)
+	local spots = { CFrame.new(-1.55, 0, 0), CFrame.new(1.55, 0, 0), CFrame.new(0, 3.02, 0) * CFrame.Angles(0, math.rad(20), 0) }
+	for i = 1, math.min(count, #spots) do
+		PropService.Spot(map, "Crate", at * spots[i])
+	end
+end
+
+-- Backdrops ------------------------------------------------------------------------------------
+-- What lies outside each arena: ground running off to the horizon and things on it, fading into
+-- the haze (Lighting's Atmosphere), so nobody fights on a platform floating in the sky. All
+-- scenery: anchored, out of reach behind the walls, cheap shapes. The maps are 2000 studs apart,
+-- so each backdrop has a 1900-stud square to itself.
+
+local BACKDROP = 1900
+
+-- The ground under and around a map, its top just under the arena's floor.
+local function backdropGround(parent: Instance, c: Vector3, color: Color3, material: Enum.Material)
+	part(parent, { Name = "Backdrop", Size = Vector3.new(BACKDROP, 2, BACKDROP), CFrame = CFrame.new(c + Vector3.new(0, -1.4, 0)), Color = color, Material = material })
+end
+
+local function scenery(parent: Instance, props: { [string]: any }): BasePart
+	props.CanTouch = false
+	return part(parent, props)
+end
+
+-- A random point in the ring between radii r0 and r1 around c (on the ground).
+local function ringPoint(rng: Random, c: Vector3, r0: number, r1: number): Vector3
+	local a = rng:NextNumber(0, math.pi * 2)
+	local r = math.sqrt(rng:NextNumber(r0 * r0, r1 * r1))
+	return c + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
+end
+
+local function tree(parent: Instance, rng: Random, pos: Vector3, scale: number)
+	local h = rng:NextNumber(7, 11) * scale
+	scenery(parent, {
+		Name = "Trunk",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(h, 1.4 * scale, 1.4 * scale),
+		CFrame = CFrame.new(pos + Vector3.new(0, h / 2, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(92, 66, 46),
+		Material = Enum.Material.Wood,
+	})
+	local green = Color3.fromRGB(rng:NextInteger(52, 78), rng:NextInteger(104, 132), rng:NextInteger(44, 62))
+	for k = 0, 1 do
+		local d = rng:NextNumber(7, 10) * scale * (1 - k * 0.3)
+		scenery(parent, {
+			Name = "Leaves",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(d, d, d),
+			CFrame = CFrame.new(pos + Vector3.new(rng:NextNumber(-1, 1) * scale, h + k * d * 0.45, rng:NextNumber(-1, 1) * scale)),
+			Color = green,
+			Material = Enum.Material.Grass,
+			CastShadow = k == 0,
+		})
+	end
+end
+
+-- A grassy hill: most of a ball sunk into the ground.
+local function hill(parent: Instance, pos: Vector3, radius: number, color: Color3)
+	scenery(parent, {
+		Name = "Hill",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(radius * 2, radius * 2, radius * 2),
+		CFrame = CFrame.new(pos - Vector3.new(0, radius * 0.62, 0)),
+		Color = color,
+		Material = Enum.Material.Grass,
+		CastShadow = false,
+	})
+end
+
+-- A mountain: a cube stood on one corner (half of it under the ground), a snow cap on the peak.
+local function mountain(parent: Instance, rng: Random, pos: Vector3, size: number)
+	local tilt = CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0) * CFrame.Angles(math.rad(35.264), 0, math.rad(45)) -- (a corner straight up)
+	scenery(parent, {
+		Name = "Mountain",
+		Size = Vector3.new(size, size, size),
+		CFrame = CFrame.new(pos) * tilt,
+		Color = Color3.fromRGB(rng:NextInteger(104, 124), rng:NextInteger(106, 122), rng:NextInteger(112, 128)),
+		Material = Enum.Material.Rock,
+		CastShadow = false,
+	})
+	-- (a cube 0.3 the size, sharing the peak: its middle 0.7 of the way up the half-diagonal)
+	local cap = size * 0.3
+	scenery(parent, {
+		Name = "Snow",
+		Size = Vector3.new(cap, cap, cap) * 1.02,
+		CFrame = CFrame.new(pos + Vector3.new(0, size * 0.866 * 0.7, 0)) * tilt,
+		Color = Color3.fromRGB(236, 240, 245),
+		Material = Enum.Material.Snow,
+		CastShadow = false,
+	})
+end
+
+-- Fields, woods, hills and mountains all round, leaving `clear` studs around the middle free.
+-- `avoid(pos)`: no trees there (something else stands there).
+local function countryside(parent: Instance, c: Vector3, rng: Random, clear: number, avoid: ((Vector3) -> boolean)?)
+	backdropGround(parent, c, Color3.fromRGB(96, 132, 72), Enum.Material.Grass)
+	for _ = 1, 70 do
+		local pos = ringPoint(rng, c, clear + 8, clear + 230)
+		if not (avoid and avoid(pos)) then
+			tree(parent, rng, pos, rng:NextNumber(1, 1.7))
+		end
+	end
+	for _ = 1, 12 do
+		hill(parent, ringPoint(rng, c, clear + 200, 520), rng:NextNumber(50, 120), Color3.fromRGB(rng:NextInteger(86, 106), rng:NextInteger(124, 144), rng:NextInteger(66, 80)))
+	end
+	for i = 1, 9 do
+		local a = (i / 9) * math.pi * 2 + rng:NextNumber(-0.25, 0.25)
+		local r = rng:NextNumber(620, 780)
+		mountain(parent, rng, c + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r), rng:NextNumber(150, 240))
+	end
+end
+
+local TONES: { { color: Color3, material: Enum.Material } } = {
+	{ color = Color3.fromRGB(150, 96, 76), material = Enum.Material.Brick },
+	{ color = Color3.fromRGB(176, 170, 160), material = Enum.Material.Concrete },
+	{ color = Color3.fromRGB(120, 118, 124), material = Enum.Material.Concrete },
+	{ color = Color3.fromRGB(196, 182, 150), material = Enum.Material.Sandstone },
+	{ color = Color3.fromRGB(96, 104, 116), material = Enum.Material.Slate },
+}
+
+-- A building with rows of windows on the side facing `look` (a point; usually the arena).
+local function building(parent: Instance, rng: Random, base: Vector3, look: Vector3, w: number, d: number, h: number)
+	local flat = Vector3.new(look.X, base.Y, look.Z)
+	local cf = CFrame.lookAt(base, flat) * CFrame.new(0, h / 2, 0)
+	local tone = TONES[rng:NextInteger(1, #TONES)]
+	scenery(parent, { Name = "Building", Size = Vector3.new(w, h, d), CFrame = cf, Color = tone.color, Material = tone.material })
+	scenery(parent, { Name = "Cornice", Size = Vector3.new(w + 0.8, 0.8, d + 0.8), CFrame = cf * CFrame.new(0, h / 2, 0), Color = tone.color:Lerp(Color3.new(0, 0, 0), 0.25), Material = tone.material })
+	local floors = math.min(14, math.floor((h - 4) / 5))
+	for k = 1, floors do
+		scenery(parent, {
+			Name = "Windows",
+			Size = Vector3.new(w - 2.4, 2, 0.3),
+			CFrame = cf * CFrame.new(0, -h / 2 + 1.5 + k * 5, -d / 2 - 0.1),
+			Color = Color3.fromRGB(58, 72, 92),
+			Material = Enum.Material.Glass,
+			Reflectance = 0.15,
+			CastShadow = false,
+		})
+	end
+end
+
+-- A city block all round: a sidewalk, buildings shoulder to shoulder just outside the arena
+-- (`inner` studs from the middle: they hide the invisible walls), towers further off.
+local function city(parent: Instance, c: Vector3, rng: Random, inner: number)
+	backdropGround(parent, c, Color3.fromRGB(64, 64, 70), Enum.Material.Asphalt)
+	for side = 0, 3 do
+		local a = side * math.pi / 2
+		local along = Vector3.new(math.cos(a), 0, math.sin(a))
+		local out = Vector3.new(-along.Z, 0, along.X)
+		-- sidewalk along the arena's edge
+		scenery(parent, {
+			Name = "Sidewalk",
+			Size = Vector3.new(inner * 2 + 20, 0.6, 9.5),
+			CFrame = CFrame.lookAt(c + out * (inner + 4.75) + Vector3.new(0, -0.1, 0), c + out * (inner + 4.75) + Vector3.new(0, -0.1, 0) + out),
+			Color = Color3.fromRGB(150, 148, 144),
+			Material = Enum.Material.Concrete,
+		})
+		-- buildings shoulder to shoulder, a street out from the middle of each side
+		local t = -inner - 30
+		while t < inner + 30 do
+			local w = rng:NextNumber(14, 26)
+			if math.abs(t + w / 2) > 9 then
+				local d = rng:NextNumber(18, 30)
+				local base = c + along * (t + w / 2) + out * (inner + 9 + d / 2)
+				building(parent, rng, base, base - out * 50, w - 0.4, d, rng:NextNumber(28, 80))
+			end
+			t += w
+		end
+		-- down that street: more buildings either side, fading off
+		for k = 1, 6 do
+			for _, s in { -1, 1 } do
+				local h = rng:NextNumber(30, 110)
+				local pos = c + out * (inner + 50 + k * 34) + along * (s * 24)
+				building(parent, rng, pos, pos - along * s, 30, 28, h)
+			end
+		end
+	end
+	-- the skyline
+	for _ = 1, 40 do
+		local pos = ringPoint(rng, c, 300, 760)
+		local w = rng:NextNumber(30, 60)
+		building(parent, rng, pos, c, w, w, rng:NextNumber(80, 300))
+	end
 end
 
 -- Courtyard (map key "Pit"): Half Punch's castle courtyard. Sandstone tiles inside a spiked
@@ -291,13 +484,61 @@ local function buildPit(): MapInfo
 		torch(model, center + c * (HALF + 5))
 	end
 	sign(model, CFrame.new(center + Vector3.new(0, 17, -WALL + 2.2)), "THE COURTYARD", Color3.fromRGB(236, 196, 104))
+
+	-- outside the walls: round towers on the corners, the keep behind the north wall, then the
+	-- countryside
+	for _, c in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
+		local base = center + c * WALL
+		scenery(model, { Name = "Tower", Shape = Enum.PartType.Cylinder, Size = Vector3.new(34, 18, 18), CFrame = CFrame.new(base + Vector3.new(0, 17, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = stone, Material = Enum.Material.Cobblestone })
+		scenery(model, { Name = "TowerTop", Shape = Enum.PartType.Cylinder, Size = Vector3.new(2, 20, 20), CFrame = CFrame.new(base + Vector3.new(0, 35, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(116, 114, 110), Material = Enum.Material.Slate })
+		for k = 0, 7 do
+			local a = k * math.pi / 4
+			scenery(model, { Name = "Merlon", Size = Vector3.new(2.6, 2.4, 1.4), CFrame = CFrame.new(base + Vector3.new(math.cos(a) * 9.3, 37.2, math.sin(a) * 9.3)) * CFrame.Angles(0, -a + math.pi / 2, 0), Color = stone, Material = Enum.Material.Cobblestone })
+		end
+		for k = 0, 2 do
+			scenery(model, { Name = "Roof", Shape = Enum.PartType.Cylinder, Size = Vector3.new(3, 14 - k * 4.5, 14 - k * 4.5), CFrame = CFrame.new(base + Vector3.new(0, 38.5 + k * 3, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(70, 52, 60), Material = Enum.Material.Slate })
+		end
+	end
+	local keep = center + Vector3.new(0, 0, -WALL - 26)
+	scenery(model, { Name = "Keep", Size = Vector3.new(40, 46, 26), CFrame = CFrame.new(keep + Vector3.new(0, 23, 0)), Color = stone, Material = Enum.Material.Cobblestone })
+	for i = -3, 3 do
+		scenery(model, { Name = "Merlon", Size = Vector3.new(3, 2.6, 1.4), CFrame = CFrame.new(keep + Vector3.new(i * 6, 47.3, 12.3)), Color = stone, Material = Enum.Material.Cobblestone })
+		scenery(model, { Name = "Merlon", Size = Vector3.new(3, 2.6, 1.4), CFrame = CFrame.new(keep + Vector3.new(i * 6, 47.3, -12.3)), Color = stone, Material = Enum.Material.Cobblestone })
+	end
+	for _, x in { -12, 12 } do
+		scenery(model, { Name = "KeepWindow", Size = Vector3.new(2.4, 5, 0.4), CFrame = CFrame.new(keep + Vector3.new(x, 34, 13.1)), Color = Color3.fromRGB(30, 28, 28), Material = Enum.Material.Slate })
+	end
+	scenery(model, { Name = "Flagpole", Size = Vector3.new(0.5, 12, 0.5), CFrame = CFrame.new(keep + Vector3.new(0, 52, 0)), Color = Color3.fromRGB(60, 50, 40), Material = Enum.Material.Wood })
+	scenery(model, { Name = "Flag", Size = Vector3.new(5, 3, 0.15), CFrame = CFrame.new(keep + Vector3.new(2.7, 56.2, 0)), Color = Color3.fromRGB(170, 40, 36), Material = Enum.Material.Fabric })
+	countryside(model, center, Random.new(11), WALL + 12, function(pos: Vector3): boolean
+		local d = pos - keep
+		return math.abs(d.X) < 28 and math.abs(d.Z) < 20
+	end)
+
+	-- breakable props: crate stacks in the corners of the ring, barrels by the rails, two market
+	-- tables with stools
+	for _, c in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
+		crateStack("Pit", CFrame.lookAt(center + c * 32, center), 3)
+	end
+	for _, d in { Vector3.new(0, 0, 1), Vector3.new(0, 0, -1), Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0) } do
+		local side = Vector3.new(d.Z, 0, -d.X)
+		PropService.Spot("Pit", "Barrel", CFrame.new(center + d * 36 + side * 1.4))
+		PropService.Spot("Pit", "Barrel", CFrame.new(center + d * 36 - side * 1.4))
+	end
+	for _, at in { Vector3.new(28, 0, -12), Vector3.new(-28, 0, 12) } do
+		local pos = center + at
+		PropService.Spot("Pit", "Table", CFrame.lookAt(pos, pos + Vector3.new(0, 0, 1)))
+		for _, o in { Vector3.new(0, 0, 3.6), Vector3.new(0, 0, -3.6) } do
+			PropService.Spot("Pit", "Chair", CFrame.lookAt(pos + o, pos))
+		end
+	end
 	model.Parent = root
 	return { name = "Pit", display = "The Courtyard", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
 end
 
 -- Rooftop: two levels joined by stairs and railings ------------------------------------------
 local function buildRooftop(): MapInfo
-	local c = Vector3.new(600, 0, 0)
+	local c = Vector3.new(2000, 0, 0)
 	local model = Instance.new("Model")
 	model.Name = "Rooftop"
 	local concrete = Color3.fromRGB(120, 120, 128)
@@ -334,9 +575,10 @@ local function buildRooftop(): MapInfo
 	-- rooftop clutter
 	part(model, { Name = "AC", Size = Vector3.new(6, 4, 5), CFrame = CFrame.new(c + Vector3.new(-12, top + 2, -28)), Color = Color3.fromRGB(180, 180, 185), Material = Enum.Material.DiamondPlate })
 	part(model, { Name = "WaterTank", Shape = Enum.PartType.Cylinder, Size = Vector3.new(8, 7, 7), CFrame = CFrame.new(c + Vector3.new(16, top + 4, -30)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(110, 80, 60), Material = Enum.Material.Wood })
-	-- street boundary
-	for _, d in { Vector3.new(55, 0, 0), Vector3.new(-55, 0, 0), Vector3.new(0, 0, 55), Vector3.new(0, 0, -55) } do
-		local size = if d.X ~= 0 then Vector3.new(1, 80, 110) else Vector3.new(110, 80, 1)
+	-- street boundary: the fronts of the buildings all round (city(), below), the sidewalk in
+	-- front of them included (and across the side streets)
+	for _, d in { Vector3.new(64.5, 0, 0), Vector3.new(-64.5, 0, 0), Vector3.new(0, 0, 64.5), Vector3.new(0, 0, -64.5) } do
+		local size = if d.X ~= 0 then Vector3.new(1, 80, 130) else Vector3.new(130, 80, 1)
 		wall(model, CFrame.new(c + d + Vector3.new(0, 40, 0)), size)
 	end
 	for _, x in { -40, -20, 0, 20, 40 } do
@@ -348,6 +590,27 @@ local function buildRooftop(): MapInfo
 		light.Parent = lamp
 	end
 	sign(model, CFrame.new(c + Vector3.new(0, 14, 2.4)), "ROOFTOP", Color3.fromRGB(120, 220, 255))
+	city(model, c, Random.new(23), 55)
+
+	-- breakable props: crates by the AC unit, barrels by the water tank, a table and chairs on the
+	-- roof; crates, barrels and two cafe tables down on the street
+	crateStack("Rooftop", CFrame.new(c + Vector3.new(-21, top, -33)), 3)
+	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(22, top, -24)))
+	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(24.5, top, -21)))
+	PropService.Spot("Rooftop", "Table", CFrame.new(c + Vector3.new(6, top, -6)))
+	PropService.Spot("Rooftop", "Chair", CFrame.lookAt(c + Vector3.new(1.5, top, -6), c + Vector3.new(6, top, -6)))
+	PropService.Spot("Rooftop", "Chair", CFrame.lookAt(c + Vector3.new(10.5, top, -6), c + Vector3.new(6, top, -6)))
+	crateStack("Rooftop", CFrame.new(c + Vector3.new(-46, 0, -46)), 3)
+	crateStack("Rooftop", CFrame.lookAt(c + Vector3.new(-46, 0, 44), c), 2)
+	for _, x in { -44, -41.5 } do
+		PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(x, 0, 8)))
+	end
+	for _, pos in { Vector3.new(30, 0, 44), Vector3.new(-8, 0, 44) } do
+		PropService.Spot("Rooftop", "Table", CFrame.new(c + pos))
+		for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
+			PropService.Spot("Rooftop", "Chair", CFrame.lookAt(c + pos + o, c + pos))
+		end
+	end
 	model.Parent = root
 	local spawns = {}
 	for i = 0, 3 do
@@ -357,55 +620,9 @@ local function buildRooftop(): MapInfo
 	return { name = "Rooftop", display = "Rooftop", spawns = spawns, center = c, model = model }
 end
 
--- Bar: tables and chairs as physics props ----------------------------------------------------
-local propTemplates: Folder
-
-local function weldModel(m: Model)
-	local primary = m.PrimaryPart :: BasePart
-	for _, p in m:GetDescendants() do
-		if p:IsA("BasePart") and p ~= primary then
-			local w = Instance.new("WeldConstraint")
-			w.Part0 = primary
-			w.Part1 = p
-			w.Parent = p
-		end
-	end
-	for _, p in m:GetDescendants() do
-		if p:IsA("BasePart") then
-			p.Anchored = false
-		end
-	end
-end
-
-local function table_(at: CFrame): Model
-	local m = Instance.new("Model")
-	m.Name = "Table"
-	local wood = Color3.fromRGB(120, 80, 50)
-	local top = part(m, { Name = "Top", Size = Vector3.new(6, 0.5, 4), CFrame = at * CFrame.new(0, 3, 0), Color = wood, Material = Enum.Material.Wood })
-	for _, o in { Vector3.new(2.6, 0, 1.6), Vector3.new(-2.6, 0, 1.6), Vector3.new(2.6, 0, -1.6), Vector3.new(-2.6, 0, -1.6) } do
-		part(m, { Name = "Leg", Size = Vector3.new(0.4, 2.75, 0.4), CFrame = at * CFrame.new(o + Vector3.new(0, 1.375, 0)), Color = wood, Material = Enum.Material.Wood })
-	end
-	m.PrimaryPart = top
-	weldModel(m)
-	return m
-end
-
-local function chair(at: CFrame): Model
-	local m = Instance.new("Model")
-	m.Name = "Chair"
-	local wood = Color3.fromRGB(95, 62, 40)
-	local seat = part(m, { Name = "Seat", Size = Vector3.new(2, 0.4, 2), CFrame = at * CFrame.new(0, 1.9, 0), Color = wood, Material = Enum.Material.Wood })
-	part(m, { Name = "Back", Size = Vector3.new(2, 2, 0.3), CFrame = at * CFrame.new(0, 3.1, 0.85), Color = wood, Material = Enum.Material.Wood })
-	for _, o in { Vector3.new(0.8, 0, 0.8), Vector3.new(-0.8, 0, 0.8), Vector3.new(0.8, 0, -0.8), Vector3.new(-0.8, 0, -0.8) } do
-		part(m, { Name = "Leg", Size = Vector3.new(0.3, 1.7, 0.3), CFrame = at * CFrame.new(o + Vector3.new(0, 0.85, 0)), Color = wood, Material = Enum.Material.Wood })
-	end
-	m.PrimaryPart = seat
-	weldModel(m)
-	return m
-end
-
+-- Bar ------------------------------------------------------------------------------------
 local function buildBar(): MapInfo
-	local c = Vector3.new(-600, 0, 0)
+	local c = Vector3.new(-2000, 0, 0)
 	local model = Instance.new("Model")
 	model.Name = "Bar"
 	local W, D, H = 84, 64, 18
@@ -450,19 +667,22 @@ local function buildBar(): MapInfo
 	sign(model, CFrame.new(c + Vector3.new(0, 13, -D / 2 + 0.8)), "THE KNUCKLE BAR", Color3.fromRGB(255, 120, 120))
 	model.Parent = root
 
-	-- props live in ServerStorage and are re-cloned every round
-	propTemplates = Instance.new("Folder")
-	propTemplates.Name = "BarProps"
+	-- tables with a chair either side, chairs along the counter, crates and barrels in the corners
 	for _, pos in { Vector3.new(-20, 0, 6), Vector3.new(0, 0, 10), Vector3.new(20, 0, 6), Vector3.new(-12, 0, 20), Vector3.new(12, 0, 20) } do
-		table_(CFrame.new(c + pos)).Parent = propTemplates
+		PropService.Spot("Bar", "Table", CFrame.new(c + pos))
 		for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
-			chair(CFrame.lookAt(c + pos + o, c + pos)).Parent = propTemplates
+			PropService.Spot("Bar", "Chair", CFrame.lookAt(c + pos + o, c + pos))
 		end
 	end
 	for i = -5, 5, 2 do
-		chair(CFrame.new(c + Vector3.new(i * 4, 0, -D / 2 + 10.5))).Parent = propTemplates
+		PropService.Spot("Bar", "Chair", CFrame.new(c + Vector3.new(i * 4, 0, -D / 2 + 10.5)))
 	end
-	propTemplates.Parent = ServerStorage
+	for _, x in { -1, 1 } do
+		crateStack(model.Name, CFrame.new(c + Vector3.new(x * 34, 0, -D / 2 + 4)), 3)
+		PropService.Spot("Bar", "Barrel", CFrame.new(c + Vector3.new(x * 38, 0, D / 2 - 4)))
+		PropService.Spot("Bar", "Barrel", CFrame.new(c + Vector3.new(x * 35, 0, D / 2 - 3.5)))
+	end
+	city(model, c, Random.new(31), 52)
 
 	local spawns = {}
 	for i = 0, 7 do
@@ -473,23 +693,14 @@ local function buildBar(): MapInfo
 	return { name = "Bar", display = "The Knuckle Bar", spawns = spawns, center = c, model = model }
 end
 
+-- Every breakable prop on the map back where it started (the start of a round).
 function MapBuilder.ResetProps(mapName: string)
-	if mapName ~= "Bar" or not propTemplates then
-		return
-	end
-	local map = MapBuilder.Maps.Bar
-	local existing = map.model:FindFirstChild("Props")
-	if existing then
-		existing:Destroy()
-	end
-	local props = propTemplates:Clone()
-	props.Name = "Props"
-	props.Parent = map.model
+	PropService.Reset(mapName)
 end
 
 -- Training gym ----------------------------------------------------------------------------
 local function buildTraining(): MapInfo
-	local c = Vector3.new(0, 0, 600)
+	local c = Vector3.new(0, 0, 2000)
 	local model = Instance.new("Model")
 	model.Name = "Training"
 	part(model, { Name = "Floor", Size = Vector3.new(130, 2, 130), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(60, 66, 78), Material = Enum.Material.SmoothPlastic })
@@ -517,6 +728,20 @@ local function buildTraining(): MapInfo
 	part(model, { Name = "LedgeRamp", Size = Vector3.new(math.sqrt(38 ^ 2 + 18 ^ 2), 1, 8), CFrame = CFrame.new(c + Vector3.new(-17, 8.6, 40)) * CFrame.Angles(0, 0, -math.atan(18 / 38)), Color = Color3.fromRGB(80, 86, 100), Material = Enum.Material.Concrete })
 	sign(model, CFrame.new(c + Vector3.new(0, 9, -64.2)), "TRAINING GYM", Color3.fromRGB(120, 220, 255))
 	sign(model, CFrame.new(c + Vector3.new(-44, 21, 31.6)), "FALL TEST", Color3.fromRGB(255, 220, 120))
+	countryside(model, c, Random.new(41), 75)
+
+	-- breakable props to throw people into: a row of crates along the east wall, barrels, a table
+	-- and chairs
+	for _, z in { -12, -4, 4, 12 } do
+		crateStack("Training", CFrame.lookAt(c + Vector3.new(60, 0, z), c + Vector3.new(0, 0, z)), if z == -4 or z == 12 then 3 else 2)
+	end
+	for _, pos in { Vector3.new(-56, 0, -44), Vector3.new(-53, 0, -46), Vector3.new(-56, 0, -48) } do
+		PropService.Spot("Training", "Barrel", CFrame.new(c + pos))
+	end
+	PropService.Spot("Training", "Table", CFrame.new(c + Vector3.new(40, 0, 40)))
+	for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
+		PropService.Spot("Training", "Chair", CFrame.lookAt(c + Vector3.new(40, 0, 40) + o, c + Vector3.new(40, 0, 40)))
+	end
 	model.Parent = root
 	local spawns = {}
 	for i = 0, 7 do
@@ -529,7 +754,7 @@ end
 -- An empty box with a grid floor and a row of training dummies, for admins to try physics changes
 -- (F2) on. Only admins can go there (the Admin button; RoundService).
 local function buildAdmin(): MapInfo
-	local c = Vector3.new(0, 0, -600)
+	local c = Vector3.new(0, 0, -2000)
 	local model = Instance.new("Model")
 	model.Name = "AdminRoom"
 	local size = 90
@@ -556,6 +781,19 @@ local function buildAdmin(): MapInfo
 	end
 	MapBuilder.AdminDummySpots = spots
 	sign(model, CFrame.new(c + Vector3.new(0, 10, -half + 0.8)), "ADMIN ROOM", Color3.fromRGB(255, 170, 80))
+	countryside(model, c, Random.new(53), half + 10)
+
+	-- breakable props behind the dummies (knock a dummy into them), a table and chairs, barrels
+	for _, x in { -30, -15, 0, 15, 30 } do
+		crateStack("Admin", CFrame.lookAt(c + Vector3.new(x, 0, -38), c + Vector3.new(x, 0, 0)), if x == 0 then 3 else 2)
+	end
+	PropService.Spot("Admin", "Table", CFrame.new(c + Vector3.new(30, 0, 26)))
+	for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
+		PropService.Spot("Admin", "Chair", CFrame.lookAt(c + Vector3.new(30, 0, 26) + o, c + Vector3.new(30, 0, 26)))
+	end
+	for _, pos in { Vector3.new(-34, 0, 30), Vector3.new(-31, 0, 32) } do
+		PropService.Spot("Admin", "Barrel", CFrame.new(c + pos))
+	end
 	model.Parent = root
 	local spawns = {}
 	for i = 0, 3 do
@@ -573,7 +811,15 @@ function MapBuilder.Build()
 	MapBuilder.Maps.Bar = buildBar()
 	MapBuilder.Training = buildTraining()
 	MapBuilder.Admin = buildAdmin()
-	MapBuilder.ResetProps("Bar")
+	-- haze: the backdrops fade into it at the horizon instead of ending
+	local air = Lighting:FindFirstChildOfClass("Atmosphere") or Instance.new("Atmosphere")
+	air.Density = 0.34
+	air.Offset = 0.12
+	air.Color = Color3.fromRGB(200, 196, 188)
+	air.Decay = Color3.fromRGB(116, 124, 138)
+	air.Glare = 0.1
+	air.Haze = 1.4
+	air.Parent = Lighting
 end
 
 function MapBuilder.Get(name: string): MapInfo

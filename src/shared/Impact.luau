@@ -85,6 +85,24 @@ function Impact.Name(partName: string, airborne: boolean): string
 	return if airborne then "Flying " .. name else name
 end
 
+-- Damage for a body slammed into a wall at `speed` studs/s (into the surface); 0 below
+-- Config.SlamMinSpeed (server/SlamService).
+function Impact.SlamDamage(speed: number): number
+	if speed < Config.SlamMinSpeed then
+		return 0
+	end
+	return math.min(Config.MaxSlamDamage, Config.SlamDamage + (speed - Config.SlamMinSpeed) * Config.SlamDamagePerSpeed)
+end
+
+-- Damage a prop takes from a hit at `speed` studs/s (relative); `body`: a whole body slammed into
+-- it rather than a fist or a foot.
+function Impact.PropDamage(speed: number, body: boolean): number
+	if speed < Config.PropMinSpeed then
+		return 0
+	end
+	return speed * Config.PropDamagePerSpeed * (if body then Config.PropBodyScale else 1)
+end
+
 -- The point of `s` nearest `p`'s centre (where the two meet, near enough).
 local function nearestPoint(s: BasePart, p: BasePart): Vector3
 	local lp = s.CFrame:PointToObjectSpace(p.Position)
