@@ -15,7 +15,7 @@ and new players start in a tutorial ring where the tutorial plays by itself: spi
 
 - Design: [docs/GDD.md](docs/GDD.md)
 - Experience: universe `10784154856`, start place `115902839804555`
-- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live sliders (142 values, in tabs: Combat, Body, Balance, Moving, Hands, Grabs, World; Combat also holds slams and breakable props, World the clothing settings). Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
+- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live sliders (144 values, in tabs: Combat, Body, Balance, Moving, Hands, Grabs, World; Combat also holds slams and breakable props, World the clothing settings). Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
 
 ## Layout
 

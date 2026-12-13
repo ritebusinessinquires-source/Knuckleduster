@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 50 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 51 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -265,9 +265,16 @@ Config.SlamAnySpeed = 55 -- studs/s into a wall that hurts any body, launched or
 -- down from a throw or a launch): damage by how fast it came down. Tipping over where you stand
 -- comes down at about 25 studs/s and doesn't hurt.
 Config.FloorSlamMinSpeed = 32
-Config.FloorSlamDamage = 6 -- damage at FloorSlamMinSpeed...
+-- A body its holder drives into the floor (still held as it lands, or let go just then) hurts
+-- from this speed: their arms swing it down, so it never comes down as fast as a fall.
+Config.HeldSlamMinSpeed = 20
+Config.FloorSlamDamage = 6 -- damage at FloorSlamMinSpeed (or HeldSlamMinSpeed)...
 Config.FloorSlamDamagePerSpeed = 0.7 -- ...plus this much per stud/s faster...
 Config.MaxFloorSlamDamage = 40 -- ...up to this
+-- Coming down on the body you're slamming (holding it, or let go of it this long ago and still
+-- next to it): it breaks your fall. No fall damage, and if you topple it's no knockdown: you can
+-- get up at once.
+Config.SlamCushionTime = 1
 
 -- Breakable props (server/PropService): crates, barrels, chairs and tables on every map. Fists,
 -- feet and bodies slammed into them break them; they come back after PropRespawn seconds, and all

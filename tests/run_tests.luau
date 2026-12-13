@@ -1240,13 +1240,21 @@ do
 		print(`floor slam: tip {tip}, slowest {low}, from a jump {jump}, cap {huge}`)
 		bad += 1
 	end
+	-- driven down by its holder: it hurts from a lower speed, and a jump slam knocks it down
+	local heldSoft = Impact.FloorSlamDamage(Config.HeldSlamMinSpeed - 1, true)
+	local heldLow = Impact.FloorSlamDamage(Config.HeldSlamMinSpeed, true)
+	local heldJump = Impact.FloorSlamDamage(Config.JumpVelocity, true)
+	if heldSoft ~= 0 or heldLow <= 0 or heldJump < Config.KnockdownHit or heldJump <= jump or Config.HeldSlamMinSpeed >= Config.FloorSlamMinSpeed then
+		print(`held slam: below {heldSoft}, slowest {heldLow}, jump slam {heldJump} (knockdown at {Config.KnockdownHit})`)
+		bad += 1
+	end
 	if Config.LethalFall <= Config.FallSafeHeight or Config.LethalFall > 22 then
 		print("floor slam: a fall off the roof (22 studs) should kill; a normal fall shouldn't")
 		bad += 1
 	end
 	failures += bad
 	if bad == 0 then
-		print(string.format("floor slams ok (tipping over 0, from a jump %.0f, most %d; falls of %d+ studs kill)", jump, Config.MaxFloorSlamDamage, Config.LethalFall))
+		print(string.format("floor slams ok (tipping over 0, from a jump %.0f, jump slam %.0f, most %d; falls of %d+ studs kill)", jump, heldJump, Config.MaxFloorSlamDamage, Config.LethalFall))
 	end
 end
 

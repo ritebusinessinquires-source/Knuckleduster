@@ -1047,8 +1047,10 @@ function HUD.Start()
 		-- (our own fall shows the moment we report it; the server's knockdown follows)
 		-- (hanging limp in someone's hands isn't down: that comes when they slam you. Let go of,
 		-- you still get up the same way: `lying`)
+		-- (nor toppling onto the body you're slamming: it breaks your fall)
 		local lying = char:GetAttribute("Downed") == true or FighterController.Falling()
-		local downedNow = lying and char:GetAttribute("Hanging") ~= true
+		local holding = char:GetAttribute("Grabbing") == true
+		local downedNow = (char:GetAttribute("Downed") == true and char:GetAttribute("Hanging") ~= true) or (FighterController.Falling() and not holding)
 		local injury = Injury.Read(char)
 		local now = os.clock()
 		for region, f in silParts do

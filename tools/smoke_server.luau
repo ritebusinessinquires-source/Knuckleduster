@@ -224,5 +224,57 @@ step("a lifted body hangs, and a slam knocks it down for real", function()
 	assert(downs == 1 and held.downed and not held.hanging, "the slam didn't knock it down")
 	M.CombatService.ReleaseGrab(holder, false)
 end)
+step("toppling onto the body you're slamming isn't a knockdown", function()
+	local pair = {}
+	for model, f in M.CombatService.All() do
+		if f.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not f.downed and not f.grab and not f.grabbedBy then
+			table.insert(pair, f)
+			if #pair == 2 then
+				break
+			end
+		end
+	end
+	assert(#pair == 2, "not two dummies to try it on")
+	local holder, held = pair[1], pair[2]
+	for _, f in pair do
+		for _, d in f.model:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+			end
+		end
+	end
+	local at = holder.root.CFrame
+	held.model:PivotTo(held.model:GetPivot() + (at.Position + at.LookVector * 2.2 - held.root.Position))
+	holder.grabCooldownUntil = 0
+	holder.stamina = Config.MaxStamina
+	local ok, why = M.CombatService.TryGrab(holder, held, "Right")
+	assert(ok, `couldn't take hold: {why}`)
+	local downs = 0
+	M.CombatService.OnKnockdown(function(_, victim)
+		if victim == holder then
+			downs += 1
+		end
+	end)
+	-- the holder comes down from a jump and topples over onto its back by the floor
+	holder.jumpAirUntil = os.clock() + 2
+	holder.fallGrace = 0
+	holder.lastHit = -math.huge
+	holder.model:PivotTo(holder.model:GetPivot() * CFrame.Angles(math.rad(-90), 0, 0))
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { holder.model, held.model }
+	local lower = holder.model:FindFirstChild("LowerTorso") :: BasePart
+	local r = workspace:Raycast(lower.Position, Vector3.new(0, -20, 0), params)
+	assert(r, "no floor under the holder")
+	holder.model:PivotTo(holder.model:GetPivot() - Vector3.new(0, lower.Position.Y - r.Position.Y - 0.8, 0))
+	task.wait(0.5)
+	print(`  holder downed {holder.downed}, hanging {holder.hanging}, can get up {holder.canGetUp}, knockdowns {downs}`)
+	assert(holder.downed, "it didn't topple")
+	assert(downs == 0, "toppling onto the body counted as a knockdown")
+	assert(holder.hanging and holder.canGetUp, "it can't get up at once")
+	assert(holder.grab == nil, "it kept hold")
+	local credit = M.CombatService.WorldCredit(held, "Floor Slam")
+	assert(credit == holder, "a slam just after letting go isn't credited to the slammer")
+end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

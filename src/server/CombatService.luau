@@ -806,6 +806,7 @@ end
 -- slam into the floor or a wall, a throw, a punch) lands as on a standing fighter: it knocks it
 -- down for real (out cold, if it's big enough), with the full fling. Let go of, it lies limp and
 -- gets up as if it had been knocked down, still hanging (and as easy to hurt) until it's up.
+-- (A slammer that topples onto the body it slammed goes down the same way: see fallOver.)
 local function hang(f: Fighter, t: number)
 	f.fallTime = 0
 	f.hanging = true
@@ -938,6 +939,36 @@ end
 -- fighter (they swung them into it), else to whoever last hit them if that was within
 -- Config.FallCredit seconds ("<their move> + <what>"). `effect`: the clients' effect at `pos`;
 -- `push`: a shove that goes with it (a hazard throwing the body).
+-- Whoever let go of `victim` within the last `within` seconds (it was in their hands), if anyone.
+local function letGoBy(victim: Fighter, t: number, within: number): Fighter?
+	for _, other in fighters do
+		if other.releasedTarget == victim and t - other.releasedAt < within and other.model.Parent then
+			return other
+		end
+	end
+	return nil
+end
+
+-- Was `victim` let go of in the last `within` seconds? (A body slammed down just as it was let go.)
+function CombatService.LetGoOf(victim: Fighter, t: number, within: number): boolean
+	return letGoBy(victim, t, within) ~= nil
+end
+
+-- Is `f` coming down on the body it's slamming (holding it, or let go of it a moment ago and still
+-- right by it)? That body breaks its fall (Config.SlamCushionTime): no fall damage, no floor slam,
+-- and toppling over isn't a knockdown (see fallOver).
+function CombatService.Cushioned(f: Fighter, t: number): boolean
+	local g = f.grab
+	if g and g.target.model.Parent then
+		return true
+	end
+	local other = f.releasedTarget
+	return other ~= nil
+		and t - f.releasedAt < Config.SlamCushionTime
+		and other.model.Parent ~= nil
+		and (other.root.Position - f.root.Position).Magnitude < 7
+end
+
 -- Who gets the credit for the world hurting `victim` right now (see WorldDamage), and the kill
 -- feed's name for it.
 function CombatService.WorldCredit(victim: Fighter, what: string): (Fighter?, MoveInfo?)
@@ -949,6 +980,11 @@ function CombatService.WorldCredit(victim: Fighter, what: string): (Fighter?, Mo
 	if last and now() - last.time < Config.FallCredit and last.fighter.model.Parent then
 		local base = string.match(last.info.name, "^(.-) %+ ") or last.info.name -- (not "Hook + wall slam + wall slam")
 		return last.fighter, { name = `{base} + {string.lower(what)}`, code = last.info.code, presetId = last.info.presetId, author = last.info.author }
+	end
+	-- (slammed down just as they let go of it: still theirs)
+	local releaser = letGoBy(victim, now(), Config.SlamCushionTime)
+	if releaser then
+		return releaser, { name = what, author = 0 }
 	end
 	return nil, nil
 end
@@ -1694,6 +1730,13 @@ local function fallOver(f: Fighter, t: number)
 		hang(f, t)
 		return
 	end
+	if t - f.lastHit > 1 and CombatService.Cushioned(f, t) then
+		-- toppled coming down on the body it's slamming: that broke its fall. Down for a moment,
+		-- not knocked down (no kill feed, nobody scores), and it can get up at once (it lets go)
+		hang(f, t)
+		f.downUntil = t
+		return
+	end
 	local credit = fallCredit(f, t, Config.FallCredit)
 	local info: MoveInfo = if credit
 		then { name = credit.info.name, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author }
@@ -1843,7 +1886,8 @@ local function upkeep(dt: number)
 			if f.jumpAt > f.lastHit and t - f.jumpAt < 4 then
 				drop = math.min(drop, f.jumpFromY - pos.Y)
 			end
-			if drop > Config.FallSafeHeight then
+			-- (coming down on the body it's slamming: that took the fall)
+			if drop > Config.FallSafeHeight and not CombatService.Cushioned(f, t) then
 				local damage = math.min(Config.MaxFallDamage, (drop - Config.FallSafeHeight) * Config.FallDamagePerStud)
 				if drop >= Config.LethalFall then
 					damage = f.health + 100 -- (off a roof onto the street: nobody gets up from that)

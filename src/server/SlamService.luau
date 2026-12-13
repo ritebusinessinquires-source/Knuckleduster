@@ -7,8 +7,10 @@
 -- a surface that faces sideways or down, it takes damage for how fast it went into that surface
 -- (shared/Impact.SlamDamage). A launched body slammed down onto the floor (held through a jump
 -- and dropped, a ragdoll coming down from a throw or a launch) is hurt by how fast it came down
--- (shared/Impact.FloorSlamDamage), with the same dust and debris (a body its holder jumped with and
--- still holds lands with them: only speed beyond theirs counts). Only a body that was launched
+-- (shared/Impact.FloorSlamDamage), with the same dust and debris: the fastest its torso came down
+-- (whichever part of it). A body its holder drives into the floor (still held as it lands, or let
+-- go just then) hurts from a lower speed (Config.HeldSlamMinSpeed), and the holder, coming down
+-- on it, isn't slammed themselves (CombatService.Cushioned). Only a body that was launched
 -- counts (down, held, or hit in the last second), so walking or running into a wall never hurts
 -- (only something going Config.SlamAnySpeed does). The damage is credited to whoever holds the
 -- body (they swung it into the wall) or whoever last hit it.
@@ -41,9 +43,18 @@ local REACH = 3.5 -- studs from the body's middle to the surface it stopped agai
 local LAUNCHED = 1 -- s after a hit a body still counts as launched
 local PROP_COOLDOWN = 0.35 -- s between one fighter's hits on the same prop
 local RAY_PARTS = { "UpperTorso", "Head", "LowerTorso" }
+-- (the torso, not the head: a head whips down fast when a body merely tips over)
+local DOWN_PARTS = { "HumanoidRootPart", "LowerTorso", "UpperTorso" }
 local BODY_KINDS = { Head = true, Torso = true }
 
-type Track = { v: { Vector3 }, t: { number }, cool: number, floorCool: number, props: { [Model]: number } }
+type Track = {
+	v: { Vector3 }, -- the root's velocity, each frame of the window
+	down: { number }, -- how fast the torso came down (its fastest part), each frame
+	t: { number },
+	cool: number,
+	floorCool: number,
+	props: { [Model]: number },
+}
 local tracks: { [Model]: Track } = {}
 
 -- the world only (no bodies), and not the props (they have their own check)
@@ -99,27 +110,39 @@ end
 
 local EffectRemote: RemoteEvent
 
+-- How fast the body's torso is coming down right now (its fastest part; studs/s, downward).
+local function downNow(f: CombatService.Fighter): number
+	local best = 0
+	for _, name in DOWN_PARTS do
+		local p = f.model:FindFirstChild(name)
+		if p and p:IsA("BasePart") then
+			best = math.max(best, -p.AssemblyLinearVelocity.Y)
+		end
+	end
+	return best
+end
+
 -- The fastest the body came down in the window (studs/s, downward), or 0.
 local function fastestDown(tr: Track): number
 	local best = 0
-	for _, v in tr.v do
-		best = math.max(best, -v.Y)
+	for _, d in tr.down do
+		best = math.max(best, d)
 	end
 	return best
 end
 
 -- A launched body slammed down onto the floor: hurt by how fast it came down, dust and debris.
-local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, v: Vector3)
+local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, now: number)
 	local down = fastestDown(tr)
-	-- carried up by its holder's own jump and still held, it comes down with them: only how much
-	-- faster than its holder it was driven into the floor counts
-	local by = f.grabbedBy
-	if by and f.jumpAt > f.lastHit and t - f.jumpAt < 4 then
-		local theirs = tracks[by.model]
-		down -= if theirs then fastestDown(theirs) else 0
-	end
-	if down < Config.FloorSlamMinSpeed * 0.8 or t < tr.floorCool or v.Y + down < down * 0.6 then
+	-- driven down by whoever holds it (a jump slam, or swung into the floor by the arms)
+	local held = f.grabbedBy ~= nil or CombatService.LetGoOf(f, t, 0.3)
+	local min = if held then Config.HeldSlamMinSpeed else Config.FloorSlamMinSpeed
+	-- (stopped: it lost most of that speed against the floor)
+	if down < min * 0.8 or t < tr.floorCool or now > down * 0.4 then
 		return
+	end
+	if CombatService.Cushioned(f, t) then
+		return -- (the slammer came down on the body it slammed: that took the blow)
 	end
 	for _, name in RAY_PARTS do
 		local p = f.model:FindFirstChild(name)
@@ -127,7 +150,7 @@ local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, v: Vect
 			local r = Workspace:Raycast(p.Position, Vector3.new(0, -REACH, 0), rayParams)
 			if r and r.Normal.Y >= 0.6 then
 				tr.floorCool = t + 0.6
-				local damage = Impact.FloorSlamDamage(down)
+				local damage = Impact.FloorSlamDamage(down, held)
 				if damage > 0 and t - f.fallHurtAt > 0.5 then
 					-- (the fall it was is paid for here: its height won't count again)
 					f.peakY = f.root.Position.Y
@@ -143,18 +166,21 @@ end
 
 local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 	local v = f.root.AssemblyLinearVelocity
+	local now = downNow(f)
 	table.insert(tr.v, v)
+	table.insert(tr.down, now)
 	table.insert(tr.t, t)
 	while #tr.t > 0 and t - tr.t[1] > WINDOW do
 		table.remove(tr.t, 1)
 		table.remove(tr.v, 1)
+		table.remove(tr.down, 1)
 	end
 	if t < tr.cool then
 		return
 	end
 	local flung = launched(f, t)
 	if flung and t >= tr.floorCool then
-		floorSlam(f, tr, t, v)
+		floorSlam(f, tr, t, now)
 	end
 	local fast = peak(tr)
 	if not fast or not (flung or fast.Magnitude >= Config.SlamAnySpeed) then
@@ -184,6 +210,7 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 	end
 	tr.cool = t + Config.SlamCooldown
 	table.clear(tr.v)
+	table.clear(tr.down)
 	table.clear(tr.t)
 	CombatService.WorldDamage(f, Impact.SlamDamage(speed), "Wall Slam", hit.Position, from, "Slam")
 end
@@ -253,7 +280,7 @@ local function step()
 		end
 		local tr = tracks[model]
 		if not tr then
-			tr = { v = {}, t = {}, cool = 0, floorCool = 0, props = {} }
+			tr = { v = {}, down = {}, t = {}, cool = 0, floorCool = 0, props = {} }
 			tracks[model] = tr
 		end
 		propHits(f, tr, t)
