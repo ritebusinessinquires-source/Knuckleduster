@@ -12,7 +12,7 @@ the presets (start one from an editable copy of any class move).
 
 - Design: [docs/GDD.md](docs/GDD.md)
 - Experience: universe `10784154856`, start place `115902839804555`
-- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live physics sliders (123 values, in tabs: Combat, Body, Balance, Moving, Hands, Grabs, World). Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
+- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live sliders (125 values, in tabs: Combat, Body, Balance, Moving, Hands, Grabs, World; World also holds the clothing settings). Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
 
 ## Layout
 

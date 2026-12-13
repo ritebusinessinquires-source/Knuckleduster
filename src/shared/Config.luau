@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 40 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 41 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -39,6 +39,15 @@ Config.PunchStep = 9.5 -- studs/s step forward as the fist goes out (moves with 
 -- The torso, arms and legs as skinned meshes that stretch round the joints (Body.LoadSkins);
 -- false: rounded blocks with knuckles at the joints.
 Config.SkinnedBodies = true
+
+-- Classic clothing on a skinned body (Body.Dress). 0: flat pictures on the blocks' faces (they
+-- can't bend, so skin shows where a joint stretches); 1: both; 2: wrapped onto the body's own
+-- surface, so it stretches round the joints with the skin. (Rounded-block bodies always use the
+-- flat pictures.)
+Config.ClothWrap = 2
+-- 1 reverses the wrapped clothing's offsets (which way a Texture's offset runs isn't documented;
+-- if the wrapped clothes come out scrambled, this puts them right).
+Config.ClothFlip = 0
 
 -- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
 -- Who may change the physics live for a whole server. TuningForEveryone: everybody (fine while the

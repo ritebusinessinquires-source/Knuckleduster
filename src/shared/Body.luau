@@ -15,6 +15,8 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
+local Config = require(script.Parent.Config)
+
 local Body = {}
 
 Body.Group = "KD_Body" -- body parts: collide with the world, other fighters and their own limbs
@@ -562,12 +564,20 @@ function Body.Build(o: Options): Model
 end
 
 -- Clothing -----------------------------------------------------------------------------------
--- Classic clothing templates (585 x 559) painted onto the blocks the way R6 shows them: each face
--- of the torso, arms and legs shows its square of the template, split between the two parts of
--- a limb at the joint. Pants go on first, the shirt over them, a T-shirt on the chest last. Each
--- picture covers its whole face, the rounded edges too: stretched out to the box's edge, so no
--- skin shows along the bevels (a flat picture can't bend round the curve: over the rounded edge
--- it sits just in front of it).
+-- Classic clothing templates (585 x 559) shown the way R6 shows them: each face of the torso, arms
+-- and legs shows its square of the template, split between the two parts of a limb at the joint.
+-- Pants go on first, the shirt over them, a T-shirt on the chest last.
+--
+-- A skinned body wears its clothes wrapped (Config.ClothWrap 2): each square is a Texture on the
+-- block's face. On a MeshPart a Texture lies on the mesh's own surface, so it covers the rounded
+-- edges and bends with the skin: where a joint stretches (the waist leaning over, a thigh lifted
+-- to sit) the cloth stretches with it instead of the skin showing through a gap. A Texture repeats
+-- from the middle of the face on a mesh part, so its tile size sets the picture's scale and its
+-- offset picks the square of the template that lands on the face.
+--
+-- Rounded-block bodies (and ClothWrap 0) get flat pictures instead: a SurfaceGui on each face with
+-- the square cropped out of the template, stretched out to the box's edge so no skin shows along
+-- the bevels (a flat picture can't bend round the curve or a joint).
 
 local TEMPLATE = Vector2.new(585, 559)
 type Rect = { number } -- x, y, w, h in template pixels
@@ -602,20 +612,18 @@ local SIDE_FACES = { "Front", "Back", "Left", "Right" }
 
 type Layer = { image: string, rects: { [string]: Rect }, sheet: Vector2 }
 
--- How far in from each edge of a face the picture stops (studs): left, right, top, bottom as the
--- face is seen, then the face's width and height. Nowhere: it runs right out over the bevels.
-local function faceInset(p: BasePart, face: string): (number, number, number, number, number, number)
+-- A face's width and height (studs) as it is seen.
+local function faceSize(p: BasePart, face: string): (number, number)
 	local size = p.Size
-	local w, h = size.X, size.Y
 	if face == "Left" or face == "Right" then
-		w = size.Z
+		return size.Z, size.Y
 	elseif face == "Top" or face == "Bottom" then
-		h = size.Z
+		return size.X, size.Z
 	end
-	return 0, 0, 0, 0, w, h
+	return size.X, size.Y
 end
 
--- The picture area of a face: a frame in the face's SurfaceGui, fitted to its flat part.
+-- The picture area of a face: a SurfaceGui covering the whole face (bevels included).
 local function faceGui(p: BasePart, face: string): GuiObject
 	local name = `KD_Cloth{face}`
 	local g = p:FindFirstChild(name)
@@ -630,23 +638,25 @@ local function faceGui(p: BasePart, face: string): GuiObject
 	s.PixelsPerStud = 48
 	s.LightInfluence = 1
 	s.ClipsDescendants = true
-	local l, r, t, b, w, h = faceInset(p, face)
 	local f = Instance.new("Frame")
 	f.Name = "Area"
 	f.BackgroundTransparency = 1
 	f.BorderSizePixel = 0
 	f.ClipsDescendants = true
-	f.Position = UDim2.fromScale(l / w, t / h)
-	f.Size = UDim2.fromScale(1 - (l + r) / w, 1 - (t + b) / h)
+	f.Size = UDim2.fromScale(1, 1)
 	f.Parent = s
 	s.Parent = p
 	return f
 end
 
--- Shows rows v0..v1 (0 = top, 1 = bottom) of a rectangle of an image across a face's picture area.
-local function crop(g: GuiObject, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
-	local x, w, h = r[1], r[3], r[4] * (v1 - v0)
-	local top = r[2] + r[4] * v0
+-- Rows v0..v1 (0 = top, 1 = bottom) of a rectangle of a sheet, in sheet pixels: x, y, w, h.
+local function rows(r: Rect, v0: number, v1: number): (number, number, number, number)
+	return r[1], r[2] + r[4] * v0, r[3], r[4] * (v1 - v0)
+end
+
+-- Flat: shows rows v0..v1 of a rectangle of an image across a face's SurfaceGui.
+local function flatCrop(p: BasePart, face: string, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
+	local x, top, w, h = rows(r, v0, v1)
 	local img = Instance.new("ImageLabel")
 	img.Name = "Layer"
 	img.BackgroundTransparency = 1
@@ -655,7 +665,50 @@ local function crop(g: GuiObject, image: string, sheet: Vector2, r: Rect, v0: nu
 	img.Size = UDim2.fromScale(sheet.X / w, sheet.Y / h)
 	img.Position = UDim2.fromScale(-x / w, -top / h)
 	img.ZIndex = z
-	img.Parent = g
+	img.Parent = faceGui(p, face)
+end
+
+-- Where a Texture's tiling has to start for sheet pixel `px` to sit at the face's near edge (U:
+-- left, V: top): the tile starts from the middle of the face (a mesh part), `span` studs across
+-- the face show `pixels` pixels. Config.ClothFlip reverses the sign.
+function Body.WrapOffset(px: number, pixels: number, span: number, tile: number): number
+	local sign = if Config.ClothFlip >= 0.5 then -1 else 1
+	return (sign * (px * span / pixels + span / 2)) % tile
+end
+
+-- Wrapped: a Texture on a face showing rows v0..v1 of a rectangle of an image, laid on the mesh.
+local function wrapCrop(p: BasePart, face: string, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
+	local x, top, w, h = rows(r, v0, v1)
+	local fw, fh = faceSize(p, face)
+	local t = Instance.new("Texture")
+	t.Name = `KD_ClothWrap{face}`
+	t.Face = (Enum.NormalId :: any)[face]
+	t.Texture = image
+	t.StudsPerTileU = fw * sheet.X / w
+	t.StudsPerTileV = fh * sheet.Y / h
+	t.OffsetStudsU = Body.WrapOffset(x, w, fw, t.StudsPerTileU)
+	t.OffsetStudsV = Body.WrapOffset(top, h, fh, t.StudsPerTileV)
+	t.ZIndex = z
+	t.Parent = p
+end
+
+-- Which ways a part shows clothing: flat pictures, wrapped textures (only on a skinned block).
+local function clothModes(p: BasePart): (boolean, boolean)
+	local mode = math.floor(Config.ClothWrap + 0.5)
+	if not p:IsA("MeshPart") then
+		return true, false
+	end
+	return mode <= 1, mode >= 1
+end
+
+local function crop(p: BasePart, face: string, image: string, sheet: Vector2, r: Rect, v0: number, v1: number, z: number)
+	local flat, wrap = clothModes(p)
+	if flat then
+		flatCrop(p, face, image, sheet, r, v0, v1, z)
+	end
+	if wrap then
+		wrapCrop(p, face, image, sheet, r, v0, v1, z)
+	end
 end
 
 -- Paints one body region (torso, an arm or a leg) split over its two parts: the upper part shows
@@ -666,18 +719,18 @@ local function paintRegion(upperPart: BasePart?, lowerPart: BasePart?, split: nu
 			local r = layer.rects[face]
 			if r then
 				if upperPart then
-					crop(faceGui(upperPart, face), layer.image, layer.sheet, r, 0, split, z)
+					crop(upperPart, face, layer.image, layer.sheet, r, 0, split, z)
 				end
 				if lowerPart then
-					crop(faceGui(lowerPart, face), layer.image, layer.sheet, r, split, 1, z)
+					crop(lowerPart, face, layer.image, layer.sheet, r, split, 1, z)
 				end
 			end
 		end
 		if showTop and upperPart and layer.rects.Top then
-			crop(faceGui(upperPart, "Top"), layer.image, layer.sheet, layer.rects.Top, 0, 1, z)
+			crop(upperPart, "Top", layer.image, layer.sheet, layer.rects.Top, 0, 1, z)
 		end
 		if showBottom and lowerPart and layer.rects.Bottom then
-			crop(faceGui(lowerPart, "Bottom"), layer.image, layer.sheet, layer.rects.Bottom, 0, 1, z)
+			crop(lowerPart, "Bottom", layer.image, layer.sheet, layer.rects.Bottom, 0, 1, z)
 		end
 	end
 end
@@ -687,8 +740,30 @@ local function child(model: Model, name: string): BasePart?
 	return if p and p:IsA("BasePart") then p else nil
 end
 
--- Paints classic clothing onto a body built by Body.Build.
+local CLOTHED = { "UpperTorso", "LowerTorso" }
+for _, side in { "Right", "Left" } do
+	for _, kind in { "UpperArm", "LowerArm", "UpperLeg", "LowerLeg" } do
+		table.insert(CLOTHED, side .. kind)
+	end
+end
+
+-- Paints classic clothing onto a body built by Body.Build (anything painted before comes off
+-- first). The templates are kept on the model, so Body.Redress can paint them again.
 function Body.Dress(model: Model, clothing: Clothing)
+	for _, name in CLOTHED do
+		local p = child(model, name)
+		if p then
+			for _, c in p:GetChildren() do
+				if string.sub(c.Name, 1, 8) == "KD_Cloth" then
+					c:Destroy()
+				end
+			end
+		end
+	end
+	model:SetAttribute("KD_Shirt", clothing.shirt or "")
+	model:SetAttribute("KD_Pants", clothing.pants or "")
+	model:SetAttribute("KD_Graphic", clothing.graphic or "")
+
 	local upper, lower = child(model, "UpperTorso"), child(model, "LowerTorso")
 	local torsoSplit = if upper and lower then upper.Size.Y / (upper.Size.Y + lower.Size.Y) else 0.7
 	local torso: { Layer } = {}
@@ -703,7 +778,8 @@ function Body.Dress(model: Model, clothing: Clothing)
 		table.insert(torso, { image = clothing.graphic, rects = { Front = { 0, 0, 1, 1 } }, sheet = Vector2.new(1, 1) })
 	end
 	if #torso > 0 then
-		paintRegion(upper, lower, torsoSplit, torso, true, false)
+		-- the hips' underside too: it shows between the legs, and stretches when a thigh lifts
+		paintRegion(upper, lower, torsoSplit, torso, true, true)
 	end
 	for _, side in { "Right", "Left" } do
 		if clothing.shirt and clothing.shirt ~= "" then
@@ -716,6 +792,18 @@ function Body.Dress(model: Model, clothing: Clothing)
 			local split = if ul and ll then ul.Size.Y / (ul.Size.Y + ll.Size.Y) else 0.5
 			paintRegion(ul, ll, split, { { image = clothing.pants, rects = LIMB_RECTS[side], sheet = TEMPLATE } }, false, true)
 		end
+	end
+end
+
+-- Paints a dressed body's clothes again (after the clothing settings change).
+function Body.Redress(model: Model)
+	local function get(name: string): string?
+		local v = model:GetAttribute(name)
+		return if type(v) == "string" and v ~= "" then v else nil
+	end
+	local clothing: Clothing = { shirt = get("KD_Shirt"), pants = get("KD_Pants"), graphic = get("KD_Graphic") }
+	if clothing.shirt or clothing.pants or clothing.graphic then
+		Body.Dress(model, clothing)
 	end
 end
 

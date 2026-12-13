@@ -12,6 +12,7 @@ local Body = require(Shared.Body)
 local Cosmetics = require(Shared.Cosmetics)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
+local Tuning = require(Shared.Tuning)
 
 local CombatService = require(script.Parent.CombatService)
 local MoveService = require(script.Parent.MoveService)
@@ -233,6 +234,19 @@ function CharacterService.Start()
 		end
 		if model then
 			CharacterService.ApplyCosmetics(model, player)
+		end
+	end)
+	-- the clothing settings (F2) apply at once: every dressed body is painted again
+	Tuning.Changed:Connect(function(id: string)
+		if id ~= "ClothWrap" and id ~= "ClothFlip" then
+			return
+		end
+		for _, root in { Workspace, ReplicatedStorage } do
+			for _, d in root:GetDescendants() do
+				if d:IsA("Model") and d:GetAttribute("KD_Shirt") ~= nil then
+					Body.Redress(d)
+				end
+			end
 		end
 	end)
 	Players.PlayerRemoving:Connect(function(player)

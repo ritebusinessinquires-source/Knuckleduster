@@ -101,6 +101,43 @@ do
 	print(string.format("grips ok (one hand: drag %.0f vs held legs %.0f, lift 0; two hands: lift %.2fx body weight)", lim1.X / mass, Config.Balance.DriveAccel * Config.GripHeldDrive, lim2.Y * 2 / (108 * mass)))
 end
 
+-- wrapped clothing (Body.Dress): a Texture's offset puts the chosen square of the template on the
+-- face. On a mesh part the tiling starts from the middle of the face; ClothFlip reverses which
+-- way the offset runs.
+do
+	_G.game = {
+		GetService = function(_, name)
+			return { Gravity = 108, Name = name }
+		end,
+	}
+	local Body = shim.require("Body")
+	_G.game = nil
+	assert(Config.ClothWrap == 2 and Config.ClothFlip == 0, "skinned bodies wear wrapped clothes")
+	local function near(a: number, b: number): boolean
+		local d = math.abs(a - b) % 1
+		return math.min(d, 1 - d) < 1e-6
+	end
+	-- the torso's front square (231..359 of 585 px) across a 2-stud face
+	local px, pixels, span = 231, 128, 2
+	local tile = span * 585 / pixels
+	for flip = 0, 1 do
+		Config.ClothFlip = flip
+		local sign = if flip == 1 then -1 else 1
+		local o = Body.WrapOffset(px, pixels, span, tile)
+		assert(o >= 0 and o < tile, "offset stays within one tile")
+		-- sheet position (0..1) at a point u studs from the face's middle
+		local function at(u: number): number
+			return (u + sign * o) / tile
+		end
+		assert(near(at(-span / 2), px / 585), "the face's near edge shows the square's first pixel")
+		assert(near(at(span / 2), (px + pixels) / 585), "the far edge shows its last")
+		-- a whole picture (a T-shirt) lands the same whichever way the offset runs
+		assert(near(Body.WrapOffset(0, 1, span, span) / span, 0.5), "a whole picture starts at the edge")
+	end
+	Config.ClothFlip = 0
+	print("wrapped clothing ok")
+end
+
 -- icons
 assert(#Icons.List >= 30, "need at least 30 pose icons, have " .. #Icons.List)
 local JointLimits = shim.require("JointLimits")

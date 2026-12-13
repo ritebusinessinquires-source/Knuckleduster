@@ -174,6 +174,9 @@ knob("Injuries", "Injury.LegSlow", "Hurt leg: walking speed lost (share)", 0, 0.
 knob("Injuries", "Injury.LegDrive", "Hurt leg: drive lost, shoved easier (share)", 0, 0.9, 0.05)
 -- World
 knob("World", "Gravity", "Gravity", 20, 400, 1)
+-- Clothing (Body.Dress)
+knob("Clothing", "ClothWrap", "Clothing: 0 flat pictures, 1 both, 2 wrapped round the body", 0, 2, 1)
+knob("Clothing", "ClothFlip", "Wrapped clothing scrambled? Set 1 to flip it", 0, 1, 1)
 
 Tuning.Knobs = knobs
 
@@ -185,7 +188,7 @@ Tuning.Categories = {
 	{ name = "Moving", sections = { "Movement", "Jump" } },
 	{ name = "Hands", sections = { "Hands" } },
 	{ name = "Grabs", sections = { "Grabs" } },
-	{ name = "World", sections = { "World" } },
+	{ name = "World", sections = { "World", "Clothing" } },
 } :: { { name: string, sections: { string } } }
 
 local categoryOf: { [string]: string } = {}
