@@ -10,7 +10,6 @@ local EVENTS = {
 	"MoveStart", -- C->S binding key; S->C (rejected) binding key + reason
 	"HitClaim", -- C->S claim
 	"HitConfirm", -- S->C attacker: victim, damage, part, position, punch speed, knockback speed
-	"Guard", -- C->S boolean
 	"Grab", -- C->S hand ("Left"/"Right"), target model (nil = let go with that hand)
 	"GrabBreak", -- C->S mash press
 	"Throw", -- C->S

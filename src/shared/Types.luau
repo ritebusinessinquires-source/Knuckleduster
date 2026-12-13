@@ -53,7 +53,6 @@ export type StanceStats = {
 	walkSpeed: number,
 	getUpTime: number, -- seconds on the ground after a knockdown
 	jointStrength: number, -- multiplier on joint torque
-	guardReduction: number, -- fraction of damage (and consciousness loss) blocked on guarded arms
 	kickDamage: number, -- multiplier on Kick moves
 	grabStrength: number, -- multiplier on throw damage / grab hold time
 	grabRange: number, -- studs
@@ -69,7 +68,6 @@ export type Style = {
 	price: number, -- Cash; 0 = free
 	levelReq: number,
 	stance: Pose,
-	guard: Pose,
 	stats: StanceStats,
 	moves: { [string]: Move }, -- move id -> move
 	bindings: { [string]: string }, -- Basic1/Basic2/Kick/Stomp/Slot1..4 -> move id

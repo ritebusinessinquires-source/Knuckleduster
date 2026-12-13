@@ -77,7 +77,7 @@ renderers.Styles = function(frame)
 		UI.label(`Signature: {style.signature}`, { Position = UDim2.fromOffset(0, 44), TextSize = 14, Parent = c })
 		local s = style.stats
 		UI.label(
-			string.format("Walk %.1f · Get-up %.1fs · Guard %d%% · Kicks x%.2f · Grabs x%.2f · Reach %+.1f", s.walkSpeed, s.getUpTime, s.guardReduction * 100, s.kickDamage, s.grabStrength, s.reach),
+			string.format("Walk %.1f · Get-up %.1fs · Kicks x%.2f · Grabs x%.2f · Reach %+.1f", s.walkSpeed, s.getUpTime, s.kickDamage, s.grabStrength, s.reach),
 			{ Position = UDim2.fromOffset(0, 64), TextSize = 12, TextColor3 = T.Sub, Parent = c }
 		)
 		local hotbar = {}
@@ -349,7 +349,7 @@ renderers.Shop = function(frame)
 		end)
 	end
 	pass("ExtraMoveSlots", "Extra move library", `Up to {Config.PassMoveSlots} saved moves`)
-	pass("VIP", "VIP", "Gold name tag, private server discount, chat badge")
+	pass("VIP", "VIP", "Chat badge, private server discount")
 	UI.label("No pay-to-win: nothing for sale changes damage, balance or stamina.", { TextSize = 12, TextColor3 = T.Sub, LayoutOrder = 999, Parent = list })
 end
 

@@ -2,7 +2,7 @@
 -- In-fight HUD (Half Punch look): gold-framed button bar, round timer and scores, a controls
 -- panel (H), kill feed with "Copy move", map vote, round results, the knockdown / get-up prompt,
 -- a body-silhouette injury icon (each part coloured by how hurt it is: shared/Injury.luau; no
--- bars beside it), slot bar, overhead name/consciousness tags and hit effects (red chips
+-- bars beside it), slot bar and hit effects (red chips
 -- that stay on the floor, a white flash on knockdowns). Health is never shown, and hits pop up no
 -- numbers: it stays in the background (a killing blow kills you wherever it lands).
 
@@ -109,94 +109,6 @@ function HUD.Toast(text: string, color: Color3?)
 			end
 		end
 	end
-end
-
--- Overhead tags ---------------------------------------------------------------------------
-
-local tags: { [Model]: BillboardGui } = {}
-
-local function addTag(model: Model)
-	if tags[model] or model == player.Character then
-		return
-	end
-	local head = model:FindFirstChild("Head") or model:WaitForChild("Head", 10)
-	if not head or tags[model] then
-		return
-	end
-	local bb = UI.new("BillboardGui", {
-		Name = "KD_Tag",
-		Size = UDim2.fromOffset(140, 40),
-		StudsOffset = Vector3.new(0, 2.6, 0),
-		AlwaysOnTop = true,
-		MaxDistance = 90,
-		Adornee = head,
-		Parent = gui,
-	})
-	local owner = Players:GetPlayerFromCharacter(model)
-	local name = UI.label(if owner then owner.DisplayName else model.Name, {
-		Size = UDim2.new(1, 0, 0, 18),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = T.Bold,
-		TextSize = 14,
-		TextStrokeTransparency = 0.4,
-		Parent = bb,
-	})
-	local back = UI.new("Frame", {
-		BackgroundColor3 = T.Bg,
-		BackgroundTransparency = 0.3,
-		Size = UDim2.new(0.8, 0, 0, 6),
-		Position = UDim2.new(0.1, 0, 0, 22),
-		BorderSizePixel = 0,
-		Parent = bb,
-	})
-	local fill = UI.new("Frame", { BackgroundColor3 = T.Accent, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = back })
-	local baseName = name.Text
-	local function refresh()
-		local b = (model:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
-		fill.Size = UDim2.fromScale(math.clamp(b / Config.MaxConsciousness, 0, 1), 1)
-		local vip = model:GetAttribute("VIP") == true
-		name.TextColor3 = if vip then T.Accent2 else T.Text
-		local out = model:GetAttribute("Out")
-		name.Text = if out == "Dead" then `{baseName}  ·  DEAD` elseif out == "KO" then `{baseName}  ·  UNCONSCIOUS` else baseName
-		if out ~= nil then
-			fill.BackgroundColor3 = Color3.fromRGB(90, 85, 80)
-		elseif model:GetAttribute("Downed") then
-			fill.BackgroundColor3 = T.Bad
-		elseif model:GetAttribute("Guarding") then
-			fill.BackgroundColor3 = T.Blue
-		else
-			fill.BackgroundColor3 = T.Accent
-		end
-	end
-	for _, a in { "Consciousness", "Out", "Downed", "Guarding", "VIP" } do
-		model:GetAttributeChangedSignal(a):Connect(refresh)
-	end
-	refresh()
-	tags[model] = bb
-	model.AncestryChanged:Connect(function()
-		if not model:IsDescendantOf(Workspace) then
-			bb:Destroy()
-			tags[model] = nil
-		end
-	end)
-end
-
-local function watchFighters()
-	local function consider(inst: Instance)
-		if inst:IsA("Model") then
-			if inst:GetAttribute("KD_Fighter") then
-				task.spawn(addTag, inst)
-			else
-				inst:GetAttributeChangedSignal("KD_Fighter"):Once(function()
-					task.spawn(addTag, inst)
-				end)
-			end
-		end
-	end
-	for _, d in Workspace:GetDescendants() do
-		consider(d)
-	end
-	Workspace.DescendantAdded:Connect(consider)
 end
 
 -- Effects ---------------------------------------------------------------------------------
@@ -481,13 +393,13 @@ function HUD.Start()
 		"Hold LMB / RMB — move left / right fist (it starts where it is)",
 		"Move the mouse — swing the held fist",
 		"Double-click LMB / RMB — jab",
-		"LMB + RMB — high guard",
+		"LMB + RMB — both fists together (block: arms in front of your head)",
 		"Alt + mouse — straight punch",
 		"R T C X — class moves · Z kick",
 		"Q / E — grab with left / right hand (again: let go)",
 		"Holding someone: hold that hand's mouse button to move them",
 		"Both hands can lift · lifted or tipped over, they go limp · attack to throw",
-		"F guard · V dodge",
+		"V dodge",
 		"Space jump — hold WASD to flip (it speeds up)",
 		"In the air: Z jump kick · click to punch",
 		"Shift run · middle mouse / L lock-on · B taunt",
@@ -500,7 +412,7 @@ function HUD.Start()
 		"Left stick move / Right stick look",
 		"RT / LT — right / left hand jab",
 		"X Y ◀ ▶ — class moves · B kick",
-		"L1 guard · R1 grab / let go · A jump",
+		"R1 grab / let go · A jump",
 		"L1 + A dodge · B in the air: jump kick",
 		"L3 run · R3 lock-on",
 		"On the ground: hold a direction to get up",
@@ -930,7 +842,6 @@ function HUD.Start()
 		slotBar.Visible = not open
 	end)
 
-	watchFighters()
 end
 
 return HUD

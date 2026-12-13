@@ -89,7 +89,7 @@ Cosmetics.MaxUpgradePoints = 3
 Cosmetics.UpgradePrice = 300
 Cosmetics.Upgrades = {
 	QuickUp = { name = "Quick Up", desc = "Get up 0.15 s faster per point" },
-	IronGrip = { name = "Iron Grip", desc = "Hold grabs 0.2 s longer per point" },
+	IronGrip = { name = "Iron Grip", desc = "One more press to shake off your grabs per point" },
 }
 
 return Cosmetics

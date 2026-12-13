@@ -1,5 +1,5 @@
 --!strict
--- Procedural animation for every fighter: style stance or guard, idle breathing, arm swing,
+-- Procedural animation for every fighter: hands down at the sides, idle breathing, arm swing,
 -- torso twist that follows the punching arm, mouse-held hands, the current move layered on top,
 -- and the Half Punch-style get-up (push up off the floor, then rise). Nothing is posed while a
 -- body lies limp. Returns joint angles (the muscle targets, Rig.luau); the legs' angles are
@@ -23,7 +23,6 @@ local FighterPoser = {}
 
 export type State = {
 	style: Style,
-	guarding: boolean,
 	move: Move?,
 	moveTime: number,
 	speed: number, -- horizontal speed (studs/s)
@@ -66,7 +65,6 @@ FighterPoser.DefaultBody = {
 function FighterPoser.NewState(style: Style, body: BodyInfo?): State
 	return {
 		style = style,
-		guarding = false,
 		move = nil,
 		moveTime = 0,
 		speed = 0,
@@ -428,6 +426,13 @@ function FighterPoser.HandTarget(body: BodyInfo, hand: string, offset: Vector2, 
 	return p
 end
 
+-- Fists up in front of the face (bots covering up when a punch comes: there's no guard, the
+-- arms block by being in the way). Root space, like HandTarget.
+function FighterPoser.CoverTarget(body: BodyInfo, hand: string): Vector3
+	local side = if hand == "Left" then -1 else 1
+	return FighterPoser.HandTarget(body, hand, Vector2.new(-0.3 * side, 0.6), false)
+end
+
 local function smooth(x: number): number
 	return x * x * (3 - 2 * x)
 end
@@ -609,9 +614,9 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 	state.airLegs = Vector2.zero
 	local pose: Pose = {}
 	-- arms: hands down at the sides, also while attacking (a move moves only the joints it
-	-- animates; a held fist goes where the mouse puts it); the guard (F) raises both
-	local base = if state.guarding then state.style.guard else Styles.HandsDown
-	for joint, v in base do
+	-- animates; a held fist goes where the mouse puts it). There's no guard pose: blocking is
+	-- putting a held fist in the way.
+	for joint, v in Styles.HandsDown do
 		pose[joint] = v
 	end
 
@@ -631,7 +636,7 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 
 	-- arms: counter-swing while walking, a little breathing bob at rest
 	local breath = math.sin(state.breath)
-	local swing = if state.guarding then 0 else 18 * k
+	local swing = 18 * k
 	pose.RightShoulder = (pose.RightShoulder or Vector3.zero) + Vector3.new(-s * swing + breath * 2, 0, 0)
 	pose.LeftShoulder = (pose.LeftShoulder or Vector3.zero) + Vector3.new(s * swing + breath * 2, 0, 0)
 

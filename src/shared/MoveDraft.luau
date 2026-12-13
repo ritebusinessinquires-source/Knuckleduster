@@ -2,7 +2,7 @@
 -- Move editor drafts. In the editor every keyframe holds every joint (it poses the whole dummy):
 -- joints the source move doesn't key are filled with the stance. Saving keeps only the joints the
 -- move moves off that stance somewhere (plus the striking limb, always), so in a fight the arm or
--- leg a move doesn't use does what it normally does (hangs, guards, steps), exactly like the
+-- leg a move doesn't use does what it normally does (hangs, steps), exactly like the
 -- class moves. A class move copied into the editor and saved unchanged plays the same as the
 -- class move.
 

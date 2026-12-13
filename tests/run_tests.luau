@@ -70,6 +70,25 @@ do
 	local limpUp = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 1, true)
 	assert(limpUp.Y > 0 and limpUp.Y <= Config.GripLimpLift * 108 * mass + 1e-6, "one hand lifts a limp body's held part, capped")
 	assert(Config.GripLimpLift < 1, "one hand can't lift a whole limp body")
+	-- the hold itself (an AlignPosition) is capped per axis the same way
+	local lim1 = Grip.Limits(mass, 1, false)
+	assert(lim1.Y == 0 and math.abs(lim1.X - Config.GripPull * mass) < 1e-6 and lim1.X == lim1.Z, "one hand on a body on its feet: drags, never lifts")
+	local limL = Grip.Limits(mass, 1, true)
+	assert(math.abs(limL.Y - Config.GripLimpLift * 108 * mass) < 1e-6, "one hand on a limp body lifts a share of it")
+	local lim2 = Grip.Limits(mass, 2, false)
+	assert(math.abs(lim2.Y * 2 - Config.GripLift * 108 * mass) < 1e-6 and math.abs(lim2.X * 2 - Config.GripPull * Config.GripTwoHands * mass) < 1e-6, "two hands share the bigger caps")
+	-- one hand drags a limp body along the floor (it beats the body's friction on the floor) and
+	-- two can carry one: a hold that sticks, not one that stretches until it slips off
+	assert(Config.GripPull > Config.BodyFriction * 108 * 1.3, "one hand must drag a limp body along the floor")
+	assert(Config.GripLift > 1, "both hands must carry a body")
+	-- a fist over the network is aimed at a little ahead along its travel (never wildly far); a
+	-- local one exactly
+	local fistAt, fistV = Vector3.new(1, 2, 3), Vector3.new(10, 0, 0)
+	assert(Grip.Aim(fistAt, fistV, false) == fistAt, "a local fist is aimed at exactly")
+	local led = Grip.Aim(fistAt, fistV, true)
+	assert(math.abs((led - fistAt).X - 10 * Config.GripLead) < 1e-6, "a remote fist is led along its travel")
+	assert((Grip.Aim(fistAt, Vector3.new(0, 0, 1e4), true) - fistAt).Magnitude <= 3 + 1e-6, "the lead is capped")
+	assert(Config.GripSlip >= 8 and Config.GripSlipTime >= 0.5, "a grip doesn't slip off in a normal fight")
 	print(string.format("grips ok (one hand: drag %.0f vs held legs %.0f, lift 0; two hands: lift %.2fx body weight)", far.X / mass, Config.Balance.DriveAccel * Config.GripHeldDrive, two.Y * 2 / (108 * mass)))
 end
 
@@ -316,8 +335,24 @@ do
 	print("arm IK ok")
 end
 
+-- bots cover up with their fists in front of the face (in front of it, near its height, inside
+-- the shoulders): the arms block by being in the way
+do
+	local FighterPoser = shim.require("FighterPoser")
+	local body = FighterPoser.DefaultBody
+	local head = body.head
+	for _, hand in { "Left", "Right" } do
+		local p = FighterPoser.CoverTarget(body, hand)
+		local side = if hand == "Left" then -1 else 1
+		assert(p.Z < head.Z - 0.4, `cover {hand}: in front of the face ({p})`)
+		assert(math.abs(p.Y - head.Y) < 0.9, `cover {hand}: at face height ({p}, head {head})`)
+		assert(p.X * side > -0.2 and p.X * side < 1.2, `cover {hand}: on its own side, inside the shoulders ({p})`)
+	end
+	print("cover ok")
+end
+
 -- hands rest down, also while attacking: a move moves only the joints it keys (the other arm
--- stays down), the guard raises both while it's held and they drop the moment it's let go
+-- stays down). There's no guard pose: a bot covering up puts its fists in front of its face
 do
 	local FighterPoser = shim.require("FighterPoser")
 	local Styles2 = shim.require("Styles")
@@ -325,12 +360,7 @@ do
 		local state = FighterPoser.NewState(style)
 		local idle = FighterPoser.Compute(state, 1 / 60)
 		assert(idle.RightShoulder.X < 20 and idle.RightElbow.X < 30, `{style.id}: hands down when idle`)
-		state.guarding = true
-		local guard = FighterPoser.Compute(state, 1 / 60)
-		assert(guard.RightShoulder.X > 50, `{style.id}: guard raises the fists`)
-		state.guarding = false
-		local after = FighterPoser.Compute(state, 1 / 60)
-		assert(after.RightShoulder.X < 20, `{style.id}: hands drop as soon as the guard ends`)
+		assert((style :: any).guard == nil and (style.stats :: any).guardReduction == nil, `{style.id}: no guard left`)
 		-- a one-handed move: the hand it doesn't key stays down the whole way through
 		local jab = style.moves[style.bindings.Basic1]
 		local keyed = {}
@@ -694,7 +724,6 @@ do
 	check(math.abs(FighterPoser.LegLift(Vector3.new(0, 0, -45)) - 45) < 1e-6, "leg lift: either side")
 	local state = FighterPoser.NewState(Styles2.ById[Styles2.Default])
 	state.air = true
-	state.guarding = true
 	state.hipYaw = 12
 	local pose, _, live = FighterPoser.Compute(state, 1 / 60)
 	local knee = Config.FlipKneeBend
@@ -746,7 +775,6 @@ do
 	spin(Vector2.zero, 1)
 
 	-- a punch in the air: the punching arm moves, the other stays down, the hips don't turn
-	state.guarding = false
 	local jab = Styles2.FindMove("Boxer.Jab")
 	state.move = jab
 	local a0 = MoveRunner.FirstActive(jab) or 0
@@ -796,11 +824,9 @@ do
 	end
 	state.move = jab
 	state.moveTime = 0.1
-	state.guarding = true
 	-- landing: back to the normal pose
 	state.air = false
 	state.move = nil
-	state.guarding = false
 	local standing = FighterPoser.Compute(state, 1 / 60)
 	if (standing.RightShoulder - Styles2.HandsDown.RightShoulder).Magnitude > 3 then
 		print("after landing the hands should be back down by the sides", tostring(standing.RightShoulder))

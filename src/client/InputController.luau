@@ -1,10 +1,11 @@
 --!strict
 -- Maps PC, controller and touch input to fighter actions.
 -- PC (Half Sword-style hands): hold LMB / RMB to raise your left / right fist and move it with
--- the mouse; both = high guard; double-click = jab; Alt + mouse = straight punch.
+-- the mouse (it starts where it is); both = both fists together; double-click = jab; Alt +
+-- mouse = straight punch. There is no guard button: to block, put an arm in the way.
 -- Mouse (no button held) turns. Q / E are the grab keys and nothing else: press Q and the left
 -- hand reaches out for a moment and grabs what it touches (E: the right; both = a two-handed grip
--- that can lift); press again to let go; held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe), F guard,
+-- that can lift); press again to let go; held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe),
 -- Space jump (WASD flips you in the air; Z, a click or the hotbar attacks up there: jump kicks),
 -- V dodge, Shift run, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
 -- G respawn when knocked out or dead. Knocked down: hold any direction to push up and rise (let
@@ -137,7 +138,7 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 		use("Kick")
 	end,
 	[Enum.KeyCode.ButtonA] = function()
-		-- A jumps; with the guard (L1) held it dodges instead
+		-- A jumps; with L1 held it dodges instead
 		if UserInputService:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonL1) then
 			FighterController.Dodge()
 		else
@@ -188,17 +189,6 @@ local function buildTouchControls()
 	round("Kick", UDim2.fromOffset(262, 70), 64).Activated:Connect(function()
 		use("Kick")
 	end)
-	local guard = round("Guard", UDim2.fromOffset(80, 214), 62)
-	guard.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.Touch then
-			FighterController.SetGuard(true)
-		end
-	end)
-	guard.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.Touch then
-			FighterController.SetGuard(false)
-		end
-	end)
 	-- Grab: both hands reach and grab; tap again to let go (held: shake free; out: respawn)
 	round("Grab", UDim2.fromOffset(160, 86), 58).Activated:Connect(FighterController.GrabBoth)
 	round("Dodge", UDim2.fromOffset(80, 136), 58).Activated:Connect(FighterController.Dodge)
@@ -236,8 +226,6 @@ function InputController.Start()
 			FighterController.GrabHand(grabHand)
 		elseif key == Enum.KeyCode.ButtonR1 then
 			FighterController.GrabBoth()
-		elseif key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
-			FighterController.SetGuard(true)
 		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
 			FighterController.SetRun(true)
 		elseif key == Enum.KeyCode.LeftAlt or key == Enum.KeyCode.RightAlt then
@@ -264,9 +252,7 @@ function InputController.Start()
 			FighterController.SetHand("Right", false)
 		end
 		local key = input.KeyCode
-		if key == Enum.KeyCode.F or key == Enum.KeyCode.ButtonL1 then
-			FighterController.SetGuard(false)
-		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
+		if key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
 			FighterController.SetRun(false)
 		elseif key == Enum.KeyCode.LeftAlt or key == Enum.KeyCode.RightAlt then
 			FighterController.SetThrust(false)

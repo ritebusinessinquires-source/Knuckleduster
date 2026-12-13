@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 36 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 37 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -205,7 +205,6 @@ Config.ElbowSwing = 1.2 -- how far the swing turns the elbow (0 = off)
 Config.ElbowSwingSpeed = 4 -- mouse speed (fist offsets/s) that turns it all the way
 Config.DoubleClickTime = 0.3 -- second click within this = jab
 Config.TurnRate = 300 -- degrees/s the body can turn toward the camera
-Config.TurnRateGuard = 170
 Config.TurnRateAttack = 120
 Config.TurnEase = 7 -- turn speed per degree still to go (eases in near the end)
 Config.RunSpeedMult = 1.45 -- Shift
@@ -272,23 +271,25 @@ Config.JumpStamina = 10
 Config.JumpCooldown = 0.5
 Config.JumpLandGrace = 0.6 -- s past a jump's expected landing that still count as coming down from it (moves are jump kicks)
 -- Grabs: each hand grabs on its own (Q left, E right). A press reaches the hand out for
--- GripReachTime; what it touches in that time it holds until the key is pressed again. A grip is a capped
--- spring between the fist and the hold (shared/Grip.luau), never a joint, and nobody takes the
--- held body over: it keeps balancing and fighting. One hand drags (and can pull you off balance)
--- but never lifts; both hands can pick a body up.
+-- GripReachTime; what it touches in that time it holds until the key is pressed again (no time
+-- limit). The hold is pinned to the fist by a capped AlignPosition (shared/Grip.luau). A held
+-- body on its feet keeps balancing and fighting on its own machine; a limp one is simulated by
+-- the holder's, so it sticks to the hand with no lag. One hand drags (and can pull you off
+-- balance) but never lifts a body on its feet; both hands can pick a body up.
 Config.GrabStamina = 15 -- to take hold (the second hand joins for free)
 Config.GrabCooldown = 3 -- s before grabbing again after a throw, or after someone broke free
 Config.GrabRegrab = 0.4 -- s before grabbing again after simply letting go
-Config.GrabMaxTime = 6 -- s a grip can last (x class grip strength)
-Config.GrabBreakPresses = 7 -- mashes to break free (x1.5 against both hands)
-Config.GripDrain = 4 -- stamina per second per holding hand
+Config.GrabBreakPresses = 7 -- mashes to break free (x class grip strength, x1.5 against both hands, +1 per Iron Grip point)
+Config.GripDrain = 2 -- stamina per second per holding hand (running out doesn't let go)
 Config.GripReachTime = 1.5 -- s a grab press keeps the hand reaching for something to hold
 Config.GripCatch = 1.2 -- studs from a reaching fist to a body part that count as touching it
 Config.GripReach = 1 -- studs a hold may lie past the class's grab range from the chest (network slack)
-Config.GripStiffness = 90 -- spring: studs/s² of pull per stud the hold is stretched...
+Config.GripResponsiveness = 150 -- how tightly the hold follows the fist (AlignPosition responsiveness, 5..200)
+Config.GripLead = 0.15 -- s: a fist that arrives over the network is aimed at this far ahead along its travel (covers the lag)
+Config.GripStiffness = 90 -- what the holder feels: studs/s² per stud the hold trails the fist...
 Config.GripSlack = 0.35 -- ...past this
-Config.GripDamping = 8 -- 1/s: how hard it resists the hold and the fist moving apart
-Config.GripPull = 60 -- studs/s² most one hand pulls the whole body (sideways or down; never up)
+Config.GripDamping = 8 -- 1/s: ...and on how fast they move apart
+Config.GripPull = 160 -- studs/s² most one hand pulls the whole body sideways (drags a limp body along the floor; never lifts one on its feet)
 Config.GripTwoHands = 1.6 -- both hands pull this much harder...
 Config.GripLift = 1.4 -- ...and can lift, up to this many times the body's weight
 Config.GripReaction = 0.5 -- share of the pull the holder feels back on its own chest
@@ -296,7 +297,9 @@ Config.GripHeldDrive = 0.3 -- share of its walking / bracing drive a body keeps 
 Config.GripHeldDrive2 = 0.15 -- ...and while both do (so the grip wins: it can't just walk off)
 Config.GripArmTone = 0.3 -- an arm someone holds: its shoulder and elbow muscles at this strength...
 Config.GripArmDamage = 0.35 -- ...and its hits (moves and mouse swings) do this share of the damage
-Config.GripSlip = 4.5 -- studs a hand stretched from its hold for 0.3 s slips off
+Config.GripSlip = 10 -- studs a hand torn this far from its hold for GripSlipTime slips off (only when something has gone badly wrong)
+Config.GripSlipTime = 1
+Config.GripKnockOff = 10 -- damage a hit on a holding arm needs to knock that hand off (a weak flail doesn't)
 Config.GripCarryReach = 0.6 -- both hands draw the hold in to this fraction of arm's reach in front of the chest
 Config.GripLimpLift = 0.5 -- a limp body held in one hand: that hand can lift up to this many times its weight (raise the limb it holds)
 Config.GripLiftOff = 0.6 -- held and lifted this many studs past standing height (feet off the floor): you lose your footing and go limp

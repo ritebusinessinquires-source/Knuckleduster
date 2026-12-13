@@ -5,7 +5,7 @@
 -- checked by the same MoveValidator the server uses, so problems show inline before saving.
 -- "Start from a class move" loads an editable copy of any class's preset (saving adds it to your
 -- library as your own). Joints a move never moves off the stance aren't saved, so in a fight
--- the arm or leg it doesn't use does what it normally does (hangs, guards, steps), exactly like
+-- the arm or leg it doesn't use does what it normally does (hangs, steps), exactly like
 -- the class moves.
 
 local GuiService = game:GetService("GuiService")

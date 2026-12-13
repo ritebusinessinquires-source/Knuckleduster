@@ -53,7 +53,6 @@ export type Input = {
 	move: Vector3, -- desired walking velocity (studs/s, world; Y ignored)
 	yaw: number, -- degrees: where the body faces (0 = -Z)
 	strength: number, -- 1 = fresh; lower when dazed, tired or just hit
-	crouch: number?, -- 0..1 extra knee bend (guarding)
 	getUp: number?, -- 0..1 through the get-up
 	getUpFace: number?, -- -1 rising from face down, 1 from face up
 	getUpDrop: number?, -- the get-up's pelvis drop (fraction of BodyInfo.lieDrop)
@@ -717,8 +716,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	local sf = c.sf
 
 	-- lift ---------------------------------------------------------------------------------
-	local crouch = input.crouch or 0
-	local frac = B.StandHeight - 0.05 * walk - 0.08 * (1 - firm) - 0.04 * crouch
+	local frac = B.StandHeight - 0.05 * walk - 0.08 * (1 - firm)
 	local hT = c.ground + info.standHeight * frac
 	-- a wide stance lowers the hips so both feet still reach the floor
 	for _, f in feet do

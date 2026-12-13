@@ -1,25 +1,30 @@
 --!strict
--- Grabs are springs, not joints. Each fighter's body is simulated by its own player's client (or
--- by the server, for bots), and a joint between two bodies simulated on two machines tears:
--- each side sees the other a moment late. So nobody takes the held body over. Each simulator
--- pulls only its own body: the held fighter's toward the fists that hold it, and the grabber's
--- (a little) back toward what it holds.
---
--- The server decides who holds what and publishes it as two ObjectValues:
+-- Grabs. The server decides who holds what and publishes it as two ObjectValues:
 --   on the grabber:  KD_Holding = the held model
 --   on the held one: KD_HeldBy  = the grabber's model
 -- each carrying, for every hand that holds, <Hand>Part (the held part's name), <Hand>Point
 -- (where on that part, in its own space) and <Hand>Anchor (where the holder's fist stays, in its
 -- HumanoidRootPart's space: the hand holds firm where it caught, it doesn't follow you around).
 --
--- The pull is capped. A one-handed grip drags you across the floor (or down), never up: it
--- can't pick you up standing (limp, it can raise the part it holds, Config.GripLimpLift). Drag
--- hard enough and you're pulled off balance, and fall over like any other fall. Only a grip with
--- both hands lifts, and lifted off your feet you lose your footing: down limp in their hands,
--- yours to move about, and you can't get up until they let go (the server sees to it). The
--- holder moves a holding hand with the mouse (its button held), and the hold follows it. While you're held your legs
--- can't drive you as hard (Grip.Held: the grip wins a tug of war), and an arm someone holds has
--- weak muscles (and the server makes its hits weak): it can't swing freely.
+-- The hold sticks to the fist. Whichever machine simulates the held body pins the held point to
+-- the holding fist with an AlignPosition (solved inside the physics step: stiff and steady),
+-- capped: one hand drags you across the floor and can pull you off balance but never lifts a
+-- body on its feet (limp, it can raise the part it holds, Config.GripLimpLift); both hands lift.
+-- Lifted off your feet or pulled over you lose your footing: down limp in their hands, yours to
+-- move about, and you can't get up until they let go (the server sees to it).
+--
+-- Lag. Each body is simulated by one machine (its player's client, or the server for bots), so
+-- the other side of a grip arrives over the network a moment late:
+--   * a held body still on its feet stays its own player's (it keeps balancing and fighting
+--     back), and its hold aims ahead of the holder's fist along the way the fist is travelling
+--     (Config.GripLead), which covers most of the lag;
+--   * a held body that's down and limp goes to the holder's machine (the server hands over its
+--     network ownership and marks it HeldSim = the holder's UserId; 0 for the server): body and
+--     fist are simulated together there and the hold stays on the hand with no lag at all.
+-- The holder feels a share of the pull back on its chest (Config.GripReaction). While you're
+-- held your legs can't drive you as hard (Grip.Held: the grip wins a tug of war), and an arm
+-- someone holds has weak muscles (and the server makes its hits weak): it can't swing freely.
+-- The holder moves a holding hand with the mouse (its button held), and the hold follows it.
 
 local Workspace = game:GetService("Workspace")
 
@@ -35,15 +40,23 @@ Grip.Hands = { "Left", "Right" }
 Grip.HoldingName = "KD_Holding"
 Grip.HeldByName = "KD_HeldBy"
 
-type Pull = { att: Attachment, force: VectorForce }
+Grip.HoldName = "KD_GripHold"
+Grip.SimName = "HeldSim" -- attribute on a held body a holder's client simulates: that player's UserId
+
+type Hold = { att: Attachment, align: AlignPosition }
 
 export type State = {
-	pulls: { [string]: Pull }, -- held: one per holding hand, at the held point
+	holds: { [string]: Hold }, -- held: one per holding hand, at the held point
 	back: VectorForce?, -- holding: on our chest
+	scanAt: number, -- next look for holds this machine didn't make (left from a previous simulator)
 }
 
+-- Does this machine simulate a body? (the client: its own, and limp bodies it holds that the
+-- server handed it; the server: bots, and players' bodies it holds)
+export type Sims = (Model) -> boolean
+
 function Grip.NewState(): State
-	return { pulls = {} }
+	return { holds = {}, scanAt = 0 }
 end
 
 -- The whole body's mass (cached for a moment; accessories are massless).
@@ -150,10 +163,39 @@ function Grip.HandPoints(link: Instance, held: Model, grabber: Model, hand: stri
 	return part, part.CFrame * point, fist, (fist.CFrame * Body.FistOffset(fist)).Position
 end
 
--- The pull on the held body from one of `hands` holding hands (a world force, newtons in
--- Roblox units): a spring from the held point `p` to the fist `a` with some slack, damped on
--- how they move apart, capped. One hand never lifts a body on its feet (`limp`: it can raise
--- the part it holds, a share of the weight); two share a bigger cap and can.
+-- Limp: down and not getting up (a ragdoll, free to be moved about).
+function Grip.Limp(model: Model): boolean
+	local getUpT = model:GetAttribute("GetUpT")
+	return model:GetAttribute("Downed") == true and not (type(getUpT) == "number" and getUpT > 0)
+end
+
+-- One hand's cap on the held body, per world axis (newtons in Roblox units): sideways a share of
+-- GripPull (more with both hands); up nothing for one hand on a body on its feet (it can't pick
+-- you up), a share of the weight for one hand on a limp body, GripLift x the weight for two.
+function Grip.Limits(mass: number, hands: number, limp: boolean?): Vector3
+	local share = 1 / math.max(1, hands)
+	local flat = Config.GripPull * (if hands >= 2 then Config.GripTwoHands else 1) * share
+	local up = if hands >= 2 then Config.GripLift * Workspace.Gravity * share elseif limp then Config.GripLimpLift * Workspace.Gravity else 0
+	return Vector3.new(flat, up, flat) * mass
+end
+
+-- Where a hold aims: the fist, or for a fist that arrives over the network (`remote`) the fist
+-- a little ahead along its travel, where it will most likely be by now (Config.GripLead).
+function Grip.Aim(a: Vector3, vA: Vector3, remote: boolean): Vector3
+	if not remote then
+		return a
+	end
+	local lead = vA * Config.GripLead
+	if lead.Magnitude > 3 then
+		lead = lead.Unit * 3 -- (a glitch in the network copy mustn't fling anyone)
+	end
+	return a + lead
+end
+
+-- How hard the grip pulls (a world force, newtons in Roblox units): a spring from the held point
+-- `p` to the fist `a` with some slack, damped on how they move apart, capped as Grip.Limits (one
+-- hand can pull down, never up on a body on its feet). The hold itself is an AlignPosition; this
+-- is what the holder feels back (x Config.GripReaction).
 function Grip.Pull(p: Vector3, vP: Vector3, a: Vector3, vA: Vector3, mass: number, hands: number, limp: boolean?): Vector3
 	local d = a - p
 	local dist = d.Magnitude
@@ -161,28 +203,27 @@ function Grip.Pull(p: Vector3, vP: Vector3, a: Vector3, vA: Vector3, mass: numbe
 	if dist > 1e-3 then
 		acc += d.Unit * math.max(0, dist - Config.GripSlack) * Config.GripStiffness
 	end
-	local share = 1 / math.max(1, hands)
-	local cap = Config.GripPull * (if hands >= 2 then Config.GripTwoHands else 1) * share
+	local lim = Grip.Limits(1, hands, limp)
+	local cap = lim.X
 	local flat = Vector3.new(acc.X, 0, acc.Z)
 	if flat.Magnitude > cap then
 		flat = flat.Unit * cap
 	end
-	local up = if hands >= 2 then Config.GripLift * Workspace.Gravity * share elseif limp then Config.GripLimpLift * Workspace.Gravity else 0
-	return Vector3.new(flat.X, math.clamp(acc.Y, -cap, up), flat.Z) * mass
+	return Vector3.new(flat.X, math.clamp(acc.Y, -cap, lim.Y), flat.Z) * mass
 end
 
-local function dropPull(state: State, hand: string)
-	local pull = state.pulls[hand]
-	if pull then
-		pull.att:Destroy() -- (the force is under it)
-		state.pulls[hand] = nil
+local function dropHold(state: State, hand: string)
+	local hold = state.holds[hand]
+	if hold then
+		hold.att:Destroy() -- (the AlignPosition is under it)
+		state.holds[hand] = nil
 	end
 end
 
 -- Removes every force this state put on a body.
 function Grip.Clear(state: State)
 	for _, hand in Grip.Hands do
-		dropPull(state, hand)
+		dropHold(state, hand)
 	end
 	local back = state.back
 	if back then
@@ -195,56 +236,94 @@ function Grip.Clear(state: State)
 	end
 end
 
--- Every frame, on whichever machine simulates `model`: set the grip forces on it.
-function Grip.Step(model: Model, state: State)
-	-- held: pulled toward the fists that hold us
+local function newHold(part: BasePart): Hold
+	local att = Instance.new("Attachment")
+	att.Name = "KD_GripPoint"
+	att.Parent = part
+	local align = Instance.new("AlignPosition")
+	align.Name = Grip.HoldName
+	align.Mode = Enum.PositionAlignmentMode.OneAttachment
+	align.Attachment0 = att
+	align.ApplyAtCenterOfMass = false -- (at the hold: a grip on an arm tips the body by that arm)
+	align.RigidityEnabled = false
+	align.ForceLimitMode = Enum.ForceLimitMode.PerAxis
+	align.ForceRelativeTo = Enum.ActuatorRelativeTo.World
+	align.MaxAxesForce = Vector3.zero
+	align.MaxVelocity = 400
+	align.Responsiveness = math.clamp(Config.GripResponsiveness, 5, 200)
+	align.Position = att.WorldPosition
+	align.Parent = att
+	return { att = att, align = align }
+end
+
+-- Holds on this body that this machine didn't make (another machine simulated it a moment ago,
+-- and the copy it left behind hasn't been taken off yet) mustn't pull too.
+local function quietForeign(model: Model, state: State)
+	local mine: { [Instance]: boolean } = {}
+	for _, hold in state.holds do
+		mine[hold.att] = true
+	end
+	for _, part in model:GetChildren() do
+		if part:IsA("BasePart") then
+			for _, att in part:GetChildren() do
+				if att.Name == "KD_GripPoint" and not mine[att] then
+					local align = att:FindFirstChild(Grip.HoldName)
+					if align and align:IsA("AlignPosition") and align.Enabled then
+						align.Enabled = false
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Every frame, on whichever machine simulates `model`: hold it to the fists that hold it, and
+-- give it the pull back from what it holds.
+function Grip.Step(model: Model, state: State, sims: Sims)
+	local t = os.clock()
+	-- held: the hold sticks to each fist that holds us
 	local link, grabber, hands = Grip.Link(model, Grip.HeldByName)
 	local mass = Grip.Mass(model)
-	-- (down: limp, unless it is getting up)
-	local getUpT = model:GetAttribute("GetUpT")
-	local limp = model:GetAttribute("Downed") == true and not (type(getUpT) == "number" and getUpT > 0)
+	local limp = Grip.Limp(model)
+	local remote = grabber ~= nil and not sims(grabber)
 	for _, hand in Grip.Hands do
 		local part, p, fist, a
 		if link and grabber and hands > 0 then
 			part, p, fist, a = Grip.HandPoints(link, model, grabber, hand)
 		end
 		if not part or not fist then
-			dropPull(state, hand)
+			dropHold(state, hand)
 			continue
 		end
-		local pull = state.pulls[hand]
-		if not pull or pull.att.Parent ~= part then
-			dropPull(state, hand)
-			local att = Instance.new("Attachment")
-			att.Name = "KD_GripPoint"
-			att.Parent = part
-			local force = Instance.new("VectorForce")
-			force.Name = "KD_GripPull"
-			force.RelativeTo = Enum.ActuatorRelativeTo.World
-			force.ApplyAtCenterOfMass = false
-			force.Attachment0 = att
-			force.Force = Vector3.zero
-			force.Parent = att
-			local fresh: Pull = { att = att, force = force }
-			state.pulls[hand] = fresh
-			pull = fresh
+		local hold = state.holds[hand]
+		if not hold or hold.att.Parent ~= part then
+			dropHold(state, hand)
+			local fresh = newHold(part)
+			state.holds[hand] = fresh
+			hold = fresh
 		end
-		local pl = pull :: Pull
-		pl.att.WorldPosition = p
-		pl.force.Force = Grip.Pull(p, velocityAt(part, p, true), a, velocityAt(fist, a, false), mass, hands, limp)
+		local h = hold :: Hold
+		h.att.WorldPosition = p
+		h.align.Responsiveness = math.clamp(Config.GripResponsiveness, 5, 200)
+		h.align.MaxAxesForce = Grip.Limits(mass, hands, limp)
+		h.align.Position = Grip.Aim(a, velocityAt(fist, a, not remote), remote)
+	end
+	if t >= state.scanAt then
+		state.scanAt = t + 0.2
+		quietForeign(model, state)
 	end
 
-	-- holding: what we hold pulls back on our chest (a share of the same pull, from our side)
+	-- holding: what we hold pulls back on our chest (a share of the pull, from our side)
 	local hold, held, n = Grip.Link(model, Grip.HoldingName)
 	local back = Vector3.zero
 	if hold and held and n > 0 then
 		local heldMass = Grip.Mass(held)
-		local heldUpT = held:GetAttribute("GetUpT")
-		local heldLimp = held:GetAttribute("Downed") == true and not (type(heldUpT) == "number" and heldUpT > 0)
+		local heldLimp = Grip.Limp(held)
+		local heldLocal = sims(held)
 		for _, hand in Grip.Hands do
 			local part, p, fist, a = Grip.HandPoints(hold, held, model, hand)
 			if part and fist then
-				back -= Grip.Pull(p, velocityAt(part, p, false), a, velocityAt(fist, a, true), heldMass, n, heldLimp)
+				back -= Grip.Pull(p, velocityAt(part, p, heldLocal), a, velocityAt(fist, a, true), heldMass, n, heldLimp)
 			end
 		end
 		back *= Config.GripReaction

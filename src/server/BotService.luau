@@ -41,6 +41,7 @@ type Bot = {
 	lastDecision: number,
 	lungedFor: any,
 	thinkEvery: number,
+	cover: boolean, -- fists up in front of the face (there's no guard: the arms block by being in the way)
 }
 
 local bots: { Bot } = {}
@@ -104,6 +105,7 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 		leash = if kind == "Spar" then 18 else 200,
 		lastDecision = 0,
 		lungedFor = nil,
+		cover = false,
 		thinkEvery = if kind == "Spar" then 0.45 else 0.3,
 	}
 	table.insert(bots, bot)
@@ -152,16 +154,26 @@ local function detectHits(bot: Bot, live: boolean)
 			continue
 		end
 		local tip = (Body.Tip(striker)).Position
+		-- the part it lands on is the one nearest the fist or foot (an arm in the way takes it)
+		local touched: { [any]: BasePart } = {}
+		local bestDist: { [any]: number } = {}
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), params) do
 			local victimModel = p:FindFirstAncestorOfClass("Model")
 			local victim = CombatService.Get(victimModel)
 			if victim and victim ~= f and not cur.hits[victim.model] and os.clock() >= victim.invulnUntil and Config.PartMultipliers[p.Name] then
-				-- the punch's speed relative to the part it lands on (as players' hits measure it)
-				local rel = vel - p:GetVelocityAtPosition(tip)
-				local speed = rel.Magnitude
-				if speed >= Config.MinContactSpeed then
-					CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10 + victim.root.AssemblyLinearVelocity.Magnitude), rel)
+				local dist = (p.Position - tip).Magnitude
+				if not bestDist[victim] or dist < bestDist[victim] then
+					touched[victim] = p
+					bestDist[victim] = dist
 				end
+			end
+		end
+		for victim, p in touched do
+			-- the punch's speed relative to the part it lands on (as players' hits measure it)
+			local rel = vel - p:GetVelocityAtPosition(tip)
+			local speed = rel.Magnitude
+			if speed >= Config.MinContactSpeed and not cur.hits[victim.model] then
+				CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10 + victim.root.AssemblyLinearVelocity.Magnitude), rel)
 			end
 		end
 	end
@@ -253,14 +265,13 @@ local function think(bot: Bot, t: number)
 		-- circle a little
 		bot.moveDir = flat.Unit:Cross(Vector3.yAxis) * (if math.sin(t * 0.7) > 0 then 0.5 else -0.5)
 	end
-	-- defend when the target is mid-swing
+	-- defend when the target is mid-swing: fists up in front of the face, where they're in the way
 	local tc = target.current
-	local wantGuard = tc ~= nil and t < tc.start + tc.stats.duration and dist < 7 and math.random() < 0.35
-	if wantGuard ~= f.guarding and not busy then
-		f.guarding = wantGuard
-		f.model:SetAttribute("Guarding", wantGuard)
+	local wantCover = tc ~= nil and t < tc.start + tc.stats.duration and dist < 7 and math.random() < 0.35
+	if wantCover ~= bot.cover and not busy then
+		bot.cover = wantCover
 	end
-	if not busy and not f.guarding and dist < 5.5 then
+	if not busy and not bot.cover and dist < 5.5 then
 		local aggression = if bot.kind == "Spar" then 0.35 else 0.55
 		if math.random() < aggression then
 			if f.styleId == "Grappler" and math.random() < 0.15 then
@@ -351,7 +362,6 @@ local function step(dt: number)
 		-- pose
 		local cur = f.current
 		state.style = style
-		state.guarding = f.guarding
 		state.speed = Vector3.new(f.root.AssemblyLinearVelocity.X, 0, f.root.AssemblyLinearVelocity.Z).Magnitude
 		if cur and t - cur.start <= cur.stats.duration then
 			state.move = cur.move
@@ -372,8 +382,18 @@ local function step(dt: number)
 		else
 			state.move = nil
 		end
-		-- hands that grip reach for what they hold
-		state.hands = Grip.HandTargets(f.model, f.root, bot.driver.info)
+		-- hands that grip reach for what they hold; covering, the others come up in front of the face
+		local hands = Grip.HandTargets(f.model, f.root, bot.driver.info)
+		if bot.cover and not state.move and not f.downed then
+			local cover: { [string]: Vector3 } = hands or {}
+			for _, hand in Grip.Hands do
+				if not cover[hand] then
+					cover[hand] = FighterPoser.CoverTarget(bot.driver.info, hand)
+				end
+			end
+			hands = cover
+		end
+		state.hands = hands
 		local pose, strength, live = FighterPoser.Compute(state, dt)
 		local tired = if f.stamina < Config.LowStaminaThreshold then 0.65 else 1
 		-- just hit: the muscles go soft for a moment, so the struck limb flops before it recovers
@@ -384,7 +404,7 @@ local function step(dt: number)
 		end
 		local awake = Balance.Strength(f.consciousness)
 		local speed = walkSpeed * (0.6 + 0.4 * awake) * Injury.WalkScale(f.injury) -- (hurt legs walk slower)
-		if f.guarding then
+		if bot.cover then
 			speed *= 0.6
 		elseif cur then
 			speed *= 0.55
@@ -406,7 +426,6 @@ local function step(dt: number)
 				move = bot.moveDir * speed,
 				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch)
 				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
-				crouch = if f.guarding then 1 else 0,
 				freeLegs = state.moveLegs,
 			}, pose)
 		end
