@@ -48,28 +48,15 @@ do
 	local Grip = shim.require("Grip")
 	_G.game = nil
 	local mass = 10
-	local p = Vector3.new(0, 0, 0)
-	local above = Vector3.new(0.5, 4, 0) -- a body on the floor, the fist up above it
-	local one = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 1)
-	assert(one.Y <= 0, "one hand must never pull a body up")
-	assert(Grip.Pull(p, Vector3.new(0, -20, 0), above, Vector3.zero, mass, 1).Y <= 0, "not even damping a fall")
-	local two = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 2)
-	assert(two.Y * 2 > 108 * mass, "both hands should lift more than the body weighs")
-	assert(two.Y * 2 <= Config.GripLift * 108 * mass + 1e-6, "the lift is capped")
-	local far = Grip.Pull(p, Vector3.zero, Vector3.new(30, 0, 0), Vector3.zero, mass, 1)
-	assert(math.abs(far.X - Config.GripPull * mass) < 1e-6, "a one-hand drag is capped at GripPull")
-	local farTwo = Grip.Pull(p, Vector3.zero, Vector3.new(30, 0, 0), Vector3.zero, mass, 2)
-	assert(math.abs(farTwo.X * 2 - Config.GripPull * Config.GripTwoHands * mass) < 1e-6, "both hands pull GripTwoHands harder")
-	local slack = Grip.Pull(p, Vector3.zero, Vector3.new(Config.GripSlack * 0.5, 0, 0), Vector3.zero, mass, 1)
-	assert(slack.Magnitude < 1e-9, "inside the slack nothing pulls")
 	-- held, the legs can't out-drive the grip (a tug of war the grip wins), with one hand or two
 	assert(Config.Balance.DriveAccel * Config.GripHeldDrive < Config.GripPull, "one hand must out-pull a held body's legs")
 	assert(Config.Balance.DriveAccel * Config.GripHeldDrive2 < Config.GripPull * Config.GripTwoHands, "both hands must out-pull a held body's legs")
 	assert(Config.GripArmTone < 1 and Config.GripArmDamage < 1, "a held arm is weaker")
-	-- a limp body held in one hand: the hand can raise the part it holds, never the whole weight
-	local limpUp = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 1, true)
-	assert(limpUp.Y > 0 and limpUp.Y <= Config.GripLimpLift * 108 * mass + 1e-6, "one hand lifts a limp body's held part, capped")
 	assert(Config.GripLimpLift < 1, "one hand can't lift a whole limp body")
+	assert(Grip.Pull == nil, "the hold is a joint now: no spring pull")
+	for _, gone in { "GripStiffness", "GripSlack", "GripDamping", "GripReaction" } do
+		assert((Config :: any)[gone] == nil, `{gone} is gone (the joint carries the pull)`)
+	end
 	-- the hold itself (an AlignPosition) is capped per axis the same way
 	local lim1 = Grip.Limits(mass, 1, false)
 	assert(lim1.Y == 0 and math.abs(lim1.X - Config.GripPull * mass) < 1e-6 and lim1.X == lim1.Z, "one hand on a body on its feet: drags, never lifts")
@@ -89,7 +76,7 @@ do
 	assert(math.abs((led - fistAt).X - 10 * Config.GripLead) < 1e-6, "a remote fist is led along its travel")
 	assert((Grip.Aim(fistAt, Vector3.new(0, 0, 1e4), true) - fistAt).Magnitude <= 3 + 1e-6, "the lead is capped")
 	assert(Config.GripSlip >= 8 and Config.GripSlipTime >= 0.5, "a grip doesn't slip off in a normal fight")
-	print(string.format("grips ok (one hand: drag %.0f vs held legs %.0f, lift 0; two hands: lift %.2fx body weight)", far.X / mass, Config.Balance.DriveAccel * Config.GripHeldDrive, two.Y * 2 / (108 * mass)))
+	print(string.format("grips ok (one hand: drag %.0f vs held legs %.0f, lift 0; two hands: lift %.2fx body weight)", lim1.X / mass, Config.Balance.DriveAccel * Config.GripHeldDrive, lim2.Y * 2 / (108 * mass)))
 end
 
 -- icons

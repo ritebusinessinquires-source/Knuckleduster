@@ -304,19 +304,34 @@ local function step(dt: number)
 			bot.model:Destroy()
 			continue
 		end
-		Rig.Unpower(f.humanoid) -- cheap after the first call; re-asserts the Physics state
+		-- held by a player, the bot's body is simulated by that player's machine (shared/Grip.luau),
+		-- which drives it from what CombatService publishes (shared/Puppet.luau): the AI still
+		-- thinks and fights, but nothing here touches the body (server writes would replicate over
+		-- that machine's)
+		local physical = CombatService.ServerSimulates(f)
+		if physical and not bot.driver.simulate then
+			bot.bal = Balance.new(bot.model, bot.driver.info) -- (back from someone's hands: fresh footing)
+			bot.driver:Reset()
+		end
+		bot.driver.simulate = physical
+		if physical then
+			Rig.Unpower(f.humanoid) -- cheap after the first call; re-asserts the Physics state
+		end
 		if not bot.bal then
 			bot.bal = Balance.new(bot.model, bot.driver.info)
 		end
-		local b = bot.bal
+		local b = if physical then bot.bal else nil
 		-- knockdowns: limp (CombatService slackens the muscles), then the poser's get-up lifted
 		-- by the balance; bots stop acting
 		local state = bot.poser
 		local change = FighterPoser.SyncDown(state, f.model, Workspace:GetServerTimeNow())
-		if change == "released" then
+		if change == "released" and physical then
 			bot.driver:Reset()
 		end
 		if f.downed then
+			if not physical then
+				continue
+			end
 			if state.limp then
 				if b then
 					Balance.Step(b, dt, LIMP_INPUT, {})
@@ -343,7 +358,7 @@ local function step(dt: number)
 		end
 		local style = Styles.ById[f.styleId] or Styles.ById[Styles.Default]
 		local walkSpeed = style.stats.walkSpeed * Config.Balance.WalkScale
-		if bot.kind == "Dummy" then
+		if bot.kind == "Dummy" and physical then
 			-- dummies shuffle back to their spot after a shove (and reappear if flung away)
 			local off = bot.home.Position - f.root.Position
 			off = Vector3.new(off.X, 0, off.Z)
@@ -411,12 +426,14 @@ local function step(dt: number)
 		end
 		-- held by a grab: the legs drive weaker, and a held arm's muscles go weak
 		local restrain, heldArms = Grip.Held(f.model)
-		for _, side in Grip.Hands do
-			bot.driver:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
-		end
-		-- hurt limbs: weaker muscles, and hurt legs push the body around less hard
-		for _, limb in Injury.Limbs do
-			bot.driver:SetLimbTone(limb, Injury.Tone(f.injury, limb))
+		if physical then
+			for _, side in Grip.Hands do
+				bot.driver:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
+			end
+			-- hurt limbs: weaker muscles, and hurt legs push the body around less hard
+			for _, limb in Injury.Limbs do
+				bot.driver:SetLimbTone(limb, Injury.Tone(f.injury, limb))
+			end
 		end
 		local balanced = 1
 		if b then
@@ -429,8 +446,10 @@ local function step(dt: number)
 				freeLegs = state.moveLegs,
 			}, pose)
 		end
-		bot.driver:SetStrength(math.max(0.05, strength * tired * loose * awake * balanced * style.stats.jointStrength))
-		bot.driver:SetPose(pose)
+		if physical then
+			bot.driver:SetStrength(math.max(0.05, strength * tired * loose * awake * balanced * style.stats.jointStrength))
+			bot.driver:SetPose(pose)
+		end
 		if state.move then
 			detectHits(bot, live)
 		end

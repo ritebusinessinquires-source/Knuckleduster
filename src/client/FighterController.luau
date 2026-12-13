@@ -24,6 +24,7 @@ local Grip = require(Shared.Grip)
 local Impact = require(Shared.Impact)
 local Injury = require(Shared.Injury)
 local MoveMath = require(Shared.MoveMath)
+local Puppet = require(Shared.Puppet)
 local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
 local Rig = require(Shared.Rig)
@@ -73,15 +74,18 @@ local airborne = false -- jumped and not yet landed (Balance "air" mode)
 local fellAt = -math.huge -- when we last told the server our body fell over (it knocks us down)
 -- Grabs (Q left hand, E right; gamepad R1 / touch Grab: both) are toggles. A press sends that
 -- hand reaching out in front for Config.GripReachTime; the first body it touches in that time it
--- takes hold of, and keeps holding until the key is pressed again. shared/Grip.luau pulls our
--- own body (held, or holding) every frame.
+-- takes hold of, and keeps holding until the key is pressed again. What we hold is attached to
+-- our fists (shared/Grip.luau).
 local reaching: { [string]: number } = {} -- hand -> when the reach gives up
 local wantUntil: { [string]: number } = {} -- hand -> a grip the server reports is ours to keep until then (math.huge once caught)
 local gripState: Grip.State = Grip.NewState()
--- a limp body we hold that the server handed us (its HeldSim is our UserId): we simulate it, so
--- its hold sticks to our fists with no lag
+-- the body we hold: the server hands it to us for the whole grab (its HeldSim is our UserId), so
+-- the hold is a joint on our machine, and we drive that body for its player from what the server
+-- publishes (shared/Puppet.luau)
 local puppet: Model? = nil
+local puppetBody: Puppet.Puppet? = nil
 local puppetState: Grip.State = Grip.NewState()
+local simmedSelf = true -- (we simulated our own body last frame: held, a holder's machine does)
 local nextCatch: { [string]: number } = {} -- (a reaching hand asks the server at most every 0.25 s)
 local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: the grab is over)
 local nextLetGo: { [string]: number } = {}
@@ -822,6 +826,8 @@ local function onCharacter(model: Model)
 	Grip.Clear(puppetState)
 	puppetState = Grip.NewState()
 	puppet = nil
+	puppetBody = nil
+	simmedSelf = true
 	table.clear(reaching)
 	table.clear(wantUntil)
 	table.clear(hadGrip)
@@ -856,8 +862,8 @@ end
 
 local LIMP_INPUT: Balance.Input = { mode = "limp", move = Vector3.zero, yaw = 0, strength = 1 }
 
--- Which bodies this client simulates: our own (unless a holder's machine has it, limp in their
--- hands), and limp bodies we hold that the server handed us.
+-- Which bodies this client simulates: our own (unless someone holds it: the holder's machine has
+-- it), and the body we hold, which the server hands us.
 local function sims(m: Model): boolean
 	local by = m:GetAttribute(Grip.SimName)
 	if m == char then
@@ -866,21 +872,41 @@ local function sims(m: Model): boolean
 	return by == player.UserId
 end
 
--- The limp body we hold, if the server handed it to us: keep it limp and pinned to our fists.
-local function stepPuppet(c: Model)
+-- The body we hold, once the server has handed it to us: drive it for its player (standing and
+-- fighting, or a ragdoll in our hands), and join it to our fists, with the assist aimed where
+-- our holding hands are going (last frame's targets, the mouse's included).
+local function stepPuppet(c: Model, r: BasePart, dt: number)
 	local _, held = Grip.Link(c, Grip.HoldingName)
 	local mine = if held and held:GetAttribute(Grip.SimName) == player.UserId then held else nil
 	if mine ~= puppet then
 		Grip.Clear(puppetState)
 		puppetState = Grip.NewState()
 		puppet = mine
-		if mine then
-			Ragdoll.Engage(mine, true) -- (slack muscles, no balance forces: it's a ragdoll in our hands)
+		puppetBody = nil
+	end
+	if not mine then
+		return
+	end
+	if not puppetBody then
+		puppetBody = Puppet.new(mine)
+	end
+	local pb = puppetBody
+	if pb then
+		Puppet.Step(pb, dt)
+	end
+	local aims: { [string]: Vector3 }? = nil
+	local hands = poser.hands
+	local grips = Grip.HandTargets(c, r, poser.body)
+	if hands and grips then
+		for hand in grips do
+			local point = hands[hand]
+			if point then
+				aims = aims or {}
+				;(aims :: any)[hand] = r.CFrame * point
+			end
 		end
 	end
-	if mine then
-		Grip.Step(mine, puppetState, sims)
-	end
+	Grip.Step(mine, puppetState, sims, aims)
 end
 
 local function step(dt: number)
@@ -892,15 +918,25 @@ local function step(dt: number)
 		return
 	end
 	local t = os.clock()
-	-- grips: held to the fists of whoever holds us, and pulled back toward whatever we hold.
-	-- Held, the legs drive weaker (the grip wins a tug of war) and a held arm's muscles go weak,
-	-- so it can't swing freely. (Limp in a player's hands our body is theirs to simulate.)
-	if sims(c) then
+	-- grips: what we hold is joined to our fists, and we drive it (stepPuppet). Held, our body
+	-- is the holder's machine's to simulate (it drives it from what the server publishes: our
+	-- moves and held fists still show, a moment late; we can't walk off). Held by a bot the server
+	-- simulates us; the legs drive weaker (the grip wins a tug of war) and a held arm's muscles
+	-- go weak, so it can't swing freely.
+	local simmed = sims(c)
+	if simmed then
 		Grip.Step(c, gripState, sims)
 	else
 		Grip.Clear(gripState)
 	end
-	stepPuppet(c)
+	if simmed and not simmedSelf then
+		-- back from someone's hands: fresh footing, and the muscles take the limbs from where they are
+		bal = Balance.new(c, d.info)
+		d:Reset()
+	end
+	simmedSelf = simmed
+	d.simulate = simmed
+	stepPuppet(c, r, dt)
 	local restrain, heldArms = Grip.Held(c)
 	for _, side in Grip.Hands do
 		d:SetArmTone(side, if heldArms[side] then Config.GripArmTone else 1)
@@ -1247,11 +1283,15 @@ function FighterController.Start()
 			return
 		end
 		if typeof(model) == "Instance" and model:IsA("Model") and model ~= char then
-			-- a limp body we hold (we simulate it): it takes the hit
+			-- the body we hold (we simulate it): it takes the hit
 			if model == puppet then
 				local part = if type(partName) == "string" and #partName < 40 then partName else nil
-				if (type(loosen) == "number" and loosen > 0) or not part then
-					Ragdoll.Fling(model, velocity)
+				if Grip.Limp(model) then
+					if (type(loosen) == "number" and loosen > 0) or not part then
+						Ragdoll.Fling(model, velocity)
+					end
+				else
+					Balance.Push(model, velocity) -- on its feet: it steps, braces or falls over
 				end
 				if part then
 					Ragdoll.HitReact(model, part, velocity * Config.HitReact)

@@ -239,23 +239,26 @@ local function homeOwner(f: Fighter): Player?
 	return nil
 end
 
--- Who simulates a body: its own player's client (homeOwner), or here. A limp body someone holds
--- goes to whoever simulates the holder: body and fist are simulated together, so the hold
--- sticks to the hand with no network lag between them (shared/Grip.luau).
+-- Who simulates a body: its own player's client (homeOwner), or here. A body someone holds goes
+-- to whoever simulates the holder for the whole grab: body and fist are simulated together, so
+-- the hold is a joint on one machine with no network lag in it (shared/Grip.luau), and that
+-- machine drives the held body from what the server publishes (shared/Puppet.luau).
 local function simOwner(f: Fighter): Player?
 	local by = f.grabbedBy
-	if by and f.downed and not f.gettingUp and by.model.Parent then
+	if by and by.model.Parent then
 		return homeOwner(by)
 	end
 	return homeOwner(f)
 end
 
--- Hands a body to whoever should simulate it now, and tells the clients when that's a holder
--- (HeldSim = the holder's UserId: its client pins the body to its fists).
+-- Hands a body to whoever should simulate it now, and tells the clients when that isn't its own
+-- machine (HeldSim = the holder's UserId: its client drives the body and joins it to its fists;
+-- 0 = the server has a player's body: held by a bot, or its ownership revoked).
 local function placeBody(f: Fighter)
 	local owner = simOwner(f)
 	setOwner(f.model, owner)
-	setAttr(f, Grip.SimName, if owner and owner ~= f.player then owner.UserId else nil)
+	local away = owner ~= f.player
+	setAttr(f, Grip.SimName, if away then (if owner then owner.UserId else 0) else nil)
 end
 
 -- Registry --------------------------------------------------------------------------------
@@ -524,7 +527,7 @@ local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName
 	if f.player and owner == f.player then
 		KnockbackRemote:FireClient(f.player, velocity, loosen, partName)
 	elseif owner then
-		-- a limp body a player holds is simulated by that player's client
+		-- a body a player holds is simulated by that player's client
 		KnockbackRemote:FireClient(owner, velocity, loosen, partName, f.model)
 	elseif f.downed and not f.gettingUp then
 		if loosen > 0 or not partName then
@@ -565,6 +568,7 @@ end
 local function serverSimulates(f: Fighter): boolean
 	return simOwner(f) == nil
 end
+CombatService.ServerSimulates = serverSimulates
 
 local function goLimp(f: Fighter)
 	f.gettingUp = false
@@ -1180,6 +1184,12 @@ function CombatService.TryGrab(f: Fighter, target: Fighter, hand: string): (bool
 	if target.grabbedBy and target.grabbedBy ~= f then
 		return false, "taken" -- someone else holds them
 	end
+	if f.grabbedBy then
+		return false, "held" -- (held, you can't take hold of anyone: no chains of holds)
+	end
+	if target.grab then
+		return false, "busy" -- (nor of someone holding someone)
+	end
 	local arm = f.model:FindFirstChild(hand .. "LowerArm")
 	local chest = f.model:FindFirstChild("UpperTorso")
 	if not (arm and arm:IsA("BasePart") and chest and chest:IsA("BasePart")) then
@@ -1262,9 +1272,7 @@ function CombatService.TryGrab(f: Fighter, target: Fighter, hand: string): (bool
 	setAttr(f, "GrabHands", f.grabHands)
 	setAttr(target, "GrabHands", f.grabHands)
 	syncAttributes(f)
-	if target.downed and not target.gettingUp then
-		placeBody(target) -- (caught lying limp: the holder's machine simulates it from now on)
-	end
+	placeBody(target) -- (the holder's machine simulates the held body from now on: shared/Grip.luau)
 	return true, nil
 end
 
@@ -1305,8 +1313,10 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 		target.breakPresses = 0
 		setAttr(target, "Grabbed", false)
 		setAttr(target, "GrabHands", nil)
-		if target.model.Parent and target.downed then
-			placeBody(target) -- (a limp body goes back to its own machine)
+		if target.model.Parent then
+			-- back to its own machine (a moment's slack: the handover lags)
+			target.allowFastUntil = math.max(target.allowFastUntil, now() + 1.5)
+			placeBody(target)
 		end
 	end
 	if thrown and target.model.Parent then
@@ -1408,7 +1418,7 @@ local function strike(f: Fighter, why: string)
 		placeBody(f)
 		local g = f.grab
 		if g then
-			placeBody(g.target) -- (a limp body it holds goes with it)
+			placeBody(g.target) -- (the body it holds goes with it)
 		end
 		task.delay(hold + 0.1, function()
 			if f.model.Parent then
@@ -1679,6 +1689,11 @@ posePlayers = function(dt: number)
 			serverPoses[model] = sp
 		end
 		local s = sp :: ServerPose
+		if not s.driver.simulate then
+			-- (back from someone's hands: fresh footing, the muscles take the limbs from where they are)
+			s.bal = Balance.new(model, s.driver.info)
+			s.driver:Reset()
+		end
 		s.driver.simulate = true
 		Rig.Unpower(f.humanoid)
 		if not s.bal then
