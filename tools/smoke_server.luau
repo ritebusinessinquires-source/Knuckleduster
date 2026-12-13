@@ -142,7 +142,6 @@ step("fire sets you alight", function()
 	assert(victim.model:GetAttribute("KD_Burning") == true, "went out when it left the fire")
 	print(`  health {math.floor(before)} -> {math.floor(mid)} (in the fire) -> {math.floor(victim.health)} (2 s later, burning)`)
 	assert(victim.health < mid and mid < before, "burning didn't hurt")
-	assert(#victim.model:GetDescendants() > 0)
 	local flames = 0
 	for _, d in victim.model:GetDescendants() do
 		if d.Name == "KD_Burning" then
@@ -150,6 +149,37 @@ step("fire sets you alight", function()
 		end
 	end
 	assert(flames >= 10, "no flames on the body")
+end)
+step("jumping carries the held body's fall with it", function()
+	local pair = {}
+	for model, f in M.CombatService.All() do
+		if f.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not f.downed then
+			table.insert(pair, f)
+			if #pair == 2 then
+				break
+			end
+		end
+	end
+	assert(#pair == 2, "not two dummies to try it on")
+	local holder, held = pair[1], pair[2]
+	for _, f in pair do
+		for _, d in f.model:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+			end
+		end
+	end
+	local at = holder.root.CFrame
+	held.model:PivotTo(held.model:GetPivot() + (at.Position + at.LookVector * 2.2 - held.root.Position))
+	local ok, why = M.CombatService.TryGrab(holder, held, "Right")
+	assert(ok, `couldn't take hold: {why}`)
+	holder.stamina = math.max(holder.stamina, Config.JumpStamina + 1)
+	holder.jumpCooldownUntil = 0
+	assert(M.CombatService.Jump(holder), "the holder couldn't jump")
+	assert(held.jumpAt == holder.jumpAt, "the held body's fall doesn't count from the jump")
+	assert(math.abs(held.jumpFromY - held.root.Position.Y) < 0.01, "the held body's jump height is wrong")
+	M.CombatService.ReleaseGrab(holder, false)
+	assert(held.grabbedBy == nil, "didn't let go")
 end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

@@ -377,13 +377,17 @@ local CARRY_BODY = { l1 = 1.1, l2 = 1.1 } :: any -- (only the arm's reach matter
 -- Every frame, on whichever machine simulates `model`: attach it to the fists that hold it.
 -- `aims` (world, per hand): where the holder's hands are going (its machine knows, the mouse
 -- included); without them, where Grip.HandTargets puts them.
-function Grip.Step(model: Model, state: State, sims: Sims, aims: { [string]: Vector3 }?)
+-- `holderInAir`: the holder jumped (or leapt) and hasn't landed. Nothing holds the body up then
+-- but the holder (no float, no lift): the two fly together under the same gravity, so a jump
+-- carrying someone goes as high as one without (the jump gives the held body the holder's
+-- upward speed: client/FighterController).
+function Grip.Step(model: Model, state: State, sims: Sims, aims: { [string]: Vector3 }?, holderInAir: boolean?)
 	local t = os.clock()
 	local link, grabber, hands = Grip.Link(model, Grip.HeldByName)
 	local mass = Grip.Mass(model)
 	local limp = Grip.Limp(model)
 	local together = grabber ~= nil and sims(grabber) -- (both bodies simulated here: they can be joined)
-	local floating = together and limp and hands > 0 -- (down limp in the holder's hands: light)
+	local floating = together and limp and hands > 0 and not holderInAir -- (down limp in the holder's hands: light)
 	local targets = aims
 	if grabber and together and not targets then
 		local root = grabber:FindFirstChild("HumanoidRootPart")
@@ -468,7 +472,7 @@ function Grip.Step(model: Model, state: State, sims: Sims, aims: { [string]: Vec
 			end
 			local l = lift :: AlignPosition
 			l.Responsiveness = align.Responsiveness
-			l.MaxAxesForce = Vector3.new(0, caps.Y, 0)
+			l.MaxAxesForce = Vector3.new(0, if holderInAir then 0 else caps.Y, 0)
 			l.Position = at
 		else
 			if h.carry then

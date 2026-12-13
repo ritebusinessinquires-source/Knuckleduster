@@ -7,7 +7,8 @@
 -- a surface that faces sideways or down, it takes damage for how fast it went into that surface
 -- (shared/Impact.SlamDamage). A launched body slammed down onto the floor (held through a jump
 -- and dropped, a ragdoll coming down from a throw or a launch) is hurt by how fast it came down
--- (shared/Impact.FloorSlamDamage), with the same dust and debris. Only a body that was launched
+-- (shared/Impact.FloorSlamDamage), with the same dust and debris (a body its holder jumped with and
+-- still holds lands with them: only speed beyond theirs counts). Only a body that was launched
 -- counts (down, held, or hit in the last second), so walking or running into a wall never hurts
 -- (only something going Config.SlamAnySpeed does). The damage is credited to whoever holds the
 -- body (they swung it into the wall) or whoever last hit it.
@@ -110,6 +111,13 @@ end
 -- A launched body slammed down onto the floor: hurt by how fast it came down, dust and debris.
 local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, v: Vector3)
 	local down = fastestDown(tr)
+	-- carried up by its holder's own jump and still held, it comes down with them: only how much
+	-- faster than its holder it was driven into the floor counts
+	local by = f.grabbedBy
+	if by and f.jumpAt > f.lastHit and t - f.jumpAt < 4 then
+		local theirs = tracks[by.model]
+		down -= if theirs then fastestDown(theirs) else 0
+	end
 	if down < Config.FloorSlamMinSpeed * 0.8 or t < tr.floorCool or v.Y + down < down * 0.6 then
 		return
 	end

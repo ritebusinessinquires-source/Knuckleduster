@@ -517,6 +517,16 @@ function CombatService.ResolveMove(f: Fighter, binding: string): Move?
 	return id and style.moves[id] or nil
 end
 
+-- Holding someone when you jump, they leave the floor with you: their fall counts from there too, so
+-- a hop across flat ground with a body in your arms doesn't hurt it (jumping off a roof still does).
+local function carryJump(f: Fighter, t: number)
+	local held = f.grab and f.grab.target
+	if held and held.root and held.root.Parent then
+		held.jumpAt = t
+		held.jumpFromY = held.root.Position.Y
+	end
+end
+
 -- Returns ok, reason. Shared by player remotes and bots.
 function CombatService.StartMove(f: Fighter, binding: string, latency: number?): (boolean, string?)
 	local t = now()
@@ -559,6 +569,7 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 		if t >= f.jumpAirUntil - stats.duration - air - Config.JumpLandGrace - 0.05 then
 			f.jumpAt = t
 			f.jumpFromY = f.root.Position.Y
+			carryJump(f, t)
 		end
 	end
 	if t < f.jumpAirUntil then
@@ -1535,6 +1546,7 @@ function CombatService.Jump(f: Fighter): boolean
 	f.jumpAirUntil = t + air + Config.JumpLandGrace
 	f.jumpAt = t
 	f.jumpFromY = f.root.Position.Y
+	carryJump(f, t)
 	f.allowFastUntil = math.max(f.allowFastUntil, t + air + 0.5)
 	syncAttributes(f)
 	return true

@@ -606,6 +606,24 @@ function FighterController.Mash()
 	end
 end
 
+-- A jump (or a leap) carrying someone: the body we hold leaves the floor with us, at the same
+-- upward speed, and in the air nothing holds it up but us (Grip.Step's `holderInAir`), so the two
+-- fly the same arc and go as high as we would alone. (Only once it's ours to simulate.)
+local function liftHeld()
+	local held = puppet
+	local r = root
+	if not held or not held.Parent or not r or held:GetAttribute(Grip.SimName) ~= player.UserId then
+		return
+	end
+	local up = r.AssemblyLinearVelocity.Y
+	for _, p in held:GetChildren() do
+		if p:IsA("BasePart") and not p.Anchored then
+			local v = p.AssemblyLinearVelocity
+			p.AssemblyLinearVelocity = Vector3.new(v.X, up, v.Z)
+		end
+	end
+end
+
 -- Space: jump straight up. In the air the fighter holds the default pose with the legs a little
 -- bent and WASD spins the body (Balance "air" mode) until it comes down: land on your feet, or
 -- over you go (the server gives the jump time to land before it counts a fall).
@@ -633,6 +651,7 @@ function FighterController.Jump()
 		end
 	end
 	Balance.Jump(b, Config.JumpVelocity, bodyYaw or 0)
+	liftHeld()
 	JumpRemote:FireServer()
 	if root then
 		Sfx.On("Jump", root, { volume = 0.7 })
@@ -939,7 +958,7 @@ local function stepPuppet(c: Model, r: BasePart, dt: number)
 			end
 		end
 	end
-	Grip.Step(mine, puppetState, puppetSims, aims)
+	Grip.Step(mine, puppetState, puppetSims, aims, airborne)
 end
 
 local function step(dt: number)
@@ -1082,6 +1101,7 @@ local function step(dt: number)
 					-- until it lands, like a jump)
 					airborne = true
 					Balance.Jump(b, hop, bodyYaw or 0)
+					liftHeld()
 					JumpRemote:FireServer()
 					if lunge and lunge ~= 0 then
 						Balance.AirPush(b, facingLook() * lunge, Config.AirMaxSpeed)
