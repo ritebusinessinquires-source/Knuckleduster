@@ -467,11 +467,12 @@ do
 	print(string.format("injuries ok (an arm badly hurt after ~%d solid hits; fully hurt: arm strength x%.2f, punches x%.2f, walking x%.2f)", hits, Injury.Tone(s, "RightArm"), Injury.StrikeScale(s, "Right"), Injury.WalkScale(s)))
 end
 
--- damage from punch speed: straight at first, always rising, never past the cap; knockback follows
+-- damage from punch speed: power grows much faster than speed, always rising, never past the cap;
+-- one clean full-power hit to the body or head kills, jabs don't; knockback follows, capped
 do
 	local HitMath = shim.require("HitMath")
 	local prev = 0
-	for speed = 0, 400, 2 do
+	for speed = 0, 160, 2 do -- (MaxContactSpeed plus a victim running into it)
 		local d = HitMath.Damage(speed, 1.6)
 		assert(d >= prev, "damage rises with speed")
 		assert(d < Config.MaxHitDamage, "damage stays under the cap")
@@ -480,9 +481,23 @@ do
 		end
 		prev = d
 	end
-	assert(math.abs(HitMath.Damage(20, 1) - 20 * Config.DamageScale) < 1e-6, "slow punches: speed x scale")
+	local P = Config.PartMultipliers
+	local full = Config.FullPowerSpeed
+	assert(HitMath.Damage(full, P.UpperTorso) >= Config.MaxHealth and HitMath.Damage(full, P.LowerTorso) >= Config.MaxHealth, "a full-power hit to the body kills")
+	assert(HitMath.Damage(full * 0.9, P.Head) >= Config.MaxHealth, "a head hit kills a little short of full power")
+	assert(HitMath.Damage(full, P.LeftUpperArm) < Config.MaxHealth * 0.75, "a full-power hit on an arm doesn't kill")
+	local jab = 35 -- (about a jab's speed)
+	assert(HitMath.Damage(jab, P.UpperTorso) < Config.MaxHealth * 0.4, "a jab to the body is a fraction of your health")
+	assert(HitMath.Damage(jab, P.Head) < Config.MaxHealth * 0.6, "a jab to the head doesn't come close to killing")
+	assert(HitMath.Damage(full / 2, 1) < HitMath.Damage(full, 1) / 4, "half as fast does under a quarter of the damage")
 	assert(HitMath.Damage(0 / 0, 1) == 0 and HitMath.Damage(-5, 1) == 0, "bad speeds do nothing")
-	assert(HitMath.Knockback(HitMath.Damage(80, 1)) > HitMath.Knockback(HitMath.Damage(40, 1)), "faster punches knock back further")
+	assert(HitMath.Knockback(HitMath.Damage(40, 1)) > HitMath.Knockback(HitMath.Damage(25, 1)), "faster punches knock back further")
+	assert(HitMath.Knockback(HitMath.Damage(160, 1.6)) <= Config.MaxKnockback, "knockback is capped")
+	-- a killing blow from any part ends the fight: health is checked against every hit's damage
+	local hookBody = HitMath.Damage(55, P.UpperTorso)
+	print(string.format("power: jab (35) body %.0f / head %.0f, hook (55) body %.0f / head %.0f, full power (%d) body %.0f / head %.0f of %d health",
+		HitMath.Damage(jab, P.UpperTorso), HitMath.Damage(jab, P.Head), hookBody, HitMath.Damage(55, P.Head), full,
+		HitMath.Damage(full, P.UpperTorso), HitMath.Damage(full, P.Head), Config.MaxHealth))
 	print("hit math ok")
 	-- knockback direction: the attacker faces -Z with the victim in front; a hook sweeping right
 	-- (+X) knocks the victim right, not on along the attacker's facing

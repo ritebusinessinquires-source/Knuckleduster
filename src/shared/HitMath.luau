@@ -2,24 +2,27 @@
 -- Damage and knockback from the speed of the punch. The speed is the striking fist's (or foot's)
 -- speed relative to the part it lands on, as measured by whoever simulates the attacker.
 --
--- Damage = speed x Config.DamageScale x the part's multiplier (and the kick / held-hand factor),
--- straight up to KNEE of Config.MaxHitDamage; past that it bends over and creeps toward
--- MaxHitDamage without reaching it. So a faster punch always does more, and no punch does more
--- than the cap. Knockback rides on the damage (Config.KnockbackPerDamage), so it follows the
--- speed too.
+-- Power grows much faster than speed (Config.PowerCurve: 2.5 by default): a hit landing at
+-- Config.FullPowerSpeed does Config.FullPowerDamage x the part's multiplier (and the kick /
+-- held-hand / hurt-limb factors), half as fast does well under a quarter of that. So one clean,
+-- fast hit to the body or the head can take a fighter's whole health (Config.MaxHealth), while
+-- jabs and glancing hits only wear them down. Past 60% of Config.MaxHitDamage the curve bends and
+-- creeps toward it without reaching it: no hit is unbounded. Knockback rides on the damage
+-- (Config.KnockbackPerDamage), up to Config.MaxKnockback.
 
 local Config = require(script.Parent.Config)
 
 local HitMath = {}
 
-local KNEE = 0.6 -- fraction of MaxHitDamage where the straight line starts to bend
+local KNEE = 0.6 -- fraction of MaxHitDamage where the curve starts to bend
 
 function HitMath.Damage(speed: number, multiplier: number): number
 	local max = Config.MaxHitDamage
-	if not (speed > 0) or not (multiplier > 0) or not (max > 0) then
+	local full = Config.FullPowerSpeed
+	if not (speed > 0) or not (multiplier > 0) or not (max > 0) or not (full > 0) then
 		return 0
 	end
-	local raw = speed * Config.DamageScale * multiplier
+	local raw = Config.FullPowerDamage * multiplier * (speed / full) ^ math.max(0.5, Config.PowerCurve)
 	local knee = max * KNEE
 	if raw <= knee then
 		return raw
@@ -31,7 +34,7 @@ end
 
 -- Knockback speed (studs/s) for a hit of this much damage.
 function HitMath.Knockback(damage: number): number
-	return math.max(0, damage) * Config.KnockbackPerDamage
+	return math.min(math.max(0, damage) * Config.KnockbackPerDamage, Config.MaxKnockback)
 end
 
 -- Which way a hit knocks the victim along the floor (a unit vector). `away` points from the

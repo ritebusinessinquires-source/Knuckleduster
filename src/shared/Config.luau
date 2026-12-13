@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 31 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 32 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -105,16 +105,17 @@ Config.DazedStrength = 0.25 -- strength left at (almost) no consciousness; 1 whe
 Config.DazedBelow = 45 -- the screen blurs and the body sways below this
 -- A hit of at least this much damage that puts you on the floor (you fall within
 -- KnockoutFallWindow seconds) knocks you out, as does running out of consciousness.
-Config.KnockoutHit = 18
+Config.KnockoutHit = 40
 Config.KnockoutFallWindow = 1.5
 
 -- Health, knockouts and respawning ------------------------------------------
--- Health is never shown: it is your overall state in the background. It only goes down (every
--- hit's full damage, falls, hits on the floor) until you respawn, and a hit that takes the last of
--- it knocks you out cold wherever it lands (beaten again with none left, you're dead).
+-- Health is never shown: it is your overall state in the background. It never comes back by
+-- itself: it only goes down (every hit's full damage, falls, hits on the floor) until you respawn.
+-- A hit that takes the last of it kills you wherever it lands: you drop limp on the spot. (Out of
+-- consciousness, or floored by a big hit, you're knocked out instead.)
 -- Knocked out or dead you don't get up: the screen closes in (client/Vignette)
 -- and you respawn after RespawnTime, or sooner by pressing G (gamepad R1, the touch Grab button).
-Config.MaxHealth = 150
+Config.MaxHealth = 100 -- (one full-power hit to the body or head takes it all; tuning it applies at once)
 Config.RespawnTime = 5
 Config.RespawnEarliest = 0.4 -- seconds out before G works (a held grab key doesn't skip it)
 Config.RespawnFade = 0.2 -- seconds the screen takes to go black before the respawn
@@ -160,9 +161,13 @@ Config.FallTiltTime = 0.3 -- the server also counts it on its own after this lon
 
 -- Damage --------------------------------------------------------------------
 -- Damage comes from the speed of the punch: the fist's (or foot's) speed relative to the part it
--- lands on x DamageScale x the part's multiplier, bending smoothly toward MaxHitDamage near the
--- top (shared/HitMath). Knockback = damage x KnockbackPerDamage, so it follows the speed too.
-Config.DamageScale = 0.76 -- damage per stud/s of punch speed (before the part multiplier)
+-- lands on (shared/HitMath). Power grows much faster than speed, so one clean, fast hit to the body
+-- or head can kill (FullPowerDamage >= MaxHealth) while jabs only wear you down: a jab at ~35 studs/s
+-- does about a quarter of a full-power hit, a hook or haymaker landing at full speed kills. The
+-- admin panel (F2) logs every hit's speed and damage.
+Config.FullPowerSpeed = 60 -- studs/s: a hit landing this fast is a full-power hit...
+Config.FullPowerDamage = 100 -- ...and does this much damage x the part's multiplier (head 1.6, body 1.1)
+Config.PowerCurve = 2.5 -- damage grows with speed to this power (2 = like kinetic energy; higher = only the fastest hits hurt)
 Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
 Config.HandMinSpeed = 12 -- held (mouse-controlled) hands must be swung to hit
 Config.HandSpeedCap = 130 -- most a held-hand hit's speed can count for (anti-cheat)
@@ -186,7 +191,7 @@ Config.TurnEase = 7 -- turn speed per degree still to go (eases in near the end)
 Config.RunSpeedMult = 1.45 -- Shift
 Config.RunStamina = 9 -- per second while running
 Config.AutoGetUp = 6 -- seconds after you could have got up before the get-up starts on its own
-Config.MaxHitDamage = 38
+Config.MaxHitDamage = 200 -- no hit does more (it bends toward this past 60% of it)
 Config.PartMultipliers = {
 	Head = 1.6,
 	UpperTorso = 1.1,
@@ -207,7 +212,8 @@ Config.ArmParts = {
 	LeftLowerArm = true,
 	RightLowerArm = true,
 } :: { [string]: boolean }
-Config.KnockbackPerDamage = 2.1 -- studs/s of knockback per point of damage
+Config.KnockbackPerDamage = 2.1 -- studs/s of knockback per point of damage...
+Config.MaxKnockback = 80 -- ...up to this (a killing blow flings the body, it doesn't launch it)
 -- A hit knocks the victim the way the fist (or foot) was travelling: a hook from the side knocks
 -- them sideways. This much of the direction follows the swing; the rest points straight away
 -- from the attacker. (Never back toward the attacker.)

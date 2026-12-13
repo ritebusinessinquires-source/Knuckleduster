@@ -7,8 +7,8 @@
 --   * a hurt body (torso) gets its stamina back slower
 --   * a hurt head comes round slower (consciousness comes back slower)
 -- Hurt stays hurt until the fighter respawns, like health. Health itself is never shown: it is
--- the fighter's overall state in the background, and a hit that takes the last of it knocks the
--- fighter out wherever it lands (server/CombatService.luau).
+-- the fighter's overall state in the background, and a hit that takes the last of it kills the
+-- fighter wherever it lands (server/CombatService.luau).
 --
 -- The server keeps each fighter's injuries and publishes them as attributes on its model
 -- ("InjuryLeftArm" etc., 0 unhurt .. 1 as hurt as it gets) for the machine that simulates the

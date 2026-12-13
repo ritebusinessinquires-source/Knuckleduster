@@ -4,7 +4,7 @@
 -- a body-silhouette injury icon (each part coloured by how hurt it is: shared/Injury.luau) with
 -- consciousness and stamina, slot bar, overhead name/consciousness tags and hit effects (red chips
 -- that stay on the floor, a white flash on knockdowns). Health is never shown, and hits pop up no
--- numbers: it stays in the background (a killing blow knocks you out wherever it lands).
+-- numbers: it stays in the background (a killing blow kills you wherever it lands).
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -180,7 +180,7 @@ local function addTag(model: Model)
 		local vip = model:GetAttribute("VIP") == true
 		name.TextColor3 = if vip then T.Accent2 else T.Text
 		local out = model:GetAttribute("Out")
-		name.Text = if out == "Dead" then `{baseName}  ·  DEAD` elseif out == "KO" then `{baseName}  ·  KO` else baseName
+		name.Text = if out == "Dead" then `{baseName}  ·  DEAD` elseif out == "KO" then `{baseName}  ·  UNCONSCIOUS` else baseName
 		if out ~= nil then
 			fill.BackgroundColor3 = Color3.fromRGB(90, 85, 80)
 		elseif model:GetAttribute("Downed") then
@@ -835,7 +835,7 @@ function HUD.Start()
 		if e.out == "Dead" then
 			text = `{text}  ·  KILLED`
 		elseif e.out == "KO" then
-			text = `{text}  ·  KO`
+			text = `{text}  ·  UNCONSCIOUS`
 		end
 		UI.label(text, {
 			Size = UDim2.new(1, -78, 1, 0),
@@ -950,7 +950,7 @@ function HUD.Start()
 		local out = char:GetAttribute("Out")
 		outTitle.Visible = out ~= nil
 		if out ~= nil then
-			outTitle.Text = if out == "Dead" then "YOU DIED" else "KNOCKED OUT"
+			outTitle.Text = if out == "Dead" then "YOU DIED" else "UNCONSCIOUS"
 			local at = char:GetAttribute("RespawnAt")
 			local left = if type(at) == "number" then math.max(0, at - Workspace:GetServerTimeNow()) else Config.RespawnTime
 			local last = UserInputService:GetLastInputType()

@@ -698,7 +698,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	end
 	goLimp(victim)
 	if knockout then
-		goOut(victim, "KO") -- (a killing blow knocks you out cold: shared/Injury.luau)
+		goOut(victim, if victim.health <= 0 then "Dead" else "KO") -- (a killing blow: dead)
 	end
 	syncAttributes(victim, true)
 	EffectRemote:FireAllClients("Knockdown", victim.root.Position, 0, nil)
@@ -732,23 +732,21 @@ end
 
 -- Every hit comes off the fighter's health (never shown: its overall state in the background)
 -- and hurts the part it lands on (shared/Injury.luau). A killing blow, one that takes the last
--- of the health, knocks the fighter out cold wherever it lands (an arm or a leg as much as the
--- head) and whatever the fighter is doing: standing, in the air, held, down or getting up.
--- Beaten again with no health left, an out fighter is dead.
+-- of the health, kills the fighter wherever it lands (an arm or a leg as much as the head) and
+-- whatever the fighter is doing: standing, in the air, held, down, knocked out or getting up.
+-- The body drops limp on the spot.
 function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fighter?, info: MoveInfo?, push: Vector3?, partName: string?)
 	local t = now()
 	if victim.isDummy then
 		victim.lastHit = t
 	end
 	Injury.Add(victim.injury, partName, damage)
-	local lethal = victim.health > 0 and damage >= victim.health
 	victim.health = math.max(0, victim.health - damage)
 	if victim.downed then
 		if victim.health <= 0 and victim.out ~= "Dead" then
-			-- the killing blow on the floor knocks out cold; beaten on with nothing left, dead
-			local kind = if lethal and not victim.out then "KO" else "Dead"
-			goOut(victim, kind)
-			feedOut(victim, attacker, info, kind)
+			-- killed on the floor (down, knocked out or halfway up)
+			goOut(victim, "Dead")
+			feedOut(victim, attacker, info, "Dead")
 		end
 		if victim.out then
 			if push then
@@ -779,14 +777,14 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	end
 	syncAttributes(victim)
 	if victim.consciousness <= 0 or victim.health <= 0 then
-		-- knocked out cold: out of consciousness, or a killing blow (wherever it landed)
+		-- out of consciousness (knocked out), or a killing blow wherever it landed (dead)
 		CombatService.Knockdown(victim, attacker, info, true)
 		if push then
 			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1, partName)
 		end
 	elseif push then
 		-- still awake: the shove itself may be enough to knock the body over (Balance.luau)
-		knockback(victim, push, math.clamp(damage / Config.MaxHitDamage, 0.2, 1), partName)
+		knockback(victim, push, math.clamp(damage / math.max(1, Config.FullPowerDamage), 0.2, 1), partName)
 	end
 end
 
@@ -1643,6 +1641,24 @@ function CombatService.Start()
 	MoveStartRemote = Remotes.Event("MoveStart")
 	HitConfirmRemote = Remotes.Event("HitConfirm")
 	KillFeedRemote = Remotes.Event("KillFeed")
+
+	-- tuning the health (F2) applies at once, not only after a respawn: everyone keeps the same
+	-- share of what they had (full stays full)
+	local maxHealth = Config.MaxHealth
+	Tuning.Changed:Connect(function(id: string)
+		if id ~= "MaxHealth" then
+			return
+		end
+		local new = Config.MaxHealth
+		if new > 0 and maxHealth > 0 and new ~= maxHealth then
+			for _, f in fighters do
+				if not f.out then
+					f.health = math.clamp(f.health * new / maxHealth, 0, new)
+				end
+			end
+		end
+		maxHealth = new
+	end)
 
 	MoveStartRemote.OnServerEvent:Connect(function(player, binding)
 		if type(binding) ~= "string" or #binding > 16 then

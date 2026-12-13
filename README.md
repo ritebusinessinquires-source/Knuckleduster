@@ -4,8 +4,8 @@ A physics-driven bare-knuckle brawler for Roblox: stretched-out, rounded R6-styl
 own head, hats, colours and classic clothes) that are active ragdolls (every limb simulated and
 driven by muscles toward procedural poses, limbs colliding with each other) kept on their feet only by physics (a lift
 force under the hips and chest, an upright torque and legs that step to catch the centre of mass, so they really fall
-over), with Half Sword-style mouse hands, consciousness that head hits knock out of you, hidden health (a killing blow knocks you
-out wherever it lands; knocked out or dead you respawn after 5 s, or press G), per-part injuries (a hurt arm is weaker
+over), with Half Sword-style mouse hands, consciousness that head hits knock out of you, hidden health (one clean, fast hit to the body
+or head kills; unconscious or dead you respawn after 5 s, or press G), per-part injuries (a hurt arm is weaker
 and hits softer, hurt legs walk slower), knockback the way the fist was swinging, Half Punch-style limp knockdowns and hold-a-direction get-ups, Space jump flips you spin with WASD (slow at first, then faster and faster) (the legs hinge apart with the spin; kick or punch in the air for jump kicks; land on your feet or you're down the moment you hit the floor), per-hand grabs on Q / E (press to reach and grab, press again to let go) that only hold on (one hand drags and can pull you off balance but can't lift you; both hands can pick you up), four preset styles with big wind-ups and follow-throughs, and a keyframe move editor whose moves fight on exactly the same physics as
 the presets (start one from an editable copy of any class move).
 
