@@ -493,6 +493,34 @@ do
 	assert(HitMath.Damage(0 / 0, 1) == 0 and HitMath.Damage(-5, 1) == 0, "bad speeds do nothing")
 	assert(HitMath.Knockback(HitMath.Damage(40, 1)) > HitMath.Knockback(HitMath.Damage(25, 1)), "faster punches knock back further")
 	assert(HitMath.Knockback(HitMath.Damage(160, 1.6)) <= Config.MaxKnockback, "knockback is capped")
+	-- big hits floor you (no sliding away on your feet), bigger ones leave you unconscious, and
+	-- a jab doesn't floor you
+	assert(Config.KnockdownHit <= Config.KnockoutHit and Config.KnockoutHit < Config.MaxHealth, "knockdown <= unconscious < dead")
+	assert(HitMath.Damage(jab, P.UpperTorso) < Config.KnockdownHit, "a jab to the body doesn't floor you")
+	assert(HitMath.Damage(55, P.UpperTorso) >= Config.KnockdownHit, "a clean hook to the body floors you")
+	-- body impacts: any part that runs into someone hurts, by speed x struck part x striking part
+	_G.game = { GetService = function() return {} end } -- (Impact queries the Workspace; only its pure parts run here)
+	local Impact = shim.require("Impact")
+	_G.game = nil
+	assert(Impact.Kind("RightUpperLeg") == "UpperLeg" and Impact.Kind("LeftLowerLeg") == "LowerLeg" and Impact.Kind("Head") == "Head" and Impact.Kind("LowerTorso") == "Torso", "striking parts by kind")
+	assert(Impact.Kind("HumanoidRootPart") == nil and Impact.StrikerScale("HumanoidRootPart") == 0 and Impact.Kind("RightUpperLegX") == nil, "the root (and anything else) never strikes")
+	for _, name in Impact.Parts do
+		assert(Impact.StrikerScale(name) > 0, name .. " can strike")
+		assert(Config.PartMultipliers[name] ~= nil, name .. " can also be struck")
+	end
+	assert(Impact.Name("RightUpperLeg", true) == "Flying Knee" and Impact.Name("Head", false) == "Headbutt", "kill feed names")
+	assert(Impact.StrikerScale("LeftLowerLeg") >= Impact.StrikerScale("LeftUpperLeg") and Impact.StrikerScale("UpperTorso") < Impact.StrikerScale("LeftUpperLeg"), "shins hit hardest, bodies softest")
+	local knee = HitMath.Damage(45, P.Head * Impact.StrikerScale("RightUpperLeg"))
+	local bump = HitMath.Damage(Config.ImpactMinSpeed, P.UpperTorso * Impact.StrikerScale("UpperTorso"))
+	assert(knee >= Config.KnockdownHit, "a flying knee to the head floors you")
+	assert(bump < 5, "a bump at the slowest speed that counts barely hurts")
+	assert(Config.ImpactDownedSpeed > Config.ImpactMinSpeed, "stepping over a body on the floor doesn't hurt it")
+	local Injury = shim.require("Injury")
+	local hurt = Injury.New()
+	hurt.RightLeg = 1
+	assert(Injury.StrikeWith(hurt, "RightUpperLeg") < 1 and Injury.StrikeWith(hurt, "LeftUpperLeg") == 1 and Injury.StrikeWith(hurt, "Head") == 1, "a hurt leg's knee hits softer")
+	print(string.format("impacts ok (flying knee at 45 to the head %.0f, shin at 45 to the body %.0f, body slam at 30 %.0f, a bump %.1f)",
+		knee, HitMath.Damage(45, P.UpperTorso * Impact.StrikerScale("RightLowerLeg")), HitMath.Damage(30, P.UpperTorso * Impact.StrikerScale("UpperTorso")), bump))
 	-- a killing blow from any part ends the fight: health is checked against every hit's damage
 	local hookBody = HitMath.Damage(55, P.UpperTorso)
 	print(string.format("power: jab (35) body %.0f / head %.0f, hook (55) body %.0f / head %.0f, full power (%d) body %.0f / head %.0f of %d health",

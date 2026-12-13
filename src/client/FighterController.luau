@@ -21,6 +21,7 @@ local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local Grip = require(Shared.Grip)
+local Impact = require(Shared.Impact)
 local Injury = require(Shared.Injury)
 local MoveMath = require(Shared.MoveMath)
 local Ragdoll = require(Shared.Ragdoll)
@@ -92,6 +93,7 @@ local nextMaintain = 0
 type HeldHand = { pressed: number, offset: Vector2, last: Vector2, swing: Vector2 }
 local handsHeld: { [string]: HeldHand } = {}
 local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
+local impactHits: { [Model]: number } = {} -- body impacts: no more on that fighter until then
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
 local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
 local TAP_TIME = 0.22
@@ -696,6 +698,45 @@ local function detectHandHits(hand: string)
 	end
 end
 
+-- Any other part of our body that runs into someone fast enough hurts them too: a knee or a shin
+-- in a flip, a headbutt, a shoulder, coming down on them (shared/Impact.luau; the server checks it).
+local function detectImpacts(cur: Current?)
+	local c = char
+	if not c then
+		return
+	end
+	overlap.FilterDescendantsInstances = { c }
+	local t = os.clock()
+	-- (a move's striking limb and held fists have hit checks of their own)
+	local exclude: { [string]: boolean } = {}
+	if cur then
+		for _, name in Body.Strikers[cur.move.striker or cur.move.hand] or Body.Strikers.Right do
+			exclude[name] = true
+		end
+	end
+	for hand in handsHeld do
+		for _, name in HAND_PARTS[hand] do
+			exclude[name] = true
+		end
+	end
+	local _, holding = Grip.Link(c, "KD_Holding")
+	local _, heldBy = Grip.Link(c, "KD_HeldBy")
+	local function skip(m: Model): boolean
+		return t < (impactHits[m] or 0) or m == holding or m == heldBy or (cur ~= nil and cur.hits[m] == true)
+	end
+	for _, hit in Impact.Scan(c, overlap, exclude, skip) do
+		local downed = hit.victim:GetAttribute("Downed") == true
+		if hit.speed < (if downed then Config.ImpactDownedSpeed else Config.ImpactMinSpeed) then
+			continue
+		end
+		impactHits[hit.victim] = t + Config.ImpactCooldown
+		if cur then
+			cur.hits[hit.victim] = true -- (it was the move's hit on them, whatever part landed it)
+		end
+		HitClaimRemote:FireServer(hit.victim, hit.part.Name, hit.speed, "Impact", hit.rel, hit.striker.Name)
+	end
+end
+
 -- Knockdown ------------------------------------------------------------------------------
 
 -- Knocked down: the muscles go slack, the balance lets go and the body falls (we simulate it, so
@@ -1107,6 +1148,7 @@ local function step(dt: number)
 			end
 		end
 	end
+	detectImpacts(if cur and current == cur then cur else nil)
 end
 
 function FighterController.Start()

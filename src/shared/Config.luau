@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 32 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 33 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -103,9 +103,12 @@ Config.TorsoConsciousness = 0.35 -- torso
 Config.LimbConsciousness = 0.15 -- arms and legs
 Config.DazedStrength = 0.25 -- strength left at (almost) no consciousness; 1 when fully awake
 Config.DazedBelow = 45 -- the screen blurs and the body sways below this
--- A hit of at least this much damage that puts you on the floor (you fall within
--- KnockoutFallWindow seconds) knocks you out, as does running out of consciousness.
-Config.KnockoutHit = 40
+-- A big hit takes the legs out from under you: a hit of KnockdownHit damage or more knocks you
+-- down at once (limp, flung), and one of KnockoutHit or more leaves you unconscious (as does any
+-- hit of that much that puts you on the floor within KnockoutFallWindow seconds, and running out
+-- of consciousness). Smaller hits only shove you: you stay up if your legs can catch it.
+Config.KnockdownHit = 45
+Config.KnockoutHit = 70
 Config.KnockoutFallWindow = 1.5
 
 -- Health, knockouts and respawning ------------------------------------------
@@ -169,6 +172,22 @@ Config.FullPowerSpeed = 60 -- studs/s: a hit landing this fast is a full-power h
 Config.FullPowerDamage = 100 -- ...and does this much damage x the part's multiplier (head 1.6, body 1.1)
 Config.PowerCurve = 2.5 -- damage grows with speed to this power (2 = like kinetic energy; higher = only the fastest hits hurt)
 Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
+-- Body impacts (shared/Impact.luau): any part of your body that runs into another fighter fast
+-- enough hurts them, not only a move's fist or foot (knees and shins in a flip, headbutts,
+-- shoulders, a body coming down on someone). Same speed curve, x the struck part's multiplier x
+-- the striking part's below.
+Config.ImpactMinSpeed = 20 -- studs/s (relative) before a contact hurts; slower is a bump
+Config.ImpactDownedSpeed = 35 -- ...against a body lying on the floor (stepping over one doesn't hurt it)
+Config.ImpactCooldown = 0.35 -- s between one fighter's impacts on the same fighter
+Config.ImpactSpeedCap = 110 -- most an impact's speed can count for (anti-cheat; plus the victim's own speed)
+Config.ImpactStrikers = {
+	Head = 0.8, -- headbutts
+	Torso = 0.45, -- body slams, falling on someone
+	UpperArm = 0.5, -- shoulders, elbows
+	LowerArm = 0.7, -- forearms and fists outside a move (as held-hand hits: HandDamageScale)
+	UpperLeg = 0.9, -- knees
+	LowerLeg = 1.0, -- shins and feet: as hard as a kick
+}
 Config.HandMinSpeed = 12 -- held (mouse-controlled) hands must be swung to hit
 Config.HandSpeedCap = 130 -- most a held-hand hit's speed can count for (anti-cheat)
 Config.HandHitCooldown = 0.45 -- per victim, per hand
@@ -305,7 +324,7 @@ Config.Validation = {
 Config.HitWindowEarly = 0.15 -- seconds of slack before the active window (clock skew)
 Config.HitWindowLate = 0.45 -- slack after it (latency)
 Config.BaseReach = 7.5 -- studs from attacker root to victim part
-Config.MaxClaimsPerSecond = 8
+Config.MaxClaimsPerSecond = 16 -- (moves, held hands and body impacts together)
 Config.MaxContactSpeed = 130
 Config.ContactSpeedSlack = 30
 

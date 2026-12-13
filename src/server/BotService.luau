@@ -14,6 +14,7 @@ local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
 local Grip = require(Shared.Grip)
+local Impact = require(Shared.Impact)
 local Injury = require(Shared.Injury)
 local MoveRunner = require(Shared.MoveRunner)
 local Rig = require(Shared.Rig)
@@ -162,6 +163,30 @@ local function detectHits(bot: Bot, live: boolean)
 					CombatService.ApplyHit(f, victim, p, math.min(speed, cur.stats.peakSpeed * 1.3 + 10 + victim.root.AssemblyLinearVelocity.Magnitude), rel)
 				end
 			end
+		end
+	end
+end
+
+-- Any other part of a bot's body that runs into someone fast enough hurts them too (shared/Impact;
+-- CombatService.ApplyImpact keeps the cooldowns and checks).
+local function detectImpacts(bot: Bot)
+	local f = bot.fighter
+	local cur = f.current
+	local exclude: { [string]: boolean } = {}
+	if cur then
+		for _, name in Body.Strikers[cur.move.striker or cur.move.hand] or Body.Strikers.Right do
+			exclude[name] = true
+		end
+	end
+	local t = os.clock()
+	local function skip(m: Model): boolean
+		return t < (f.impactHits[m] or 0) or (cur ~= nil and cur.hits[m] == true)
+	end
+	for _, hit in Impact.Scan(bot.model, overlapParams(bot.model), exclude, skip) do
+		local victim = CombatService.Get(hit.victim)
+		if victim and victim ~= f then
+			local speed = math.min(hit.speed, Config.ImpactSpeedCap + victim.root.AssemblyLinearVelocity.Magnitude)
+			CombatService.ApplyImpact(f, victim, hit.part, hit.striker, speed, hit.rel)
 		end
 	end
 end
@@ -389,6 +414,9 @@ local function step(dt: number)
 		bot.driver:SetPose(pose)
 		if state.move then
 			detectHits(bot, live)
+		end
+		if bot.kind ~= "Dummy" then
+			detectImpacts(bot)
 		end
 		if t - bot.lastDecision > bot.thinkEvery then
 			bot.lastDecision = t

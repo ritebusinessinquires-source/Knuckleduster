@@ -107,6 +107,21 @@ function Injury.StrikeScale(state: State, striker: string?): number
 	return 1
 end
 
+-- What striking with a body part (any: a knee, a shoulder, a fist) leaves of the hit's damage:
+-- a hurt arm or leg hits softer.
+function Injury.StrikeWith(state: State, partName: string): number
+	local region = Injury.Region(partName)
+	local I = Config.Injury
+	if not region then
+		return 1
+	elseif string.find(region, "Arm", 1, true) then
+		return 1 - math.clamp(I.ArmDamage, 0, 0.95) * (state[region] or 0)
+	elseif string.find(region, "Leg", 1, true) then
+		return 1 - math.clamp(I.LegDamage, 0, 0.95) * (state[region] or 0)
+	end
+	return 1
+end
+
 -- The worse leg sets the pace.
 local function worseLeg(state: State): number
 	return math.max(state.LeftLeg or 0, state.RightLeg or 0)

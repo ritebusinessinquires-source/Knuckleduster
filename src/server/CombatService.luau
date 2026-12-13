@@ -15,6 +15,7 @@ local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local HitMath = require(Shared.HitMath)
+local Impact = require(Shared.Impact)
 local Injury = require(Shared.Injury)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
@@ -101,6 +102,7 @@ export type Fighter = {
 	strikes: { number },
 	ownershipRevokedUntil: number,
 	holds: { [string]: Hold }, -- mouse-held hands
+	impactHits: { [Model]: number }, -- body impacts (shared/Impact): no more on that fighter until then
 	lastAttacker: { fighter: any, info: MoveInfo, time: number }?,
 	sentConsciousness: number,
 	sentStamina: number,
@@ -294,6 +296,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		strikes = {},
 		ownershipRevokedUntil = 0,
 		holds = {},
+		impactHits = {},
 		lastAttacker = nil,
 		sentConsciousness = -1,
 		sentStamina = -1,
@@ -384,6 +387,7 @@ function CombatService.Reset(f: Fighter)
 	f.consciousness = Config.MaxConsciousness
 	f.health = Config.MaxHealth
 	f.injury = Injury.New()
+	f.impactHits = {}
 	f.out = nil
 	f.respawning = false
 	setAttr(f, "Out", nil)
@@ -776,9 +780,12 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		victim.lastAttacker = { fighter = attacker, info = info, time = t }
 	end
 	syncAttributes(victim)
-	if victim.consciousness <= 0 or victim.health <= 0 then
-		-- out of consciousness (knocked out), or a killing blow wherever it landed (dead)
-		CombatService.Knockdown(victim, attacker, info, true)
+	if victim.consciousness <= 0 or victim.health <= 0 or damage >= Config.KnockdownHit then
+		-- out of consciousness (knocked out), a killing blow wherever it landed (dead), or a big
+		-- hit that takes the legs out from under you: down at once and flung limp, never left
+		-- sliding on your feet (out cold past KnockoutHit)
+		local out = victim.consciousness <= 0 or victim.health <= 0 or damage >= Config.KnockoutHit
+		CombatService.Knockdown(victim, attacker, info, out)
 		if push then
 			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift, 0), 1, partName)
 		end
@@ -884,6 +891,81 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	return damage
 end
 
+-- How far behind the server sees two moving bodies (each one's replication lag x its speed): a
+-- fighter flying through a flip or a lunge is studs back from where its own client hit with it.
+local function lagSlack(attacker: Fighter, victim: Fighter, perSpeed: number): number
+	return (attacker.root.AssemblyLinearVelocity.Magnitude + victim.root.AssemblyLinearVelocity.Magnitude) * perSpeed
+end
+
+-- A body impact (shared/Impact.luau): `striker`, any part of the attacker's body, ran into
+-- `part` at `speed`. Shared by validated player claims and server bots. Returns the damage.
+function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: BasePart, striker: BasePart, speed: number, swing: Vector3?): number?
+	local t = now()
+	if attacker.downed or attacker.out or victim == attacker or victim.respawning then
+		return nil
+	end
+	if t < victim.invulnUntil or t < (attacker.impactHits[victim.model] or 0) then
+		return nil
+	end
+	if speed < (if victim.downed then Config.ImpactDownedSpeed else Config.ImpactMinSpeed) then
+		return nil
+	end
+	-- (bodies a grip ties together aren't hurt by being pulled into each other)
+	if (attacker.grab and attacker.grab.target == victim) or (victim.grab and victim.grab.target == attacker) then
+		return nil
+	end
+	local scale = Impact.StrikerScale(striker.Name)
+	if scale <= 0 then
+		return nil
+	end
+	attacker.impactHits[victim.model] = t + Config.ImpactCooldown - 0.05
+	local damage = HitMath.Damage(speed, (Config.PartMultipliers[part.Name] or 0.8) * scale)
+	damage *= Injury.StrikeWith(attacker.injury, striker.Name) -- (a hurt arm or leg hits softer)
+	if victim.guarding and Config.ArmParts[part.Name] then
+		damage *= 1 - styleOf(victim).stats.guardReduction
+	end
+	if damage < 0.5 then
+		return nil
+	end
+	local cur = attacker.current
+	if cur then
+		cur.hits[victim.model] = true -- (it was the move's hit on them, whatever part landed it)
+	end
+	local info: MoveInfo = { name = Impact.Name(striker.Name, t < attacker.jumpAirUntil), author = 0 }
+	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
+	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
+	if attacker.player then
+		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
+	end
+	return damage
+end
+
+-- A player's impact claim: the parts exist and the striker is near the struck part as the server
+-- sees them (allowing for both bodies' lag).
+local function validateImpact(attacker: Fighter, victimModel: any, partName: any, speed: any, strikerName: any): (Fighter?, BasePart?, BasePart?)
+	if typeof(victimModel) ~= "Instance" or type(partName) ~= "string" or type(strikerName) ~= "string" then
+		return nil, nil, nil
+	end
+	if type(speed) ~= "number" or speed ~= speed or speed <= 0 then
+		return nil, nil, nil
+	end
+	local victim = fighters[victimModel]
+	if not victim or victim == attacker then
+		return nil, nil, nil
+	end
+	local part = victim.model:FindFirstChild(partName)
+	local striker = attacker.model:FindFirstChild(strikerName)
+	if not (part and part:IsA("BasePart") and Config.PartMultipliers[partName]) or not (striker and striker:IsA("BasePart")) then
+		return nil, nil, nil
+	end
+	local slack = (striker.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + lagSlack(attacker, victim, 0.15) + speed * 0.03
+	if (striker.Position - part.Position).Magnitude > slack then
+		return nil, nil, nil
+	end
+	return victim, part, striker
+end
+
 local function validateHandClaim(attacker: Fighter, victimModel: any, partName: any, speed: any, hand: string): (Fighter?, BasePart?)
 	local hold = attacker.holds[hand]
 	if not hold or attacker.downed or (attacker.grab and attacker.grab.hands[hand]) then
@@ -905,7 +987,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	if not part or not part:IsA("BasePart") or Config.PartMultipliers[partName] == nil then
 		return nil, nil
 	end
-	local reach = Config.BaseReach + styleOf(attacker).stats.reach + victim.root.AssemblyLinearVelocity.Magnitude * 0.15
+	local reach = Config.BaseReach + styleOf(attacker).stats.reach + lagSlack(attacker, victim, 0.15)
 	if (part.Position - attacker.root.Position).Magnitude > reach then
 		return nil, nil
 	end
@@ -914,7 +996,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	for _, name in Body.Strikers[hand] do
 		local s = attacker.model:FindFirstChild(name)
 		if s and s:IsA("BasePart") then
-			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + victim.root.AssemblyLinearVelocity.Magnitude * 0.12
+			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + lagSlack(attacker, victim, 0.15)
 			if (s.Position - part.Position).Magnitude <= slack then
 				near = true
 				break
@@ -977,7 +1059,7 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 	local stats = cur.stats
 	local style = styleOf(attacker)
 	local reach = Config.BaseReach + stats.reach + style.stats.reach + math.max(cur.move.lunge or 0, 0) * 0.5
-	reach += victim.root.AssemblyLinearVelocity.Magnitude * 0.15
+	reach += lagSlack(attacker, victim, 0.15)
 	if (part.Position - attacker.root.Position).Magnitude > reach then
 		return nil, nil, "reach"
 	end
@@ -989,7 +1071,8 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 	for _, name in Body.Strikers[cur.move.striker or cur.move.hand] or Body.Strikers.Right do
 		local s = attacker.model:FindFirstChild(name)
 		if s and s:IsA("BasePart") then
-			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + victim.root.AssemblyLinearVelocity.Magnitude * 0.12
+			-- (a flying, spinning striker is well off where the server last saw it)
+			local slack = (s.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + lagSlack(attacker, victim, 0.15) + speed * 0.03
 			if (s.Position - part.Position).Magnitude <= slack then
 				near = true
 				break
@@ -1678,13 +1761,22 @@ function CombatService.Start()
 		end
 	end)
 
-	-- victim, part, speed, binding, swing (the striker's velocity against the part: which way to knock)
-	Remotes.Event("HitClaim").OnServerEvent:Connect(function(player, victimModel, partName, speed, binding, swing)
+	-- victim, part, speed, binding, swing (the striker's velocity against the part: which way to
+	-- knock), and for body impacts (binding "Impact") the name of the part that struck
+	Remotes.Event("HitClaim").OnServerEvent:Connect(function(player, victimModel, partName, speed, binding, swing, strikerName)
 		if not RateLimiter.Allow(player, "HitClaim", Config.MaxClaimsPerSecond, Config.MaxClaimsPerSecond) then
 			return
 		end
 		local f = byPlayer[player]
 		if not f then
+			return
+		end
+		if binding == "Impact" then
+			local iv, ip, is = validateImpact(f, victimModel, partName, speed, strikerName)
+			if iv and ip and is then
+				local cap = Config.ImpactSpeedCap + iv.root.AssemblyLinearVelocity.Magnitude
+				CombatService.ApplyImpact(f, iv, ip, is, math.min(speed, cap), readSwing(swing))
+			end
 			return
 		end
 		local hand = if binding == "HoldLeft" then "Left" elseif binding == "HoldRight" then "Right" else nil
