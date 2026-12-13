@@ -87,11 +87,16 @@ local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: 
 local nextLetGo: { [string]: number } = {}
 local testMove: Move? = nil
 local nextMaintain = 0
--- Mouse-held hands (Half Sword-style position control): hold a button to raise that fist, then
--- the mouse moves it. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3);
--- `swing` is how fast it is moving (offsets/s, smoothed), which turns the elbow.
-type HeldHand = { pressed: number, offset: Vector2, last: Vector2, swing: Vector2 }
+-- Mouse-held hands (Half Sword-style position control): hold a button and the mouse moves that
+-- fist. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3); `swing` is how
+-- fast it is moving (offsets/s, smoothed), which turns the elbow. The fist starts where it is
+-- (by your side, say): `anchor` is how far that is from where the offset alone puts it (root
+-- space), and it fades out over the first Config.HandAnchorTravel of mouse travel (`travel`).
+-- `grip`: the hand holds someone; the mouse moves the hand (and the hold with it), and it never
+-- hits.
+type HeldHand = { pressed: number, offset: Vector2, last: Vector2, swing: Vector2, anchor: Vector3, travel: number, grip: boolean }
 local handsHeld: { [string]: HeldHand } = {}
+local gripAim: { [string]: Vector3 } = {} -- a holding hand the mouse moved stays there (root space)
 local handHits: { [string]: { [Model]: number } } = { Left = {}, Right = {} }
 local impactHits: { [Model]: number } = {} -- body impacts: no more on that fighter until then
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
@@ -344,19 +349,38 @@ function FighterController.SetHand(hand: string, on: boolean)
 			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
 			return
 		end
-		if handsHeld[hand] or not canAct() or reaching[hand] or gripping(hand) then
+		if handsHeld[hand] or not canAct() or reaching[hand] then
 			return
 		end
+		-- a hand that holds someone: the mouse moves it, and the hold with it
+		local grip = gripping(hand)
 		local other = handsHeld[otherHand(hand)]
-		local start = if other then other.offset else Vector2.zero
-		handsHeld[hand] = { pressed = t, offset = start, last = start, swing = Vector2.zero }
+		local together = other ~= nil and other.grip == grip
+		local start = if together and other then other.offset else Vector2.zero
+		-- the fist starts where it is, not snapped up to the guard (both fists held: the high
+		-- guard, both go up together; two holding hands move together from where each is)
+		local anchor = Vector3.zero
+		local c, r = char, root
+		local forearm = c and c:FindFirstChild(hand .. "LowerArm")
+		if together and not grip and other then
+			other.anchor = Vector3.zero
+		elseif r and forearm and forearm:IsA("BasePart") then
+			local at = r.CFrame:PointToObjectSpace((forearm.CFrame * Body.FistOffset(forearm)).Position)
+			anchor = at - FighterPoser.HandTarget(poser.body, hand, start, thrustHeld)
+			if anchor.Magnitude > 4 then
+				anchor = Vector3.zero -- (the arm is somewhere odd: start from the guard)
+			end
+		end
+		handsHeld[hand] = { pressed = t, offset = start, last = start, swing = Vector2.zero, anchor = anchor, travel = 0, grip = grip }
 		table.clear(handHits[hand])
-		HandRemote:FireServer(hand, true, FighterPoser.HandTarget(poser.body, hand, handsHeld[hand].offset, thrustHeld))
+		if not grip then
+			HandRemote:FireServer(hand, true, FighterPoser.HandTarget(poser.body, hand, handsHeld[hand].offset, thrustHeld) + anchor)
+		end
 		if t - (lastClick[hand] or -1) < Config.DoubleClickTime then
 			lastClick[hand] = nil
 			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
 		end
-		guardHands = handsHeld.Left ~= nil and handsHeld.Right ~= nil
+		guardHands = handsHeld.Left ~= nil and handsHeld.Right ~= nil and not handsHeld.Left.grip and not handsHeld.Right.grip
 		updateGuard()
 	else
 		local held = handsHeld[hand]
@@ -364,7 +388,9 @@ function FighterController.SetHand(hand: string, on: boolean)
 			return
 		end
 		handsHeld[hand] = nil
-		HandRemote:FireServer(hand, false)
+		if not held.grip then
+			HandRemote:FireServer(hand, false)
+		end
 		lastClick[hand] = if t - held.pressed < TAP_TIME then t else nil
 		guardHands = false
 		updateGuard()
@@ -379,8 +405,10 @@ function FighterController.MouseDelta(delta: Vector2): boolean
 	end
 	local range = Config.HandRange
 	for _, held in handsHeld do
-		local o = held.offset + Vector2.new(delta.X, -delta.Y) * Config.HandSensitivity
+		local step = Vector2.new(delta.X, -delta.Y) * Config.HandSensitivity
+		local o = held.offset + step
 		held.offset = Vector2.new(math.clamp(o.X, -range, range), math.clamp(o.Y, -range, range))
+		held.travel += step.Magnitude
 	end
 	return true
 end
@@ -993,7 +1021,17 @@ local function step(dt: number)
 			nextHandSend = t + 1 / 12
 		end
 		for hand, held in handsHeld do
+			if held.grip and not gripping(hand) then
+				handsHeld[hand] = nil -- (the hold is gone: so is the steering)
+				continue
+			end
 			local point = FighterPoser.HandTarget(poser.body, hand, held.offset, thrustHeld)
+			if held.anchor.Magnitude > 1e-3 then
+				-- (from where the fist was when the button went down, over to the mouse's own
+				-- path as the mouse moves: holding still keeps the fist still)
+				local k = math.clamp(held.travel / math.max(0.05, Config.HandAnchorTravel), 0, 1)
+				point += held.anchor * (1 - k * k * (3 - 2 * k))
+			end
 			hands[hand] = point
 			-- the mouse's motion, smoothed: quick to pick up a swing, slower to let it go
 			local v = (held.offset - held.last) / math.max(dt, 1 / 240)
@@ -1008,7 +1046,9 @@ local function step(dt: number)
 				sw = Vector2.new(sw.X, 0) -- (Alt: up/down drives the fist out, not up)
 			end
 			swings[hand] = sw
-			if send then
+			if held.grip then
+				gripAim[hand] = point -- (let go of the button and the hand stays where you put it)
+			elseif send then
 				HandRemote:FireServer(hand, true, point, sw) -- so the server and other players see the arm
 			end
 		end
@@ -1042,11 +1082,21 @@ local function step(dt: number)
 		tryCatch(hand)
 		hands[hand] = Grip.ReachTarget(poser.body, hand)
 	end
+	-- holding hands reach for their hold: where the mouse put them (button held, or last time it
+	-- was), otherwise where they caught (both hands: drawn in to the chest)
 	local grips = Grip.HandTargets(c, r, poser.body)
+	for _, hand in Grip.Hands do
+		if not (grips and grips[hand]) then
+			gripAim[hand] = nil
+		end
+	end
 	if grips then
 		for hand, point in grips do
-			hands[hand] = point
-			swings[hand] = nil
+			local steered = handsHeld[hand]
+			if not (steered and steered.grip) then
+				hands[hand] = gripAim[hand] or point
+				swings[hand] = nil
+			end
 		end
 	end
 	poser.hands = if next(hands) then hands else nil
@@ -1142,8 +1192,8 @@ local function step(dt: number)
 		detectHits(cur, live)
 	end
 	if not guardHands then
-		for hand in handsHeld do
-			if not (cur and cur.move.hand == hand) then
+		for hand, held in handsHeld do
+			if not held.grip and not (cur and cur.move.hand == hand) then
 				detectHandHits(hand)
 			end
 		end

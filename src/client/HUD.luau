@@ -1,8 +1,8 @@
 --!strict
 -- In-fight HUD (Half Punch look): gold-framed button bar, round timer and scores, a controls
 -- panel (H), kill feed with "Copy move", map vote, round results, the knockdown / get-up prompt,
--- a body-silhouette injury icon (each part coloured by how hurt it is: shared/Injury.luau) with
--- consciousness and stamina, slot bar, overhead name/consciousness tags and hit effects (red chips
+-- a body-silhouette injury icon (each part coloured by how hurt it is: shared/Injury.luau; no
+-- bars beside it), slot bar, overhead name/consciousness tags and hit effects (red chips
 -- that stay on the floor, a white flash on knockdowns). Health is never shown, and hits pop up no
 -- numbers: it stays in the background (a killing blow kills you wherever it lands).
 
@@ -109,29 +109,6 @@ function HUD.Toast(text: string, color: Color3?)
 			end
 		end
 	end
-end
-
-local function bar(parent: Instance, y: number, color: Color3, label: string): (Frame, TextLabel)
-	local back = UI.new("Frame", {
-		BackgroundColor3 = T.Bg,
-		BackgroundTransparency = 0.2,
-		Size = UDim2.new(1, 0, 0, 18),
-		Position = UDim2.fromOffset(0, y),
-		BorderSizePixel = 0,
-		Parent = parent,
-	})
-	UI.corner(6).Parent = back
-	local fill = UI.new("Frame", { BackgroundColor3 = color, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Parent = back })
-	UI.corner(6).Parent = fill
-	local text = UI.label(label, {
-		Size = UDim2.fromScale(1, 1),
-		Position = UDim2.fromOffset(8, 0),
-		TextSize = 13,
-		Font = T.Bold,
-		TextStrokeTransparency = 0.6,
-		Parent = back,
-	})
-	return fill, text
 end
 
 -- Overhead tags ---------------------------------------------------------------------------
@@ -367,7 +344,7 @@ function HUD.Start()
 		Parent = player:WaitForChild("PlayerGui"),
 	})
 
-	-- bottom-left: body silhouette, then consciousness / stamina / style
+	-- bottom-left: the body silhouette, nothing else
 	local silFrame = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0, 1),
@@ -387,17 +364,6 @@ function HUD.Start()
 		}, { UI.corner(2), UI.stroke(Color3.new(0, 0, 0), 1, 0.4) })
 	end
 	silhouette = { frame = silFrame, parts = silParts }
-
-	local stats = UI.new("Frame", {
-		BackgroundTransparency = 1,
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 74, 1, -18),
-		Size = UDim2.fromOffset(260, 70),
-		Parent = gui,
-	})
-	local styleLabel = UI.label("BRAWLER", { Font = T.Title, TextSize = 18, TextColor3 = T.Accent, Parent = stats })
-	local balFill, balText = bar(stats, 24, T.Accent, "Consciousness")
-	local stamFill, stamText = bar(stats, 46, Color3.fromRGB(150, 215, 90), "Stamina")
 
 	-- top centre: gold-framed button bar (Half Punch style)
 	local buttons = UI.new("Frame", {
@@ -512,14 +478,15 @@ function HUD.Start()
 		UI.list(Enum.FillDirection.Vertical, 2),
 	})
 	local PC_HELP = {
-		"Hold LMB / RMB — raise left / right fist",
-		"Move the mouse — swing the raised fist",
+		"Hold LMB / RMB — move left / right fist (it starts where it is)",
+		"Move the mouse — swing the held fist",
 		"Double-click LMB / RMB — jab",
 		"LMB + RMB — high guard",
 		"Alt + mouse — straight punch",
 		"R T C X — class moves · Z kick",
 		"Q / E — grab with left / right hand (again: let go)",
-		"Both hands can lift · attack to throw",
+		"Holding someone: hold that hand's mouse button to move them",
+		"Both hands can lift · lifted or tipped over, they go limp · attack to throw",
 		"F guard · V dodge",
 		"Space jump — hold WASD to flip (it speeds up)",
 		"In the air: Z jump kick · click to punch",
@@ -916,14 +883,6 @@ function HUD.Start()
 		if not char then
 			return
 		end
-		local bal = (char:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
-		local stam = (char:GetAttribute("Stamina") or Config.MaxStamina) :: number
-		balFill.Size = UDim2.fromScale(math.clamp(bal / Config.MaxConsciousness, 0, 1), 1)
-		stamFill.Size = UDim2.fromScale(math.clamp(stam / Config.MaxStamina, 0, 1), 1)
-		balText.Text = if bal < Config.DazedBelow then `Consciousness {math.floor(bal)} — dazed!` else `Consciousness {math.floor(bal)}`
-		stamText.Text = if stam < Config.LowStaminaThreshold then "Stamina — exhausted!" else `Stamina {math.floor(stam)}`
-		local styleId = (char:GetAttribute("Style") or Styles.Default) :: string
-		styleLabel.Text = string.upper(styleId) .. (if char:GetAttribute("Guarding") then "  ·  GUARD" else "")
 		-- silhouette: each part green -> amber -> red as it gets hurt; grey while down; white
 		-- where you were just hit
 		-- (our own fall shows the moment we report it; the server's knockdown follows)

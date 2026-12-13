@@ -66,6 +66,10 @@ do
 	assert(Config.Balance.DriveAccel * Config.GripHeldDrive < Config.GripPull, "one hand must out-pull a held body's legs")
 	assert(Config.Balance.DriveAccel * Config.GripHeldDrive2 < Config.GripPull * Config.GripTwoHands, "both hands must out-pull a held body's legs")
 	assert(Config.GripArmTone < 1 and Config.GripArmDamage < 1, "a held arm is weaker")
+	-- a limp body held in one hand: the hand can raise the part it holds, never the whole weight
+	local limpUp = Grip.Pull(p, Vector3.zero, above, Vector3.zero, mass, 1, true)
+	assert(limpUp.Y > 0 and limpUp.Y <= Config.GripLimpLift * 108 * mass + 1e-6, "one hand lifts a limp body's held part, capped")
+	assert(Config.GripLimpLift < 1, "one hand can't lift a whole limp body")
 	print(string.format("grips ok (one hand: drag %.0f vs held legs %.0f, lift 0; two hands: lift %.2fx body weight)", far.X / mass, Config.Balance.DriveAccel * Config.GripHeldDrive, two.Y * 2 / (108 * mass)))
 end
 
@@ -544,6 +548,27 @@ do
 	assert(HitMath.Direction(away, nil).Z < -0.999 and HitMath.Direction(away, Vector3.new(0, 1, 0)).Z < -0.999, "no swing (or barely one): straight away")
 	assert(HitMath.Direction(away, Vector3.new(0, -30, 0)).Y < -0.9, "a hammer fist straight down slams them down")
 	print(string.format("knockback direction ok (hook to the right -> (%.2f, %.2f, %.2f), uppercut -> (%.2f, %.2f, %.2f), overhand -> (%.2f, %.2f, %.2f))", hook.X, hook.Y, hook.Z, upper.X, upper.Y, upper.Z, chop.X, chop.Y, chop.Z))
+	-- class uppercuts launch whatever the fist did on contact (Move.knock), and their hit goes
+	-- live only once the fist is out of the dip on its way up (not while it may still be dropping)
+	local MR = shim.require("MoveRunner")
+	local uppercuts = 0
+	for _, style in Styles.List do
+		for id, move in style.moves do
+			if string.find(id, "Uppercut", 1, true) then
+				uppercuts += 1
+				local k = move.knock
+				assert(k and k.Y > 0.9, id .. " should launch upward")
+				-- the attacker faces -Z: right is +X, forward is -Z
+				local d = HitMath.Direction(away, Vector3.new(k.X, k.Y, -k.Z) * 50)
+				assert(d.Y > 0.9, id .. " knocks upward " .. tostring(d))
+				local a0 = MR.FirstActive(move) :: number
+				local sh = MR.Sample(move, a0).RightShoulder or MR.Sample(move, a0).LeftShoulder
+				assert(sh and sh.X > 30, id .. " goes live on the way up, not in the dip")
+			end
+		end
+	end
+	assert(uppercuts >= 4, "the classes' uppercuts")
+	print("uppercuts launch ok (" .. uppercuts .. ")")
 end
 
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose

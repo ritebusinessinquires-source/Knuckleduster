@@ -4,7 +4,9 @@
 -- damage and knockback) and the physics tuning sliders. Every slider changes the physics for
 -- everyone in the server at once; you can keep walking and fighting with the keys while it is
 -- open (the mouse works the panel). The box at the bottom lists every value that differs from
--- the defaults, ready to copy and send back.
+-- the defaults, ready to copy and send back. The sliders sit under category tabs (Combat, Body,
+-- Balance, Moving, Hands, Grabs, World: Tuning.Categories), each tab showing how many of its
+-- values are changed.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -25,7 +27,7 @@ local AdminPanel = {}
 
 local SEND_INTERVAL = 0.08 -- s between updates sent while dragging
 
-type Row = { knob: Tuning.Knob, show: (number) -> (), fromX: (number) -> number }
+type Row = { knob: Tuning.Knob, frame: Frame, show: (number) -> (), fromX: (number) -> number }
 
 local gui: ScreenGui
 local panel: Frame
@@ -37,6 +39,10 @@ local hitLog: Frame
 local hitLines: { TextLabel } = {}
 local HIT_LOG_LINES = 8
 local rows: { [string]: Row } = {}
+local tabs: { [string]: TextButton } = {}
+local items: { { cat: string, obj: GuiObject } } = {} -- every header and row, by category
+local category = ""
+local listFrame: ScrollingFrame
 local open = false
 local dragging: Row? = nil
 local queued: { [string]: number } = {}
@@ -80,6 +86,38 @@ local function refreshCopy()
 	if copyBox then
 		copyBox.Text = Tuning.Diff()
 	end
+end
+
+-- The tabs: the open one lit, each with how many of its values are changed.
+local function refreshTabs()
+	local changed: { [string]: number } = {}
+	for _, k in Tuning.Knobs do
+		if not Tuning.IsDefault(k.id) then
+			local c = Tuning.CategoryOf(k.section)
+			changed[c] = (changed[c] or 0) + 1
+		end
+	end
+	for name, b in tabs do
+		local n = changed[name] or 0
+		b.Text = if n > 0 then `{name} ({n})` else name
+		if name == category then
+			UI.accent(b)
+		else
+			b.BackgroundColor3 = T.Panel2
+			b.TextColor3 = if n > 0 then T.Accent2 else T.Text
+		end
+	end
+end
+
+local function showCategory(name: string)
+	category = name
+	for _, it in items do
+		it.obj.Visible = it.cat == name
+	end
+	if listFrame then
+		listFrame.CanvasPosition = Vector2.zero
+	end
+	refreshTabs()
 end
 
 local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
@@ -178,7 +216,7 @@ local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
 		end
 		show(Tuning.Get(k.id))
 	end)
-	row = { knob = k, show = show, fromX = fromX }
+	row = { knob = k, frame = f, show = show, fromX = fromX }
 	show(Tuning.Get(k.id))
 	return row
 end
@@ -228,20 +266,52 @@ local function build()
 		Parent = panel,
 	})
 
+	-- category tabs, then the open category's sliders (each section under its own heading)
 	local FOOT = 178
-	local TOP = 114
-	local list = UI.scroll({ Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP - FOOT), Parent = panel })
-	UI.list(Enum.FillDirection.Vertical, 2).Parent = list
-	local order, section = 0, ""
-	for _, k in Tuning.Knobs do
-		if k.section ~= section then
-			section = k.section
-			order += 1
-			UI.label(section, { Font = T.Bold, TextSize = 15, TextColor3 = T.Accent, Size = UDim2.new(1, -8, 0, 24), LayoutOrder = order, Parent = list })
-		end
-		order += 1
-		rows[k.id] = makeRow(k, order, list)
+	local TABS_TOP = 114
+	local TAB_ROWS = math.ceil(#Tuning.Categories / 4)
+	local tabBar = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(0, TABS_TOP),
+		Size = UDim2.new(1, 0, 0, TAB_ROWS * 30),
+		Parent = panel,
+	})
+	UI.new("UIGridLayout", {
+		CellSize = UDim2.new(0.25, -4, 0, 26),
+		CellPadding = UDim2.fromOffset(4, 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = tabBar,
+	})
+	for i, c in Tuning.Categories do
+		tabs[c.name] = UI.button(c.name, { TextSize = 13, LayoutOrder = i, Parent = tabBar }, function()
+			showCategory(c.name)
+		end)
 	end
+	local TOP = TABS_TOP + TAB_ROWS * 30 + 4
+	local list = UI.scroll({ Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP - FOOT), Parent = panel })
+	listFrame = list
+	UI.list(Enum.FillDirection.Vertical, 2).Parent = list
+	local order = 0
+	for _, c in Tuning.Categories do
+		for _, section in c.sections do
+			local header = false
+			for _, k in Tuning.Knobs do
+				if Tuning.CategoryOf(k.section) == c.name and k.section == section then
+					if not header then
+						header = true
+						order += 1
+						local l = UI.label(section, { Font = T.Bold, TextSize = 15, TextColor3 = T.Accent, Size = UDim2.new(1, -8, 0, 24), LayoutOrder = order, Parent = list })
+						table.insert(items, { cat = c.name, obj = l :: GuiObject })
+					end
+					order += 1
+					local row = makeRow(k, order, list)
+					rows[k.id] = row
+					table.insert(items, { cat = c.name, obj = row.frame :: GuiObject })
+				end
+			end
+		end
+	end
+	showCategory(Tuning.Categories[1].name)
 
 	local foot = UI.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, FOOT - 6), Parent = panel })
 	UI.label("Changed values: click the box, Ctrl+A, Ctrl+C", { Size = UDim2.new(1, 0, 0, 18), TextSize = 13, TextColor3 = T.Sub, Parent = foot })
@@ -361,6 +431,7 @@ function AdminPanel.Start()
 			row.show(value)
 		end
 		refreshCopy()
+		refreshTabs()
 	end)
 
 	UserInputService.InputBegan:Connect(function(input: InputObject)

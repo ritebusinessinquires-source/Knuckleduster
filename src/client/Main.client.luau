@@ -84,5 +84,5 @@ TextChatService.OnIncomingMessage = function(message: TextChatMessage)
 end
 
 task.delay(3, function()
-	HUD.Toast("Hold LMB / RMB to raise a fist and swing it with the mouse · knocked down? hold a direction to get up · H controls", Color3.fromRGB(255, 196, 92))
+	HUD.Toast("Hold LMB / RMB and move the mouse to swing that fist · knocked down? hold a direction to get up · H controls", Color3.fromRGB(255, 196, 92))
 end)

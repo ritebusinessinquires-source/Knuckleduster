@@ -13,8 +13,11 @@
 -- HumanoidRootPart's space: the hand holds firm where it caught, it doesn't follow you around).
 --
 -- The pull is capped. A one-handed grip drags you across the floor (or down), never up: it
--- can't pick you up, standing or limp. Drag hard enough and you're pulled off balance, and
--- fall over like any other fall. Only a grip with both hands lifts. While you're held your legs
+-- can't pick you up standing (limp, it can raise the part it holds, Config.GripLimpLift). Drag
+-- hard enough and you're pulled off balance, and fall over like any other fall. Only a grip with
+-- both hands lifts, and lifted off your feet you lose your footing: down limp in their hands,
+-- yours to move about, and you can't get up until they let go (the server sees to it). The
+-- holder moves a holding hand with the mouse (its button held), and the hold follows it. While you're held your legs
 -- can't drive you as hard (Grip.Held: the grip wins a tug of war), and an arm someone holds has
 -- weak muscles (and the server makes its hits weak): it can't swing freely.
 
@@ -149,8 +152,9 @@ end
 
 -- The pull on the held body from one of `hands` holding hands (a world force, newtons in
 -- Roblox units): a spring from the held point `p` to the fist `a` with some slack, damped on
--- how they move apart, capped. One hand never lifts; two share a bigger cap and can.
-function Grip.Pull(p: Vector3, vP: Vector3, a: Vector3, vA: Vector3, mass: number, hands: number): Vector3
+-- how they move apart, capped. One hand never lifts a body on its feet (`limp`: it can raise
+-- the part it holds, a share of the weight); two share a bigger cap and can.
+function Grip.Pull(p: Vector3, vP: Vector3, a: Vector3, vA: Vector3, mass: number, hands: number, limp: boolean?): Vector3
 	local d = a - p
 	local dist = d.Magnitude
 	local acc = (vA - vP) * Config.GripDamping
@@ -163,7 +167,7 @@ function Grip.Pull(p: Vector3, vP: Vector3, a: Vector3, vA: Vector3, mass: numbe
 	if flat.Magnitude > cap then
 		flat = flat.Unit * cap
 	end
-	local up = if hands >= 2 then Config.GripLift * Workspace.Gravity * share else 0
+	local up = if hands >= 2 then Config.GripLift * Workspace.Gravity * share elseif limp then Config.GripLimpLift * Workspace.Gravity else 0
 	return Vector3.new(flat.X, math.clamp(acc.Y, -cap, up), flat.Z) * mass
 end
 
@@ -196,6 +200,9 @@ function Grip.Step(model: Model, state: State)
 	-- held: pulled toward the fists that hold us
 	local link, grabber, hands = Grip.Link(model, Grip.HeldByName)
 	local mass = Grip.Mass(model)
+	-- (down: limp, unless it is getting up)
+	local getUpT = model:GetAttribute("GetUpT")
+	local limp = model:GetAttribute("Downed") == true and not (type(getUpT) == "number" and getUpT > 0)
 	for _, hand in Grip.Hands do
 		local part, p, fist, a
 		if link and grabber and hands > 0 then
@@ -224,7 +231,7 @@ function Grip.Step(model: Model, state: State)
 		end
 		local pl = pull :: Pull
 		pl.att.WorldPosition = p
-		pl.force.Force = Grip.Pull(p, velocityAt(part, p, true), a, velocityAt(fist, a, false), mass, hands)
+		pl.force.Force = Grip.Pull(p, velocityAt(part, p, true), a, velocityAt(fist, a, false), mass, hands, limp)
 	end
 
 	-- holding: what we hold pulls back on our chest (a share of the same pull, from our side)
@@ -232,10 +239,12 @@ function Grip.Step(model: Model, state: State)
 	local back = Vector3.zero
 	if hold and held and n > 0 then
 		local heldMass = Grip.Mass(held)
+		local heldUpT = held:GetAttribute("GetUpT")
+		local heldLimp = held:GetAttribute("Downed") == true and not (type(heldUpT) == "number" and heldUpT > 0)
 		for _, hand in Grip.Hands do
 			local part, p, fist, a = Grip.HandPoints(hold, held, model, hand)
 			if part and fist then
-				back -= Grip.Pull(p, velocityAt(part, p, false), a, velocityAt(fist, a, true), heldMass, n)
+				back -= Grip.Pull(p, velocityAt(part, p, false), a, velocityAt(fist, a, true), heldMass, n, heldLimp)
 			end
 		end
 		back *= Config.GripReaction

@@ -123,6 +123,7 @@ knob("Jump", "Balance.LandLift", "Landing cushion (x gravity)", 1, 12, 0.1)
 -- Hands
 knob("Hands", "HandSensitivity", "Mouse hand sensitivity", 0.0005, 0.015, 0.0001)
 knob("Hands", "HandRange", "Hand reach", 0.5, 2, 0.05)
+knob("Hands", "HandAnchorTravel", "Held fist leaves where it started over (mouse travel)", 0.05, 3, 0.05)
 knob("Hands", "HandMaxHeight", "Highest fist (studs above the head)", -1.5, 2, 0.05)
 knob("Hands", "ElbowSwing", "Elbow follows the mouse swing", 0, 3, 0.05)
 knob("Hands", "ElbowSwingSpeed", "Mouse speed for the full elbow turn", 0.5, 15, 0.1)
@@ -140,6 +141,9 @@ knob("Grabs", "GripArmTone", "Held arm's muscle strength (share)", 0.05, 1, 0.05
 knob("Grabs", "GripArmDamage", "Held arm's hit damage (share)", 0, 1, 0.05)
 knob("Grabs", "GripSlip", "Stretch before a hand slips off (studs)", 1, 15, 0.1)
 knob("Grabs", "GripDrain", "Holding stamina per second per hand", 0, 30, 0.5)
+knob("Grabs", "GripLimpLift", "One hand lifts a limp body (x body weight)", 0, 2, 0.05)
+knob("Grabs", "GripLiftOff", "Lifted this far off your feet: you go limp (studs)", 0.1, 3, 0.05)
+knob("Grabs", "GripLetGoDown", "Held while down: can get up this long after release (s)", 0, 3, 0.05)
 -- Impacts: any body part running into someone hurts (shared/Impact.luau)
 knob("Impacts", "ImpactMinSpeed", "Slowest contact that hurts (studs/s)", 5, 80, 1)
 knob("Impacts", "ImpactDownedSpeed", "...against a body on the floor (studs/s)", 5, 120, 1)
@@ -164,6 +168,29 @@ knob("Injuries", "Injury.LegDrive", "Hurt leg: drive lost, shoved easier (share)
 knob("World", "Gravity", "Gravity", 20, 400, 1)
 
 Tuning.Knobs = knobs
+
+-- The admin menu's categories (its tabs), each a few of the sections above, in order.
+Tuning.Categories = {
+	{ name = "Combat", sections = { "Hits", "Punches", "Impacts" } },
+	{ name = "Body", sections = { "Muscles", "Ragdoll", "Injuries" } },
+	{ name = "Balance", sections = { "Balance", "Stepping" } },
+	{ name = "Moving", sections = { "Movement", "Jump" } },
+	{ name = "Hands", sections = { "Hands" } },
+	{ name = "Grabs", sections = { "Grabs" } },
+	{ name = "World", sections = { "World" } },
+} :: { { name: string, sections: { string } } }
+
+local categoryOf: { [string]: string } = {}
+for _, c in Tuning.Categories do
+	for _, s in c.sections do
+		categoryOf[s] = c.name
+	end
+end
+
+-- The category (tab) a section sits under; sections not listed fall under the last one.
+function Tuning.CategoryOf(section: string): string
+	return categoryOf[section] or Tuning.Categories[#Tuning.Categories].name
+end
 
 local function read(path: string): number
 	if path == "Gravity" then

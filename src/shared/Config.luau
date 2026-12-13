@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 35 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 36 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -156,7 +156,7 @@ Config.GroundHitConsciousnessDrain = 12 -- taken from the get-up pool per ground
 -- direction to get up
 Config.GetUpDuration = 1.7 -- seconds of push-up / rise animation; let go or get hit and you drop again
 Config.GetUpRetryDelay = 0.6 -- limp time after a get-up is cut short before you can try again
-Config.KnockdownFling = 0.6 -- knockback multiplier on the hit that knocks you down
+Config.KnockdownFling = 0.6 -- knockback multiplier along the ground (and down) on the hit that knocks you down; its upward part counts in full
 Config.KnockdownLift = 14 -- extra upward studs/s on that hit (less the more it drives down: none for a straight-down slam)
 Config.FallTiltUp = 0.45 -- you've fallen when your chest's up vector is below this, with your hips down by the floor...
 Config.FallFloorHeight = 0.8 -- ...(within this many stand heights of it). Your own client reports it at once;
@@ -197,6 +197,7 @@ Config.HandStamina = 4
 -- Half Sword-style controls --------------------------------------------------
 Config.HandSensitivity = 0.0041 -- fist offset per pixel of mouse travel (~220 px = full sweep)
 Config.HandRange = 1.3 -- how far the fist offset can go each way (beyond 1 over-extends)
+Config.HandAnchorTravel = 0.8 -- a held fist starts where the hand already is; it joins the mouse's own path over this much mouse travel (offset units)
 Config.HandMaxHeight = 0.5 -- studs a held fist's centre may go above the top of the head
 -- The elbow follows the swing: it turns away from the way the mouse moves the fist (up behind an
 -- overhand or a hook, down under an uppercut), then settles back out to the side.
@@ -297,6 +298,9 @@ Config.GripArmTone = 0.3 -- an arm someone holds: its shoulder and elbow muscles
 Config.GripArmDamage = 0.35 -- ...and its hits (moves and mouse swings) do this share of the damage
 Config.GripSlip = 4.5 -- studs a hand stretched from its hold for 0.3 s slips off
 Config.GripCarryReach = 0.6 -- both hands draw the hold in to this fraction of arm's reach in front of the chest
+Config.GripLimpLift = 0.5 -- a limp body held in one hand: that hand can lift up to this many times its weight (raise the limb it holds)
+Config.GripLiftOff = 0.6 -- held and lifted this many studs past standing height (feet off the floor): you lose your footing and go limp
+Config.GripLetGoDown = 0.5 -- knocked down while held you can't get up; you can this long after they let go
 Config.GrabShove = 0.5 -- attacking with one hand holding shoves (this share of a two-handed throw)
 Config.ThrowDamage = 22
 Config.ThrowSpeed = 55

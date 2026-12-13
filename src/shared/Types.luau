@@ -44,6 +44,9 @@ export type Move = {
 	striker: Striker?, -- strike with head/torso instead of the hand/foot implied by `hand`
 	code: string?, -- share code, assigned by the server when saved
 	icon: string?, -- pose icon id from Icons.luau
+	-- which way a clean hit throws the target whatever the fist was doing as it landed, in the
+	-- attacker's frame (X right, Y up, Z forward): an uppercut launches (built-in moves only)
+	knock: Vector3?,
 }
 
 export type StanceStats = {

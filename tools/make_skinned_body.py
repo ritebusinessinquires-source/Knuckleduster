@@ -21,6 +21,12 @@ POST https://apis.roblox.com/assets/v1/assets, assetType "Model", content type
 model/gltf-binary). Each MeshPart in the uploaded model holds a mesh id; src/shared/Body.luau
 (Body.SkinMeshes) lists them.
 
+Every vertex's texture coordinate is the middle of the image (0.5, 0.5). A Humanoid paints its
+body parts' colours (and classic clothing) through a texture it composites from each part's UVs;
+a part samples its own colour only well inside its area of that texture. With no UVs (all 0, 0)
+every block sampled its area's corner and showed a blend of the neighbouring parts' colours (the
+build 27 upload: the left arm came out half shirt-coloured, trousers came out skin-coloured).
+
 The model must be built with the right side at glTF's -X (RIGHT_X): checked on the build 27 upload
 (model asset 83884173752893), whose MeshParts came in at Body.luau's positions with the right side
 at +X, every one with HasSkinnedMesh set and its joints' bind positions in its mesh data.
@@ -284,6 +290,7 @@ def write_glb(path):
             "attributes": {
                 "POSITION": accessor(P, 5126, "VEC3", 34962, True),
                 "NORMAL": accessor(N, 5126, "VEC3", 34962),
+                "TEXCOORD_0": accessor(np.full((len(P), 2), 0.5, np.float32), 5126, "VEC2", 34962),
                 "JOINTS_0": accessor(J, 5121, "VEC4", 34962),
                 "WEIGHTS_0": accessor(W, 5126, "VEC4", 34962),
             },

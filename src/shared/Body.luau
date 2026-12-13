@@ -186,19 +186,22 @@ end
 -- frame. The server makes one MeshPart per block at start (Body.LoadSkins) with box collisions,
 -- so physics sees the same boxes as before; if that fails the body falls back to rounded blocks.
 
-Body.SkinMeshes = { -- block -> mesh id (model asset 83884173752893, "KD_SkinnedBody2")
-	LowerTorso = "73794888209208",
-	UpperTorso = "79995777092911",
-	RightUpperArm = "123554389701353",
-	RightLowerArm = "89381289063015",
-	RightUpperLeg = "118930689261923",
-	RightLowerLeg = "126132699854138",
-	LeftUpperArm = "129600469062246",
-	LeftLowerArm = "137596390516316",
-	LeftUpperLeg = "124359750580650",
-	LeftLowerLeg = "131003653244621",
+Body.SkinMeshes = { -- block -> mesh id (model asset 92655860146869, "KD_SkinnedBody3")
+	LowerTorso = "122676385869370",
+	UpperTorso = "129023852550348",
+	RightUpperArm = "128380010046900",
+	RightLowerArm = "134832880633872",
+	RightUpperLeg = "78954140273135",
+	RightLowerLeg = "102332204225641",
+	LeftUpperArm = "120532277793706",
+	LeftLowerArm = "81098918391993",
+	LeftUpperLeg = "114880087741935",
+	LeftLowerLeg = "94744210556564",
 } :: { [string]: string }
-Body.SkinModel = 83884173752893
+-- (Every vertex's texture coordinate is the image's middle: the Humanoid paints body colours
+-- through a texture it composites from the parts' UVs, and build 27's meshes, with no UVs, each
+-- showed a blend of the neighbouring parts' colours - the left arm came out half shirt.)
+Body.SkinModel = 92655860146869
 
 local skinTemplates: { [string]: MeshPart }? = nil
 
@@ -561,9 +564,10 @@ end
 -- Clothing -----------------------------------------------------------------------------------
 -- Classic clothing templates (585 x 559) painted onto the blocks the way R6 shows them: each face
 -- of the torso, arms and legs shows its square of the template, split between the two parts of
--- a limb at the joint. Pants go on first, the shirt over them, a T-shirt on the chest last. On a
--- rounded block the picture is fitted inside the face, stopping halfway round each rounded edge
--- (a flat picture can't bend round the curve; any further out it would stand off it).
+-- a limb at the joint. Pants go on first, the shirt over them, a T-shirt on the chest last. Each
+-- picture covers its whole face, the rounded edges too: stretched out to the box's edge, so no
+-- skin shows along the bevels (a flat picture can't bend round the curve: over the rounded edge
+-- it sits just in front of it).
 
 local TEMPLATE = Vector2.new(585, 559)
 type Rect = { number } -- x, y, w, h in template pixels
@@ -599,7 +603,7 @@ local SIDE_FACES = { "Front", "Back", "Left", "Right" }
 type Layer = { image: string, rects: { [string]: Rect }, sheet: Vector2 }
 
 -- How far in from each edge of a face the picture stops (studs): left, right, top, bottom as the
--- face is seen, then the face's width and height.
+-- face is seen, then the face's width and height. Nowhere: it runs right out over the bevels.
 local function faceInset(p: BasePart, face: string): (number, number, number, number, number, number)
 	local size = p.Size
 	local w, h = size.X, size.Y
@@ -608,17 +612,7 @@ local function faceInset(p: BasePart, face: string): (number, number, number, nu
 	elseif face == "Top" or face == "Bottom" then
 		h = size.Z
 	end
-	local info = Body.RoundMeshFor(p)
-	if not info then
-		return 0, 0, 0, 0, w, h
-	end
-	local m = info.radius / 2
-	if face == "Top" or face == "Bottom" then
-		local rounded = if face == "Top" then info.roundTop else info.roundBottom
-		local e = if rounded then m else 0
-		return e, e, e, e, w, h
-	end
-	return m, m, if info.roundTop then m else 0, if info.roundBottom then m else 0, w, h
+	return 0, 0, 0, 0, w, h
 end
 
 -- The picture area of a face: a frame in the face's SurfaceGui, fitted to its flat part.

@@ -111,6 +111,7 @@ export type Fighter = {
 	airTime: number?,
 	standHeight: number, -- pelvis height standing straight (Rig.Measure)
 	fallTime: number, -- how long the body has been tipped over / slumped
+	liftTime: number, -- held: how long it has been lifted off its feet
 	fallGrace: number, -- falls before this don't count (just spawned, just stood up)
 }
 
@@ -304,6 +305,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		sentInjury = {},
 		standHeight = Rig.Measure(model).standHeight,
 		fallTime = 0,
+		liftTime = 0,
 		fallGrace = t + 2,
 	}
 	fighters[model] = f
@@ -787,9 +789,12 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		local out = victim.consciousness <= 0 or victim.health <= 0 or damage >= Config.KnockoutHit
 		CombatService.Knockdown(victim, attacker, info, out)
 		if push then
-			-- (the pop up fades the more the hit drives down: a slam goes into the floor)
+			-- (the pop up fades the more the hit drives down: a slam goes into the floor; the push
+			-- across the ground is softened, a limp body slides far, but not the throw upward:
+			-- an uppercut launches)
 			local down = if push.Magnitude > 0.01 then math.max(0, -push.Unit.Y) else 0
-			knockback(victim, push * Config.KnockdownFling + Vector3.new(0, Config.KnockdownLift * (1 - down), 0), 1, partName)
+			local fling = Vector3.new(push.X * Config.KnockdownFling, if push.Y > 0 then push.Y else push.Y * Config.KnockdownFling, push.Z * Config.KnockdownFling)
+			knockback(victim, fling + Vector3.new(0, Config.KnockdownLift * (1 - down), 0), 1, partName)
 		end
 	elseif push then
 		-- still awake: the shove itself may be enough to knock the body over (Balance.luau)
@@ -859,6 +864,12 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		if grabber.hands[side] then
 			CombatService.ReleaseGrab(victim, false, side)
 		end
+	end
+	local knock = move.knock
+	if typeof(knock) == "Vector3" and knock.Magnitude > 0.01 then
+		-- a move that throws its own way (an uppercut launches, whatever the fist did on contact)
+		local cf = attacker.root.CFrame
+		swing = (cf.RightVector * knock.X + Vector3.yAxis * knock.Y + cf.LookVector * knock.Z).Unit * 50
 	end
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
 	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push, part.Name)
@@ -1469,7 +1480,18 @@ local function upkeep(dt: number)
 				end
 			end
 			local onFloor = gap < f.standHeight * Config.FallFloorHeight
-			if t < f.jumpAirUntil then
+			-- held and lifted off its feet: it loses its footing (down limp in their hands)
+			local lifted = false
+			if f.grabbedBy and gap > f.standHeight + Config.GripLiftOff then
+				f.liftTime += dt
+				lifted = f.liftTime >= 0.15
+			else
+				f.liftTime = 0
+			end
+			if lifted then
+				f.liftTime = 0
+				fallOver(f, t)
+			elseif t < f.jumpAirUntil then
 				if tipped and onFloor then
 					fallOver(f, t)
 				end
@@ -1497,6 +1519,18 @@ local function upkeep(dt: number)
 				respawn(f)
 			end
 		elseif f.downed then
+			if f.grabbedBy then
+				-- down in someone's hands: limp and theirs to move about, no getting up until
+				-- they let go (or you shake them off: Q / E)
+				f.downUntil = math.max(f.downUntil, t + Config.GripLetGoDown)
+				if f.gettingUp then
+					cancelGetUp(f)
+				end
+				if f.canGetUp then
+					f.canGetUp = false
+					setAttr(f, "CanGetUp", false)
+				end
+			end
 			if t >= f.downUntil and not f.canGetUp then
 				f.canGetUp = true
 				setAttr(f, "CanGetUp", true)

@@ -104,15 +104,26 @@ local function hook(id, name, hand, stance: { Vector3 }, windup: number, hitAt: 
 end
 
 local function uppercut(id, name, hand, stance: { Vector3 }, windup: number, hitAt: number, endAt: number, extra)
-	-- dip (the fist drops by the hip), drive up through the chin line and on above the head
+	-- dip (the fist drops by the hip), drive up through the chin line and on above the head. The
+	-- hit goes live only once the fist is on its way up (the arm lags the pose: live from the
+	-- bottom of the dip, the fist could still be dropping as it met someone, and drive them into
+	-- the floor), and a clean uppercut launches whoever it lands on upward.
+	local rise = windup + (hitAt - windup) * 0.3
+	local opts: { [string]: any } = { knock = Vector3.new(0, 1, 0.35) }
+	if extra then
+		for k, v in extra :: { [string]: any } do
+			opts[k] = v
+		end
+	end
 	return build(id, name, hand, {
 		{ t = 0, sh = stance[1], el = stance[2] },
 		{ t = windup * 0.6, sh = V(-15, 0, -12), el = V(95) },
-		{ t = windup, sh = V(10, 0, -10), el = V(105), active = true, ease = "Quad" },
+		{ t = windup, sh = V(10, 0, -10), el = V(105), ease = "Quad" },
+		{ t = rise, sh = V(52, 0, -12), el = V(102), active = true },
 		{ t = hitAt, sh = V(150, 0, -15), el = V(95) },
 		{ t = hitAt + (endAt - hitAt) * 0.35, sh = V(170, 0, -15), el = V(80) },
 		{ t = endAt, sh = stance[1], el = stance[2] },
-	}, extra)
+	}, opts)
 end
 
 local LEG_REST = { V(0, 0, 4), V(-8) }
