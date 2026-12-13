@@ -109,6 +109,8 @@ local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
 local TAP_TIME = 0.22
 local nextHandSend = 0
 local running = false
+local crouchHeld = false -- Ctrl held: crouch
+local crouchAmt = 0 -- 0..1: how far down we are (eases in and out over Config.CrouchTime)
 local bodyYaw: number? = nil -- where the body faces (degrees); follows the camera at a turn rate
 local standSent = false -- what the server was last told about holding a direction while down
 local nextStandResend = 0
@@ -245,7 +247,8 @@ local function canAct(): boolean
 	return char ~= nil and not downed and not airborne and not State.InEditor
 end
 
--- Moves also work in the air (jump kicks); grabbing, dodging and held fists don't.
+-- Moves also work in the air (jump kicks); grabbing, dodging and held fists don't (a hand that
+-- holds someone does: you can jump and spin with someone in your hands).
 -- Someone holding you doesn't stop you fighting back (it only pulls on you).
 local function canAttack(): boolean
 	return char ~= nil and not downed and not State.InEditor
@@ -336,16 +339,16 @@ end
 function FighterController.SetHand(hand: string, on: boolean)
 	local t = os.clock()
 	if on then
-		if airborne and not handsHeld[hand] then
+		-- a hand that holds someone: the mouse moves it, and the hold with it (in the air too)
+		local grip = gripping(hand)
+		if airborne and not handsHeld[hand] and not grip then
 			-- no holding fists out mid-jump: a click throws that hand's punch instead
 			FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
 			return
 		end
-		if handsHeld[hand] or not canAct() or reaching[hand] then
+		if handsHeld[hand] or reaching[hand] or not (canAct() or (airborne and grip and canAttack())) then
 			return
 		end
-		-- a hand that holds someone: the mouse moves it, and the hold with it
-		local grip = gripping(hand)
 		local other = handsHeld[otherHand(hand)]
 		local together = other ~= nil and other.grip == grip
 		local start = if together and other then other.offset else Vector2.zero
@@ -386,7 +389,7 @@ end
 -- Mouse movement while a hand is held moves the fist(s) instead of the camera. Returns true when
 -- it used the movement (CameraController.MouseSink).
 function FighterController.MouseDelta(delta: Vector2): boolean
-	if not next(handsHeld) or not canAct() then
+	if not next(handsHeld) or not (canAct() or (airborne and canAttack())) then
 		return false
 	end
 	local range = Config.HandRange
@@ -408,6 +411,12 @@ function FighterController.SetThrust(on: boolean)
 	for _, held in handsHeld do
 		held.offset = Vector2.new(held.offset.X, 0)
 	end
+end
+
+-- Hold Ctrl to crouch: down low on bent knees, leaning in, walking slowly (Balance.luau sinks
+-- the hips; the legs bend to reach the floor by themselves).
+function FighterController.SetCrouch(on: boolean)
+	crouchHeld = on
 end
 
 function FighterController.SetRun(on: boolean)
@@ -598,7 +607,8 @@ end
 -- over you go (the server gives the jump time to land before it counts a fall).
 function FighterController.Jump()
 	local b = bal
-	if not canAct() or not b or current or attr("Grabbing") == true or attr("Grabbed") == true then
+	-- (holding someone you can jump and spin with them; held, you can't)
+	if not canAct() or not b or current or attr("Grabbed") == true then
 		return
 	end
 	if b.mode ~= "stand" or not b.grounded then
@@ -611,11 +621,13 @@ function FighterController.Jump()
 	lastJump = t
 	airborne = true
 	queued = nil
-	-- held fists drop to the sides for the jump
-	for hand in handsHeld do
-		HandRemote:FireServer(hand, false)
+	-- held fists drop to the sides for the jump (a hand that holds someone keeps its hold)
+	for hand, held in handsHeld do
+		if not held.grip then
+			HandRemote:FireServer(hand, false)
+			handsHeld[hand] = nil
+		end
 	end
-	table.clear(handsHeld)
 	Balance.Jump(b, Config.JumpVelocity, bodyYaw or 0)
 	JumpRemote:FireServer()
 end
@@ -837,6 +849,7 @@ local function onCharacter(model: Model)
 	queued = nil
 	downed = false
 	airborne = false
+	crouchAmt = 0
 	local d = Rig.Driver(model, 15, true) -- we simulate our own body: we drive its muscles
 	if not d or player.Character ~= model then
 		return
@@ -1195,13 +1208,17 @@ local function step(dt: number)
 		loose = Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (1 - (looseUntil - t) / Config.HitLooseTime)
 	end
 	local awake = Balance.Strength(consciousness)
-	-- walking speed: slower while swinging, faster while running (Shift)
+	-- crouching (Ctrl, on the ground): eases down and back up
+	local wantCrouch = if crouchHeld and not airborne and not State.UIOpen then 1 else 0
+	crouchAmt += math.clamp(wantCrouch - crouchAmt, -dt / math.max(0.02, Config.CrouchTime), dt / math.max(0.02, Config.CrouchTime))
+	-- walking speed: slower while swinging or crouched, faster while running (Shift)
 	local speed = style.stats.walkSpeed * B.WalkScale
 	if cur then
 		speed *= 0.55
-	elseif running and stamina > 1 then
+	elseif running and stamina > 1 and not crouchHeld then
 		speed *= Config.RunSpeedMult
 	end
+	speed *= 1 + (Config.CrouchSpeed - 1) * crouchAmt
 	if c:GetAttribute("Grabbing") == true then
 		speed *= 0.5
 	end
@@ -1217,6 +1234,7 @@ local function step(dt: number)
 			strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
 			freeLegs = poser.moveLegs,
 			flip = if inAir then flipInput() else nil,
+			crouch = crouchAmt,
 		}, pose)
 		if airborne and b.touchdown then
 			-- down again: face the way the body came down (if it's upright enough to stand on)

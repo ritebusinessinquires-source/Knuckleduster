@@ -60,6 +60,7 @@ export type Input = {
 	freeLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
 	flip: Vector2?, -- in the air: spin input, X forward (+1 = W, a front flip), Y right (+1 = D)
 	restrain: number?, -- 0..1: share of the drive left to the body (someone holds it: Grip.Restrain); 1 when free
+	crouch: number?, -- 0..1: how far down the body sits (Ctrl: the hips drop, the knees bend, the chest leans in)
 }
 
 type Swing = { from: Vector3, t0: number, dur: number, land: Vector3 }
@@ -611,6 +612,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	local moving = speed > 1.5 or vH.Magnitude > 5
 	local free = input.freeLegs
 	local feet = c.feet
+	local crouch = math.clamp(input.crouch or 0, 0, 1)
 
 	-- feet ---------------------------------------------------------------------------------
 	local walk = math.clamp(speed / 12, 0, 1)
@@ -621,7 +623,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 		-- where this foot belongs when it lands `remain` seconds from now: beside the body (a
 		-- staggered fighting stance when still), ahead of it when walking, at the capture point
 		-- when knocked about
-		local hw = math.abs((info.hips[f.side] or Vector3.new(0.5 * f.sign, 0, 0)).X) + B.StanceWidth
+		local hw = math.abs((info.hips[f.side] or Vector3.new(0.5 * f.sign, 0, 0)).X) + B.StanceWidth + B.CrouchWiden * crouch
 		local ahead = vH * remain + vDes * (dur * 0.5) + (vH - vDes) * B.CaptureTime
 		return comH + ahead + right * (hw * f.sign) + fwd * (f.stagger * (1 - walk))
 	end
@@ -717,6 +719,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 
 	-- lift ---------------------------------------------------------------------------------
 	local frac = B.StandHeight - 0.05 * walk - 0.08 * (1 - firm)
+	frac += (B.CrouchHeight - frac) * crouch -- (crouched: down low on bent knees)
 	local hT = c.ground + info.standHeight * frac
 	-- a wide stance lowers the hips so both feet still reach the floor
 	for _, f in feet do
@@ -762,7 +765,7 @@ function Balance.Step(c: Controller, dt: number, input: Input, pose: Pose): numb
 	-- upright ------------------------------------------------------------------------------
 	c.wobble += dt
 	local daze = math.clamp(1 - strength, 0, 1)
-	local leanF = math.clamp(aH:Dot(fwd) * 0.1, -9, 9) + math.clamp(vDes:Dot(fwd) * 0.3, -5, 6)
+	local leanF = math.clamp(aH:Dot(fwd) * 0.1, -9, 9) + math.clamp(vDes:Dot(fwd) * 0.3, -5, 6) + B.CrouchLean * crouch
 	local leanR = math.clamp(aH:Dot(right) * 0.08, -7, 7)
 	local swayF = daze * 9 * math.sin(c.wobble * 1.7)
 	local swayR = daze * 7 * math.sin(c.wobble * 1.13 + 1)

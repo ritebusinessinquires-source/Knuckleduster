@@ -1379,7 +1379,8 @@ jumpRay.FilterType = Enum.RaycastFilterType.Exclude
 
 function CombatService.Jump(f: Fighter): boolean
 	local t = now()
-	if f.downed or f.grabbedBy or f.grab or t < f.jumpCooldownUntil or f.stamina < Config.JumpStamina then
+	-- (holding someone you can jump: they come with you; held, you can't)
+	if f.downed or f.grabbedBy or t < f.jumpCooldownUntil or f.stamina < Config.JumpStamina then
 		return false
 	end
 	-- standing on something (not already up in the air) and upright (not mid-fall)

@@ -152,6 +152,14 @@ function Puppet.Step(p: Puppet, dt: number)
 		d:SetLimbTone(limb, Injury.Tone(injury, limb))
 	end
 	local balanced = 1
+	if b and not state.getUp then
+		-- it faces wherever it's turned (its player's turning never reaches us): the balance keeps
+		-- it upright without fighting the holder over which way it faces
+		local look = b.lower.CFrame.LookVector
+		if Vector3.new(look.X, 0, look.Z).Magnitude > 0.3 then
+			p.yaw = math.deg(math.atan2(-look.X, -look.Z)) - state.hipYaw
+		end
+	end
 	if b then
 		balanced = Balance.Step(b, dt, {
 			mode = if state.getUp then "getup" else "stand",

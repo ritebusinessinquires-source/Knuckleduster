@@ -71,6 +71,21 @@ do
 	assert(math.abs(limL.Y - Config.GripLimpLift * 108 * mass) < 1e-6, "one hand on a limp body lifts a share of it")
 	local lim2 = Grip.Limits(mass, 2, false)
 	assert(math.abs(lim2.Y * 2 - Config.GripLift * 108 * mass) < 1e-6 and math.abs(lim2.X * 2 - Config.GripPull * Config.GripTwoHands * mass) < 1e-6, "two hands share the bigger caps")
+	-- held limp, a body is light (easy to lift and swing), and the lift is capped by what it weighs
+	-- then: one hand carries a light limp body, and the two bodies can never take off together
+	local w = Config.GripHeldWeight
+	assert(w > 0 and w <= 0.5, "a held limp body weighs a little, not nothing")
+	local limL1 = Grip.Limits(mass, 1, true, w)
+	assert(limL1.Y >= w * 108 * mass and limL1.Y <= Config.GripLift * w * 108 * mass + 1e-6, "one hand carries a light limp body, capped by its weight")
+	local limL2 = Grip.Limits(mass, 2, true, w)
+	assert(limL2.Y * 2 <= Config.GripLift * w * 108 * mass + 1e-6, "both hands' lift is capped by what it weighs")
+	assert(Config.GripLift * w < 1 + w, "the lift can't raise both bodies (equal weights) off the floor")
+	assert(Config.GripLift < 2, "both hands lifting a body on its feet can't raise both bodies")
+	assert(Grip.Limits(mass, 1, true, 1) == Grip.Limits(mass, 1, true), "full weight: the caps are unchanged")
+	assert(limL1.X == Grip.Limits(mass, 1, true).X, "the weight changes only the lift")
+	-- crouch (Ctrl): down low but within reach of the legs, and slower
+	assert(Config.Balance.CrouchHeight > 0.55 and Config.Balance.CrouchHeight < Config.Balance.StandHeight, "a crouch sits lower than standing, but the legs still reach")
+	assert(Config.CrouchSpeed > 0 and Config.CrouchSpeed < 1 and Config.CrouchTime > 0, "crouched you walk slower")
 	-- one hand drags a limp body along the floor (it beats the body's friction on the floor) and
 	-- two can carry one: a hold that sticks, not one that stretches until it slips off
 	assert(Config.GripPull > Config.BodyFriction * 108 * 1.3, "one hand must drag a limp body along the floor")

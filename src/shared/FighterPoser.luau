@@ -567,6 +567,16 @@ local function airCompute(state: State, dt: number): (Pose, number, boolean)
 	legs = legs:Lerp(want, 1 - math.exp(-dt / tau))
 	state.airLegs = legs
 	local pose = FighterPoser.AirPose(legs)
+	-- a hand that holds someone keeps reaching for its hold (it spins with the body, and so does
+	-- the held body)
+	if state.hands then
+		local swings = state.handSwing
+		for hand, point in state.hands do
+			local sh, el = FighterPoser.ReachPoint(state.body, hand, point, swings and swings[hand])
+			pose[`{hand}Shoulder`] = sh
+			pose[`{hand}Elbow`] = el
+		end
+	end
 	local strength, live = 1, false
 	local move = state.move
 	if move then

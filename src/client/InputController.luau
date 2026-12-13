@@ -7,7 +7,7 @@
 -- hand reaches out for a moment and grabs what it touches (E: the right; both = a two-handed grip
 -- that can lift); press again to let go; held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe),
 -- Space jump (WASD flips you in the air; Z, a click or the hotbar attacks up there: jump kicks),
--- V dodge, Shift run, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
+-- V dodge, Shift run, hold Ctrl crouch, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
 -- G respawn when knocked out or dead. Knocked down: hold any direction to push up and rise (let
 -- go and you drop again). Controller: A jump, L1 + A dodge, R1 grab / let go with both hands.
 
@@ -228,6 +228,8 @@ function InputController.Start()
 			FighterController.GrabBoth()
 		elseif key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
 			FighterController.SetRun(true)
+		elseif key == Enum.KeyCode.LeftControl or key == Enum.KeyCode.RightControl then
+			FighterController.SetCrouch(true)
 		elseif key == Enum.KeyCode.LeftAlt or key == Enum.KeyCode.RightAlt then
 			FighterController.SetThrust(true)
 		elseif key == Enum.KeyCode.ButtonR2 then
@@ -254,6 +256,8 @@ function InputController.Start()
 		local key = input.KeyCode
 		if key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then
 			FighterController.SetRun(false)
+		elseif key == Enum.KeyCode.LeftControl or key == Enum.KeyCode.RightControl then
+			FighterController.SetCrouch(false)
 		elseif key == Enum.KeyCode.LeftAlt or key == Enum.KeyCode.RightAlt then
 			FighterController.SetThrust(false)
 		elseif key == Enum.KeyCode.ButtonL2 or key == Enum.KeyCode.ButtonR2 then

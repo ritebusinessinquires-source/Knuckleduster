@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 39 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 40 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -72,6 +72,9 @@ Config.Balance = {
 	MaxStep = 2.2, -- studs from the planted foot
 	StepLift = 0.8, -- studs the foot lifts (plus a little with speed)
 	StanceWidth = 0.28, -- studs each foot sits outside its hip
+	CrouchHeight = 0.62, -- crouched (Ctrl): pelvis height, as a fraction of straight-legged height...
+	CrouchLean = 12, -- ...degrees the body leans forward...
+	CrouchWiden = 0.15, -- ...and studs each foot moves further out
 	Stagger = -0.17, -- studs the lead (left) foot sits forward, the rear foot back
 	FallRadius = 0.8, -- studs the capture point may be outside the feet at strength 0 (+0.6 at 1)
 	FallFade = 1.0, -- studs over which the lift and torque fade out past that
@@ -277,6 +280,8 @@ Config.JumpLandGrace = 0.6 -- s past a jump's expected landing that still count 
 -- (shared/Puppet.luau), so it moves with the hand with no gap and no lag. A capped
 -- assist moves the held body where the hand is going: one hand drags (and can pull you off
 -- balance) but never lifts a body on its feet; both hands can pick a body up.
+Config.CrouchSpeed = 0.5 -- crouched (hold Ctrl), you walk at this share of your walking speed (no running)
+Config.CrouchTime = 0.18 -- s to sink into a crouch or come back up
 Config.GrabStamina = 15 -- to take hold (the second hand joins for free)
 Config.GrabCooldown = 3 -- s before grabbing again after a throw, or after someone broke free
 Config.GrabRegrab = 0.4 -- s before grabbing again after simply letting go
@@ -301,6 +306,7 @@ Config.GripSlip = 10 -- studs a hand torn this far from its hold for GripSlipTim
 Config.GripSlipTime = 1
 Config.GripKnockOff = 10 -- damage a hit on a holding arm needs to knock that hand off (a weak flail doesn't)
 Config.GripCarryReach = 0.6 -- both hands draw the hold in to this fraction of arm's reach in front of the chest
+Config.GripHeldWeight = 0.15 -- a held body that's down limp weighs this share of its weight (easy to lift and swing about)
 Config.GripLimpLift = 0.5 -- a limp body held in one hand: that hand can lift up to this many times its weight (raise the limb it holds)
 Config.GripLiftOff = 0.6 -- held and lifted this many studs past standing height (feet off the floor): you lose your footing and go limp
 Config.GripLetGoDown = 0.5 -- knocked down while held you can't get up; you can this long after they let go
