@@ -35,6 +35,7 @@ local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
 local CameraController = require(script.Parent.CameraController)
+local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 local Vignette = require(script.Parent.Vignette)
 
@@ -121,6 +122,25 @@ local B = Config.Balance
 
 local messageEvent = Instance.new("BindableEvent")
 FighterController.Message = messageEvent.Event -- short feedback text for the HUD
+local startedEvent = Instance.new("BindableEvent")
+FighterController.MoveStarted = startedEvent.Event -- (binding, move) as each of our moves starts
+local hitEvent = Instance.new("BindableEvent")
+FighterController.HitSent = hitEvent.Event -- (victim, binding) as we claim a hit on someone
+
+-- The whoosh of a move leaving: kicks, heavy and lunging moves swing harder, slides and
+-- low dashes scrape along the floor.
+local function swingSound(move: Move)
+	local r = root
+	if not r then
+		return
+	end
+	if (move.low or 0) > 0.5 and (move.lunge or 0) > 0 then
+		Sfx.On("Slide", r, { volume = 0.8 })
+		return
+	end
+	local heavy = move.hand == "Kick" or (move.power or 1) > 1.1 or (move.lunge or 0) > 10 or (move.hop or 0) > 0
+	Sfx.On(if heavy then "SwingHeavy" else "SwingLight", r, { volume = 0.9 })
+end
 
 local function statsFor(move: Move): MoveMath.Stats
 	local s = statsCache[move]
@@ -270,6 +290,8 @@ local function startNow(binding: string, move: Move): boolean
 	cooldowns[move.id] = t + stats.duration + move.cooldown
 	cooldownTotal[move.id] = stats.duration + move.cooldown
 	MoveStartRemote:FireServer(binding)
+	swingSound(move)
+	startedEvent:Fire(binding, move)
 	return true
 end
 
@@ -451,6 +473,11 @@ function FighterController.Respawn(): boolean
 end
 
 -- Just told the server we fell (its knockdown is on the way): the HUD shows it straight away.
+-- In the air from a jump (or a leaping move) and not yet landed.
+function FighterController.Airborne(): boolean
+	return airborne
+end
+
 function FighterController.Falling(): boolean
 	return not downed and os.clock() - fellAt < 0.5
 end
@@ -495,6 +522,9 @@ local function tryCatch(hand: string)
 	if target then
 		nextCatch[hand] = t + 0.25
 		GrabRemote:FireServer(hand, target)
+		if root then
+			Sfx.On("Grab", root, { volume = 0.8 })
+		end
 	end
 end
 
@@ -604,6 +634,9 @@ function FighterController.Jump()
 	end
 	Balance.Jump(b, Config.JumpVelocity, bodyYaw or 0)
 	JumpRemote:FireServer()
+	if root then
+		Sfx.On("Jump", root, { volume = 0.7 })
+	end
 end
 
 -- Hit detection ---------------------------------------------------------------------------
@@ -650,6 +683,7 @@ local function detectHits(cur: Current, live: boolean)
 			if speed >= Config.MinContactSpeed then
 				cur.hits[m] = true
 				HitClaimRemote:FireServer(m, p.Name, speed, cur.binding, rel)
+				hitEvent:Fire(m, cur.binding)
 			end
 		end
 	end
@@ -695,6 +729,7 @@ local function detectHandHits(hand: string)
 			if speed >= Config.HandMinSpeed then
 				hits[m] = t + Config.HandHitCooldown
 				HitClaimRemote:FireServer(m, p.Name, speed, `Hold{hand}`, rel)
+				hitEvent:Fire(m, `Hold{hand}`)
 			end
 		end
 	end

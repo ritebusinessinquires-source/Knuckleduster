@@ -5,10 +5,12 @@
 -- counter, a water tank): the server watches every fighter's body. When it was flying at
 -- Config.SlamMinSpeed or more and, within a quarter of a second, lost most of that speed against
 -- a surface that faces sideways or down, it takes damage for how fast it went into that surface
--- (shared/Impact.SlamDamage). Floors don't hurt (falls have their own damage) but a launched
--- body slammed down onto one throws up the same dust and debris. Only a body that was launched
--- counts (down, held, or hit in the last second), so walking or running into a wall never hurts. The damage is credited to whoever holds the body (they swung it
--- into the wall) or whoever last hit it.
+-- (shared/Impact.SlamDamage). A launched body slammed down onto the floor (held through a jump
+-- and dropped, a ragdoll coming down from a throw or a launch) is hurt by how fast it came down
+-- (shared/Impact.FloorSlamDamage), with the same dust and debris. Only a body that was launched
+-- counts (down, held, or hit in the last second), so walking or running into a wall never hurts
+-- (only something going Config.SlamAnySpeed does). The damage is credited to whoever holds the
+-- body (they swung it into the wall) or whoever last hit it.
 --
 -- Props (server/PropService): any part of a fighter's body running into a prop fast enough
 -- (fists, feet, a body thrown into it) takes off the prop's health, a whole body harder than a
@@ -96,10 +98,19 @@ end
 
 local EffectRemote: RemoteEvent
 
--- A launched body slammed down onto the floor: dust and debris (no damage of its own).
-local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, fast: Vector3, v: Vector3)
-	local down = -fast.Y
-	if down < Config.SlamMinSpeed * 0.6 or t < tr.floorCool or v.Y - fast.Y < down * 0.6 then
+-- The fastest the body came down in the window (studs/s, downward), or 0.
+local function fastestDown(tr: Track): number
+	local best = 0
+	for _, v in tr.v do
+		best = math.max(best, -v.Y)
+	end
+	return best
+end
+
+-- A launched body slammed down onto the floor: hurt by how fast it came down, dust and debris.
+local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, v: Vector3)
+	local down = fastestDown(tr)
+	if down < Config.FloorSlamMinSpeed * 0.8 or t < tr.floorCool or v.Y + down < down * 0.6 then
 		return
 	end
 	for _, name in RAY_PARTS do
@@ -108,7 +119,14 @@ local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, fast: V
 			local r = Workspace:Raycast(p.Position, Vector3.new(0, -REACH, 0), rayParams)
 			if r and r.Normal.Y >= 0.6 then
 				tr.floorCool = t + 0.6
-				EffectRemote:FireAllClients("Slam", r.Position, down * 0.5, nil)
+				local damage = Impact.FloorSlamDamage(down)
+				if damage > 0 and t - f.fallHurtAt > 0.5 then
+					-- (the fall it was is paid for here: its height won't count again)
+					f.peakY = f.root.Position.Y
+					CombatService.WorldDamage(f, damage, "Floor Slam", r.Position, name, "Slam")
+				else
+					EffectRemote:FireAllClients("Slam", r.Position, down * 0.5, nil)
+				end
 				return
 			end
 		end
@@ -123,11 +141,15 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 		table.remove(tr.t, 1)
 		table.remove(tr.v, 1)
 	end
-	if t < tr.cool or not launched(f, t) then
+	if t < tr.cool then
 		return
 	end
+	local flung = launched(f, t)
+	if flung and t >= tr.floorCool then
+		floorSlam(f, tr, t, v)
+	end
 	local fast = peak(tr)
-	if not fast then
+	if not fast or not (flung or fast.Magnitude >= Config.SlamAnySpeed) then
 		return
 	end
 	local dir = fast.Unit
@@ -144,7 +166,6 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 		end
 	end
 	if not hit then
-		floorSlam(f, tr, t, fast, v)
 		return
 	end
 	local into = -hit.Normal

@@ -179,16 +179,27 @@ local function onDown(attacker: CombatService.Fighter?, victim: CombatService.Fi
 	end
 	local award = Points.Award(kind, partName == "Head", attacker.lifePoints)
 	attacker.lifePoints = award.life
-	if award.spins > 0 then
-		attacker.lifeSpins += award.spins
-		MoveService.GrantSpins(player, award.spins)
+	-- a kill (put out cold or dead) adds to the killstreak, once per victim's life; streaks
+	-- of 3, 5, 7... win Move spins
+	local spins = 0
+	local streak = attacker.streak
+	if victim.out and not victim.streakCounted then
+		victim.streakCounted = true
+		attacker.streak += 1
+		streak = attacker.streak
+		spins = Points.StreakSpins(streak)
+		if spins > 0 then
+			attacker.lifeSpins += spins
+			MoveService.GrantSpins(player, spins)
+		end
 	end
 	PointsRemote:FireClient(player, {
 		title = award.title,
 		victim = if victim.player then victim.player.DisplayName else victim.model.Name,
 		lines = award.lines,
 		points = award.points,
-		spins = award.spins,
+		streak = streak,
+		spins = spins,
 	})
 end
 

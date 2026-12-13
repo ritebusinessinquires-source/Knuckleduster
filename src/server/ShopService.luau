@@ -1,7 +1,7 @@
 --!strict
--- Progression and shop: styles, cosmetics and side-grade upgrades bought with Cash, build rolls
--- (Cash), Move spins as developer products (Robux) and the VIP pass. Also pushes the
--- client-facing profile view.
+-- Progression and shop: cosmetics and side-grade upgrades bought with Cash, build rolls (Cash),
+-- Move spins as developer products (Robux) and the VIP pass, redeem codes and the tutorial's
+-- one-time gifts. Also pushes the client-facing profile view.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -12,7 +12,6 @@ local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local Remotes = require(Shared.Remotes)
-local Styles = require(Shared.Styles)
 
 local MoveService = require(script.Parent.MoveService)
 local ProfileService = require(script.Parent.ProfileService)
@@ -30,9 +29,6 @@ local function view(player: Player): { [string]: any }?
 		xp = d.xp,
 		level = d.level,
 		xpNeeded = Config.XPForLevel(d.level),
-		styles = d.styles,
-		style = d.style,
-		classChosen = d.classChosen,
 		slots = d.slots,
 		ownedMoves = d.ownedMoves,
 		spins = d.spins,
@@ -41,6 +37,8 @@ local function view(player: Player): { [string]: any }?
 		upgrades = d.upgrades,
 		cosmetics = d.cosmetics,
 		stats = d.stats,
+		codes = d.codes,
+		tutorial = d.tutorial,
 		passes = {
 			VIP = MoveService.OwnsPass(player, "VIP"),
 		},
@@ -76,21 +74,7 @@ function ShopService.Buy(player: Player, kind: any, id: any): { [string]: any }
 	if not d or type(kind) ~= "string" then
 		return result(false, "Bad request.")
 	end
-	if kind == "Style" then
-		local style = type(id) == "string" and Styles.ById[id]
-		if not style then
-			return result(false, "No such style.")
-		end
-		if d.styles[style.id] then
-			return result(false, "Already unlocked.")
-		end
-		if d.level < style.levelReq then
-			return result(false, `Reach level {style.levelReq} to unlock {style.name}.`)
-		end
-		return result(spend(player, style.price, function(data)
-			data.styles[style.id] = true
-		end))
-	elseif kind == "Upgrade" then
+	if kind == "Upgrade" then
 		if type(id) ~= "string" or not Cosmetics.Upgrades[id] then
 			return result(false, "No such upgrade.")
 		end
@@ -128,37 +112,6 @@ function ShopService.Buy(player: Player, kind: any, id: any): { [string]: any }
 		return result(ok, why)
 	end
 	return result(false, "Unknown item.")
-end
-
-function ShopService.EquipStyle(player: Player, id: any): { [string]: any }
-	local d = ProfileService.Get(player)
-	if not d or type(id) ~= "string" or not Styles.ById[id] then
-		return result(false, "No such style.")
-	end
-	if not d.styles[id] then
-		return result(false, "Unlock this style first.")
-	end
-	ProfileService.Update(player, function(data)
-		data.style = id
-	end)
-	return result(true)
-end
-
--- First join: the chosen class is unlocked for free and equipped. Its moves fill the hotbar.
-function ShopService.ChooseClass(player: Player, id: any): { [string]: any }
-	local d = ProfileService.Get(player)
-	if not d or type(id) ~= "string" or not Styles.ById[id] then
-		return result(false, "No such class.")
-	end
-	if d.classChosen then
-		return result(false, "You already picked a starting class. Unlock more in Menu > Classes.")
-	end
-	ProfileService.Update(player, function(data)
-		data.styles[id] = true
-		data.style = id
-		data.classChosen = true
-	end)
-	return result(true)
 end
 
 -- Rolls a new build (shared/Builds): the first roll is free, then Config.BuildRollPrice Cash.
@@ -286,18 +239,6 @@ function ShopService.Start()
 	Remotes.Function("BuyItem").OnServerInvoke = function(player, kind, id)
 		return ShopService.Buy(player, kind, id)
 	end
-	Remotes.Function("EquipStyle").OnServerInvoke = function(player, id)
-		if not RateLimiter.Allow(player, "Equip", 3, 5) then
-			return result(false, "Slow down a little.")
-		end
-		return ShopService.EquipStyle(player, id)
-	end
-	Remotes.Function("ChooseClass").OnServerInvoke = function(player, id)
-		if not RateLimiter.Allow(player, "Equip", 3, 5) then
-			return result(false, "Slow down a little.")
-		end
-		return ShopService.ChooseClass(player, id)
-	end
 	Remotes.Function("RollBuild").OnServerInvoke = function(player)
 		return ShopService.RollBuild(player)
 	end
@@ -308,9 +249,90 @@ function ShopService.Start()
 		end
 		return ShopService.EquipCosmetic(player, kind, id)
 	end
+	Remotes.Function("RedeemCode").OnServerInvoke = function(player, code)
+		return ShopService.Redeem(player, code)
+	end
+	Remotes.Function("Tutorial").OnServerInvoke = function(player, action)
+		return ShopService.Tutorial(player, action)
+	end
 	Players.PlayerRemoving:Connect(function(player)
 		pending[player] = nil
 	end)
+end
+
+-- What a typed code means: trimmed, upper case, spaces dropped ("  knuckles " = "KNUCKLES").
+function ShopService.NormalizeCode(code: any): string?
+	if type(code) ~= "string" or #code > 40 then
+		return nil
+	end
+	local c = string.upper((string.gsub(code, "%s+", "")))
+	return if c ~= "" then c else nil
+end
+
+function ShopService.Redeem(player: Player, code: any): { [string]: any }
+	if not RateLimiter.Allow(player, "Redeem", 0.5, 3) then
+		return result(false, "Slow down a little.")
+	end
+	local c = ShopService.NormalizeCode(code)
+	local reward = c and Config.Codes[c]
+	if not c or not reward then
+		return result(false, "That code doesn't exist.")
+	end
+	if reward.expires and os.time() > reward.expires then
+		return result(false, "That code has expired.")
+	end
+	local d = ProfileService.Get(player)
+	if not d then
+		return result(false, "Profile not loaded.")
+	end
+	if d.codes[c] then
+		return result(false, "You've already redeemed that code.")
+	end
+	local spins, cash = reward.spins or 0, reward.cash or 0
+	ProfileService.Update(player, function(data)
+		data.codes[c] = true
+		data.spins += spins
+		data.cash += cash
+	end)
+	return { ok = true, spins = spins, cash = cash }
+end
+
+-- The tutorial: "Start" makes sure there are Config.TutorialSpins spins to spin starter moves
+-- with (once), "Done" pays Config.TutorialCash (once), "Skip" just marks it seen.
+function ShopService.Tutorial(player: Player, action: any): { [string]: any }
+	if not RateLimiter.Allow(player, "Tutorial", 1, 3) then
+		return result(false, "Slow down a little.")
+	end
+	local d = ProfileService.Get(player)
+	if not d then
+		return result(false, "Profile not loaded.")
+	end
+	if action == "Start" then
+		if d.tutorial == "" then
+			ProfileService.Update(player, function(data)
+				data.tutorial = "started"
+				data.spins = math.max(data.spins, Config.TutorialSpins)
+			end)
+		end
+		return result(true)
+	elseif action == "Done" then
+		if d.tutorial ~= "done" then -- (skipped it once and came back to finish: that still pays)
+			ProfileService.Update(player, function(data)
+				data.tutorial = "done"
+				data.cash += Config.TutorialCash
+			end)
+			return { ok = true, cash = Config.TutorialCash }
+		end
+		return result(true)
+	elseif action == "Skip" then
+		if d.tutorial ~= "done" then
+			ProfileService.Update(player, function(data)
+				data.tutorial = "skipped"
+			end)
+		end
+		return result(true)
+	end
+	return result(false, "Unknown step.")
 end
 
 return ShopService

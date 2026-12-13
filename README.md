@@ -7,24 +7,25 @@ force under the hips and chest, an upright torque and legs that step to catch th
 over), with Half Sword-style mouse hands, consciousness that head hits knock out of you, hidden health (one clean, fast hit to the body
 or head kills; unconscious or dead you respawn after 5 s, or press G), per-part injuries (a hurt arm is weaker
 and hits softer, hurt legs walk slower), knockback the way the fist was swinging, any body part that runs into someone fast enough
-hurting them (knees and shins in flips, headbutts, body slams), big hits that floor you, Half Punch-style limp knockdowns and hold-a-direction get-ups, Space jump flips you spin with WASD (slow at first, then faster and faster) (the legs hinge apart with the spin; kick or punch in the air for jump kicks; land on your feet or you're down the moment you hit the floor), per-hand grabs on Q / E (press to reach and grab, press again to let go) that only hold on (one hand drags and can pull you off balance but can't lift you; both hands can pick you up; hold a holding hand's mouse button to move the held body around, and anyone lifted or tipped over goes limp and can't get up until let go; the grabbed part is attached to the hand by a joint: the held body is simulated by the holder's own machine for the whole grab, so there's no gap and no lag; held limp they're light, and you can jump and flip with them), hold Ctrl to crouch, slams into walls and breakable crates, barrels, chairs and tables (on every map, each standing in its own scenery), no guard button (block by getting your arms in the way), four preset styles with big wind-ups and follow-throughs, and 50 preset moves
-won from Move spins (slide tackles and sweeps that trip, charges, leaping and spinning strikes; equip four on R T C X, watch each one in an animated preview), earned from points
-per life (+20 knock out, +30 kill, +50 headshot; every 60 is a spin) or bought, plus build rolls with trade-off stats (strength, speed, weight, reach, toughness). Play is
-continuous: no rounds or winners, just a map vote every 5 minutes.
+hurting them (knees and shins in flips, headbutts, body slams), big hits that floor you, Half Punch-style limp knockdowns and hold-a-direction get-ups, Space jump flips you spin with WASD (slow at first, then faster and faster) (the legs hinge apart with the spin; kick or punch in the air for jump kicks; land on your feet or you're down the moment you hit the floor), per-hand grabs on Q / E (press to reach and grab, press again to let go) that only hold on (one hand drags and can pull you off balance but can't lift you; both hands can pick you up; hold a holding hand's mouse button to move the held body around, and anyone lifted or tipped over goes limp and can't get up until let go; the grabbed part is attached to the hand by a joint: the held body is simulated by the holder's own machine for the whole grab, so there's no gap and no lag; held limp they're light, and you can jump and flip with them), hold Ctrl to crouch, slams into walls and breakable crates, barrels, chairs and tables (on every map, each standing in its own scenery), no guard button (block by getting your arms in the way), one shared set of basic strikes (jab, straight, front kick) with big wind-ups and follow-throughs, and 50 preset moves
+won from Move spins (slide tackles and sweeps that trip, charges, leaping and spinning strikes; equip four on R T C X, watch each one in an animated preview), earned from killstreaks
+(a 3-knockdown streak in one life, then every 2nd knockdown after it), level-ups, codes and the tutorial, or bought (points are a score; knockdowns pay XP and Cash, not spins), plus build rolls with trade-off stats (strength, speed, weight, reach, toughness, height; width follows weight).
+Floor slams and long falls hurt, the Rooftop's edges are lethal drops, and every map has hazards (fire, spike traps, a steam vent, a shocking fuse box). Everything makes a sound,
+and a tutorial walks new players through spinning, equipping and fighting. Play is continuous: no rounds or winners, just a map vote every 5 minutes (the time left shows at the top right).
 
 - Design: [docs/GDD.md](docs/GDD.md)
 - Experience: universe `10784154856`, start place `115902839804555`
-- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live sliders (137 values, in tabs: Combat, Body, Balance, Moving, Hands, Grabs, World; Combat also holds slams and breakable props, World the clothing settings). Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
+- Admin menu: press **F2** (or the Admin button) in game for the admin test room (dummies and a hit log of punch speed, damage and knockback) and live sliders (142 values, in tabs: Combat, Body, Balance, Moving, Hands, Grabs, World; Combat also holds slams and breakable props, World the clothing settings). Everyone may, while `Config.TuningForEveryone` is on: turn it off before going public. The panel's bottom box lists the changed values to paste back into `src/shared/Config.luau`
 
 ## Layout
 
 | Path | Becomes | What |
 |---|---|---|
-| `src/shared` | `ReplicatedStorage.Shared` | Move format, MoveRunner, MoveMath, validator, joint limits, styles, the spin move pool, builds, points, cosmetics, rig, remotes |
-| `src/server` | `ServerScriptService.Server` | Combat authority, profiles, Move spins and equipping, map cycle and vote, points, bots, shop (build rolls, spin products), map builder (with backdrops), breakable props, slams |
-| `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input, camera, HUD, menu, Moves panel (spin reel, preview) |
+| `src/shared` | `ReplicatedStorage.Shared` | Move format, MoveRunner, MoveMath, validator, joint limits, styles, the spin move pool, builds, points, cosmetics, layered auras (`Aura`), rig, remotes |
+| `src/server` | `ServerScriptService.Server` | Combat authority, profiles, Move spins and equipping, map cycle and vote, points and killstreaks, bots, shop (build rolls, spin products, codes, tutorial rewards), map builder (with backdrops and hazards), breakable props, slams (walls and floors), hazards (`HazardService`) |
+| `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input, camera (lock-on dot), HUD (level bar, map timer), menu (Moves, Build, Shop, Codes), Moves panel (spin reel, preview), tutorial, sounds (`Sfx`, `FighterSounds`) |
 | `tests` | — | Runs the pure shared modules under plain Luau |
-| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`) |
+| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`); `make_sfx.py`: the sound sprite (every sound effect in one uploaded audio asset; offsets in `client/Sfx`) |
 
 ## Build
 
@@ -41,7 +42,7 @@ selene src
 ```
 
 `tests/run_tests.luau` validates every preset move, checks that bad moves are rejected, and checks
-the spin pool (50 moves, odds, spins), builds and points. It needs a Luau runner that provides `loadmodule(path, env)` (see
+the spin pool (50 moves, odds, spins), builds, points and killstreak spins, body scale (height and weight-based width) and floor slams and lethal falls. It needs a Luau runner that provides `loadmodule(path, env)` (see
 `tests/shim.luau`); in Studio you can instead require the shared modules from the command bar.
 
 ## Publish

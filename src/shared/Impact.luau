@@ -94,6 +94,14 @@ function Impact.SlamDamage(speed: number): number
 	return math.min(Config.MaxSlamDamage, Config.SlamDamage + (speed - Config.SlamMinSpeed) * Config.SlamDamagePerSpeed)
 end
 
+-- Damage a launched body takes slamming down onto the floor at `speed` studs/s (downward).
+function Impact.FloorSlamDamage(speed: number): number
+	if speed < Config.FloorSlamMinSpeed then
+		return 0
+	end
+	return math.min(Config.MaxFloorSlamDamage, Config.FloorSlamDamage + (speed - Config.FloorSlamMinSpeed) * Config.FloorSlamDamagePerSpeed)
+end
+
 -- Damage a prop takes from a hit at `speed` studs/s (relative); `body`: a whole body slammed into
 -- it rather than a fist or a foot.
 function Impact.PropDamage(speed: number, body: boolean): number

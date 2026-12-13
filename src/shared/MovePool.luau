@@ -1,6 +1,6 @@
 --!strict
 -- The spinnable moves: 50 preset moves players win from Move spins (Menu > Moves) and equip on
--- the R / T / C / X hotbar, up to four at a time. Nineteen come from the classes (shared/Styles),
+-- the R / T / C / X hotbar, up to four at a time. Nineteen come from the old classes (shared/Styles),
 -- the rest are written here: charges, slides and sweeps that trip, leaping and spinning strikes.
 -- They are plain Move data played by the same runner as every class move; the pool-only fields
 -- (low, dashTime, hop, spin, trip, power, shove) are read by FighterController, BotService and

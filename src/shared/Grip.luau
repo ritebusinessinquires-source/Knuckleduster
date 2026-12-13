@@ -74,6 +74,23 @@ export type State = {
 -- server handed it; the server: bots, and players' bodies it holds)
 export type Sims = (Model) -> boolean
 
+-- Caps every part's speed and spin (Config.GripMaxSpeed, Config.GripMaxSpin).
+function Grip.Calm(model: Model)
+	local cap, spin = Config.GripMaxSpeed, Config.GripMaxSpin
+	for _, p in model:GetChildren() do
+		if p:IsA("BasePart") and not p.Anchored then
+			local v = p.AssemblyLinearVelocity
+			if v.Magnitude > cap then
+				p.AssemblyLinearVelocity = v.Unit * cap
+			end
+			local w = p.AssemblyAngularVelocity
+			if w.Magnitude > spin then
+				p.AssemblyAngularVelocity = w.Unit * spin
+			end
+		end
+	end
+end
+
 function Grip.NewState(): State
 	return { holds = {}, scanAt = 0, float = {} }
 end
@@ -478,6 +495,12 @@ function Grip.Step(model: Model, state: State, sims: Sims, aims: { [string]: Vec
 		setFloat(model, state)
 	else
 		clearFloat(state)
+	end
+	-- two bodies joined by a grip and jammed into each other can wind up the solver and fling
+	-- both: no part of either may go faster than a body ever does on its own
+	if together and grabber and hands > 0 then
+		Grip.Calm(model)
+		Grip.Calm(grabber)
 	end
 	if t >= state.scanAt then
 		state.scanAt = t + 0.2

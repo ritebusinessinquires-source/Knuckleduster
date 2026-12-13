@@ -2,8 +2,11 @@
 -- Menu > Moves: the four equipped moves (R / T / C / X), the Move spin and the collection of
 -- every pool move (shared/MovePool). A spin rolls a reel of move cards that slows onto the move
 -- the server picked, then the move plays in the preview. Any owned move can be previewed and
--- put on a key; locked ones show greyed out.
+-- put on a key; locked ones show greyed out. During a spin the whole screen behind the reel
+-- dims (its own ScreenGui above the menu); the reel itself stays bright and ticks as each card
+-- passes the marker.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -20,6 +23,7 @@ local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
 local IconRenderer = require(script.Parent.IconRenderer)
+local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -34,6 +38,10 @@ export type Ctx = {
 	openTab: (string) -> (),
 	overlayParent: Instance, -- (outlives a re-render of the tab)
 }
+
+-- fires (move id) when a spin lands, and (move id, slot) when a move goes on a key
+MovesPanel.Won = Instance.new("BindableEvent")
+MovesPanel.Equipped = Instance.new("BindableEvent")
 
 local T = UI.Theme
 local selected: string? = nil -- the move in the preview
@@ -236,30 +244,45 @@ end
 
 local CARD_W, CARD_GAP = 110, 8
 
-local function spinReel(ctx: Ctx, winner: string, done: () -> ())
-	local overlay = UI.new("Frame", {
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.35,
-		Size = UDim2.fromScale(1, 1),
-		ZIndex = 20,
-		Parent = ctx.overlayParent,
+local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
+	-- its own screen above the menu: a dim layer over everything behind, the reel on top of it
+	-- (a sibling, so nothing darkens the reel itself)
+	local screen = UI.new("ScreenGui", {
+		Name = "KD_Spin",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 30,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
 	})
+	local overlay = screen
+	local dim = UI.new("Frame", {
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 1,
+		Parent = screen,
+	})
+	TweenService:Create(dim, TweenInfo.new(0.25), { BackgroundTransparency = 0.45 }):Play()
 	local panel = UI.panel({
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(1, -40, 0, 250),
-		BackgroundColor3 = T.Bg,
+		Size = UDim2.new(0.6, 0, 0, 250),
+		ZIndex = 2,
 		Parent = overlay,
 	})
-	UI.label("MOVE SPIN", {
-		Font = T.Title,
-		TextSize = 24,
-		TextColor3 = T.Accent,
+	UI.goldFrame(panel, 3)
+	UI.new("UISizeConstraint", { MinSize = Vector2.new(520, 250), MaxSize = Vector2.new(900, 250), Parent = panel })
+	local heading = UI.label("MOVE SPIN", {
+		Font = T.Fancy,
+		TextSize = 30,
 		TextXAlignment = Enum.TextXAlignment.Center,
-		Position = UDim2.fromOffset(0, 12),
-		Size = UDim2.new(1, 0, 0, 28),
+		Position = UDim2.fromOffset(0, 10),
+		Size = UDim2.new(1, 0, 0, 32),
 		Parent = panel,
 	})
+	UI.goldText(heading)
 	local window = UI.new("Frame", {
 		BackgroundColor3 = Color3.fromRGB(16, 13, 12),
 		ClipsDescendants = true,
@@ -287,6 +310,19 @@ local function spinReel(ctx: Ctx, winner: string, done: () -> ())
 		ZIndex = 5,
 		Parent = window,
 	})
+	for _, edge in { 0, 1 } do -- little gold pointers above and below the marker
+		local tip = UI.new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, edge),
+			Size = UDim2.fromOffset(14, 14),
+			Rotation = 45,
+			BackgroundColor3 = T.Accent2,
+			BorderSizePixel = 0,
+			ZIndex = 6,
+			Parent = window,
+		})
+		UI.corner(2).Parent = tip
+	end
 	local result = UI.label("", {
 		Font = T.Title,
 		TextSize = 20,
@@ -303,13 +339,30 @@ local function spinReel(ctx: Ctx, winner: string, done: () -> ())
 	local tween = TweenService:Create(strip, TweenInfo.new(4.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 		Position = UDim2.fromOffset(finalX(), 6),
 	})
+	Sfx.Play("Roll")
 	tween:Play()
+	-- a tick each time a card crosses the marker (rising a little as the reel slows)
+	local lastCard = -1
+	local ticker = RunService.RenderStepped:Connect(function()
+		local under = (window.AbsoluteSize.X / 2 - strip.Position.X.Offset) // (CARD_W + CARD_GAP)
+		if under ~= lastCard then
+			if lastCard >= 0 then
+				Sfx.Play("Tick", { volume = 0.7, pitch = 1 + math.clamp(under / winAt, 0, 1) * 0.15 })
+			end
+			lastCard = under
+		end
+	end)
 	tween.Completed:Wait()
+	ticker:Disconnect()
 	local move = MovePool.ById[winner]
 	result.Text = `NEW MOVE: {if move then move.name else winner} · {rarityOf(winner)}`
 	result.TextColor3 = colorOf(winner)
+	Sfx.Reward(rarityOf(winner))
+	MovesPanel.Won:Fire(winner)
 	task.wait(1.4)
-	overlay:Destroy()
+	TweenService:Create(dim, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+	task.wait(0.2)
+	screen:Destroy()
 	done()
 end
 
@@ -410,12 +463,13 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 	if not selected or not MovePool.ById[selected] then
 		selected = (type(p.slots[1]) == "string" and MovePool.ById[p.slots[1]] and p.slots[1]) or nil
 	end
-	local spinBtn = UI.button(`SPIN  ({p.spins or 0} left)`, {
+	local spinBtn = UI.button(`🎰  SPIN  ({p.spins or 0} left)`, {
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 0, 1, -34),
 		Size = UDim2.new(1, 0, 0, 44),
 		Font = T.Title,
 		TextSize = 18,
+		Sound = false, -- (the reel has its own sounds)
 		Parent = right,
 	})
 	if (p.spins or 0) > 0 then
@@ -435,7 +489,7 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 			return
 		end
 		if (p.spins or 0) <= 0 then
-			ctx.toast(`No Move spins. Every {Config.PointsPerSpin} points in one life earns one, or get more in the Shop.`, T.Bad)
+			ctx.toast(`No Move spins. Level up, go on a killstreak ({Config.StreakFirst} in a row) or get more in the Shop.`, T.Bad)
 			return
 		end
 		spinning = true
@@ -522,6 +576,9 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 				local r = ctx.invoke("EquipSlot", slot, if on then "" else id)
 				if not r.ok then
 					ctx.toast(r.reason or "Failed.", T.Bad)
+				elseif not on then
+					Sfx.Play("Equip")
+					MovesPanel.Equipped:Fire(id, slot)
 				end
 			end)
 			if on then

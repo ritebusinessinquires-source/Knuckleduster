@@ -1134,45 +1134,109 @@ do
 	end
 end
 
--- points: +20 knock out, +30 kill, +50 headshot; every Config.PointsPerSpin in one life is a
--- spin (three knockouts = one)
+-- points: +20 knock out, +30 kill, +50 headshot, kept per life; points never give spins.
+-- Move spins come from killstreaks: the StreakFirst-th kill in one life, then every StreakEvery
+-- after it (3, 5, 7...)
 do
 	local Points = shim.require("Points")
 	local bad = 0
 	local life = 0
-	local spins = 0
 	for i = 1, 3 do
 		local a = Points.Award("KnockOut", false, life)
 		life = a.life
-		spins += a.spins
 		if a.title ~= "KNOCKED OUT" or a.points ~= Config.Points.KnockOut then
 			print(`points: knockout {i} gave {a.title} {a.points}`)
 			bad += 1
 		end
-		if (i < 3 and a.spins ~= 0) or (i == 3 and a.spins ~= 1) then
-			print(`points: knockout {i} gave {a.spins} spins`)
+		if (a :: any).spins ~= nil then
+			print("points: points shouldn't give spins any more")
 			bad += 1
 		end
+	end
+	if life ~= 3 * Config.Points.KnockOut then
+		print(`points: three knockouts left {life} points this life`)
+		bad += 1
 	end
 	local kill = Points.Award("Kill", true, 0)
 	if kill.title ~= "KILLED" or kill.points ~= Config.Points.Kill + Config.Points.Headshot or #kill.lines ~= 2 then
 		print(`points: a headshot kill gave {kill.title} {kill.points} ({#kill.lines} lines)`)
 		bad += 1
 	end
-	local big = Points.Award("KnockOut", false, Config.PointsPerSpin - 1)
-	local huge = Points.Award("Kill", true, 2 * Config.PointsPerSpin + 5) -- (80 points: over one line)
-	local double = Points.Award("Kill", true, Config.PointsPerSpin - 1) -- (80 points: over two)
-	if big.spins ~= 1 or huge.spins ~= 1 or double.spins ~= 2 then
-		print(`points: crossing spin lines gave {big.spins} / {huge.spins} / {double.spins} spins`)
+	local streak = {}
+	local total = 0
+	for kills = 1, 9 do
+		local n = Points.StreakSpins(kills)
+		total += n
+		if n > 0 then
+			table.insert(streak, kills)
+		end
+	end
+	local want = { Config.StreakFirst }
+	for k = Config.StreakFirst + Config.StreakEvery, 9, Config.StreakEvery do
+		table.insert(want, k)
+	end
+	if table.concat(streak, ",") ~= table.concat(want, ",") then
+		print(`points: killstreak spins at {table.concat(streak, ",")} (want {table.concat(want, ",")})`)
 		bad += 1
 	end
-	if Config.PointsPerSpin ~= 3 * Config.Points.KnockOut then
-		print("points: three knockouts should make a spin")
+	if Points.StreakSpins(0) ~= 0 or Points.StreakSpins(Config.StreakFirst - 1) ~= 0 then
+		print("points: no spin before the streak starts")
 		bad += 1
 	end
 	failures += bad
 	if bad == 0 then
-		print(`points ok (3 knockouts = {spins} spin; headshot kill = {kill.points})`)
+		print(`points ok (headshot kill = {kill.points}; a 9-kill streak = {total} spins at kills {table.concat(streak, ", ")})`)
+	end
+end
+
+-- builds shape the body: Height makes it taller, Weight wider, inside Body's limits
+do
+	local Builds = shim.require("Builds")
+	local Body = shim.require("Body")
+	local bad = 0
+	local tall = Builds.Effects(Builds.Sanitize({ Height = Builds.Max }))
+	local short = Builds.Effects(Builds.Sanitize({ Height = -Builds.Max }))
+	local heavy = Builds.Effects(Builds.Sanitize({ Weight = Builds.Max }))
+	if not (tall.height > 1 and short.height < 1 and heavy.width > 1 and tall.width == 1) then
+		print(`body: height {short.height}..{tall.height}, width {heavy.width}`)
+		bad += 1
+	end
+	for _, fx in { tall, short, heavy } do
+		if fx.height < Body.MinScale or fx.height > Body.MaxScale or fx.width < Body.MinScale or fx.width > Body.MaxScale then
+			print("body: a build outside the body's limits")
+			bad += 1
+		end
+	end
+	local d1, d2 = Body.Dims(1, 1), Body.Dims(tall.height, 1)
+	if not (d2.rootHeight > d1.rootHeight and math.abs(d1.rootHeight - Body.RootHeight) < 1e-6) then
+		print(`body: root height {d1.rootHeight} -> {d2.rootHeight}`)
+		bad += 1
+	end
+	failures += bad
+	if bad == 0 then
+		print(string.format("body scale ok (height x%.2f..x%.2f, width up to x%.2f)", short.height, tall.height, heavy.width))
+	end
+end
+
+-- floor slams: a launched body slammed down hurts by how fast it came down; tipping over doesn't
+do
+	local Impact = shim.require("Impact")
+	local bad = 0
+	local tip = Impact.FloorSlamDamage(25)
+	local low = Impact.FloorSlamDamage(Config.FloorSlamMinSpeed)
+	local jump = Impact.FloorSlamDamage(Config.JumpVelocity) -- (dropped from the top of a jump)
+	local huge = Impact.FloorSlamDamage(500)
+	if tip ~= 0 or low <= 0 or jump <= low or huge ~= Config.MaxFloorSlamDamage then
+		print(`floor slam: tip {tip}, slowest {low}, from a jump {jump}, cap {huge}`)
+		bad += 1
+	end
+	if Config.LethalFall <= Config.FallSafeHeight or Config.LethalFall > 22 then
+		print("floor slam: a fall off the roof (22 studs) should kill; a normal fall shouldn't")
+		bad += 1
+	end
+	failures += bad
+	if bad == 0 then
+		print(string.format("floor slams ok (tipping over 0, from a jump %.0f, most %d; falls of %d+ studs kill)", jump, Config.MaxFloorSlamDamage, Config.LethalFall))
 	end
 end
 

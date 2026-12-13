@@ -33,19 +33,20 @@ local EVENTS = {
 	"Tune", -- C->S admins: tuning knob id, value (nil = back to default; id "*reset" = everything)
 	"AdminRoom", -- C->S admins: boolean (go to / leave the admin test room)
 	"AdminAction", -- C->S admins: "ResetDummies"
-	"Points", -- S->C attacker: you downed someone (title, victim, point lines, spins won)
-	"LifeOver", -- S->C you went out: points and Move spins this life
+	"Points", -- S->C attacker: you downed someone (title, victim, point lines, killstreak, spins won)
+	"LifeOver", -- S->C you went out: points, best killstreak and Move spins this life
+	"LevelUp", -- S->C level reached, Move spins it gave
 }
 
 local FUNCTIONS = {
 	"GetProfile",
 	"EquipSlot",
-	"EquipStyle",
 	"BuyItem",
 	"EquipCosmetic",
-	"ChooseClass",
 	"SpinMove",
 	"RollBuild",
+	"RedeemCode", -- C->S code text: { ok, reason?, spins?, cash? }
+	"Tutorial", -- C->S "Start" (tops up spins for the starter moves) / "Done" (the reward) / "Skip"
 }
 
 local folder: Folder

@@ -11,7 +11,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local MovePool = require(Shared.MovePool)
-local Styles = require(Shared.Styles)
+local Remotes = require(Shared.Remotes)
 
 local ProfileService = {}
 
@@ -24,9 +24,6 @@ export type Data = {
 	cash: number,
 	xp: number,
 	level: number,
-	styles: { [string]: boolean },
-	style: string,
-	classChosen: boolean, -- picked a starting class on first join
 	slots: { string }, -- R T C X: equipped pool move ids, "" = empty
 	ownedMoves: { [string]: boolean }, -- pool moves won from spins (shared/MovePool)
 	spins: number, -- Move spins waiting to be used
@@ -37,6 +34,8 @@ export type Data = {
 	upgrades: { [string]: number },
 	cosmetics: { owned: { [string]: boolean }, equipped: { [string]: string } },
 	stats: { knockdowns: number, wins: number, rounds: number },
+	codes: { [string]: boolean }, -- codes redeemed (Config.Codes)
+	tutorial: string, -- "" not yet, "started" (its spins were given), "done" / "skipped"
 }
 
 local function defaults(): Data
@@ -45,9 +44,6 @@ local function defaults(): Data
 		cash = 150,
 		xp = 0,
 		level = 1,
-		styles = {}, -- the starting class is granted by ShopService.ChooseClass
-		style = Styles.Default,
-		classChosen = false,
 		slots = { "", "", "", "" },
 		ownedMoves = {},
 		spins = 0,
@@ -58,6 +54,8 @@ local function defaults(): Data
 		upgrades = { QuickUp = 0, IronGrip = 0 },
 		cosmetics = { owned = { ["Taunt.Bow"] = true }, equipped = { Taunt = "Taunt.Bow" } },
 		stats = { knockdowns = 0, wins = 0, rounds = 0 },
+		codes = {},
+		tutorial = "",
 	}
 end
 
@@ -85,6 +83,8 @@ local function migrate(data: any): Data
 		end
 	end
 	data.build = Builds.Sanitize(data.build)
+	-- classes are gone (everyone fights with the same basics): their old fields drop off
+	data.styles, data.style, data.classChosen = nil, nil, nil
 	if not data.spinGift then
 		data.spins += Config.StartingSpins
 		data.spinGift = true
@@ -230,6 +230,29 @@ local function saveProfile(player: Player, session: Session, release: boolean)
 	end
 end
 
+-- The player list's columns (top right): level and knockdowns ever.
+local function leaderstats(player: Player, d: Data)
+	local folder = player:FindFirstChild("leaderstats")
+	if not folder then
+		local made = Instance.new("Folder")
+		made.Name = "leaderstats"
+		for _, name in { "Level", "Knockdowns" } do
+			local v = Instance.new("IntValue")
+			v.Name = name
+			v.Parent = made
+		end
+		made.Parent = player
+		folder = made
+	end
+	local lv = (folder :: Instance):FindFirstChild("Level")
+	local kd = (folder :: Instance):FindFirstChild("Knockdowns")
+	if lv and lv:IsA("IntValue") then
+		lv.Value = d.level
+	end
+	if kd and kd:IsA("IntValue") then
+		kd.Value = d.stats.knockdowns
+	end
+
 function ProfileService.Get(player: Player): Data?
 	local s = sessions[player]
 	return s and s.data
@@ -254,6 +277,7 @@ function ProfileService.Update(player: Player, fn: (Data) -> ())
 	end
 	fn(s.data)
 	s.dirty = true
+	leaderstats(player, s.data)
 	for _, cb in changedCallbacks do
 		task.spawn(cb, player, s.data)
 	end
@@ -273,15 +297,30 @@ function ProfileService.Save(player: Player): boolean
 	return not s.dirty
 end
 
+-- Cash and XP. Every level up is Config.SpinsPerLevel Move spins (the player hears about it:
+-- the LevelUp remote).
+local levelUpRemote: RemoteEvent? = nil
 function ProfileService.AddRewards(player: Player, cash: number, xp: number)
+	local gained, level = 0, 0
 	ProfileService.Update(player, function(d)
 		d.cash += math.floor(cash)
 		d.xp += math.floor(xp)
 		while d.xp >= Config.XPForLevel(d.level) do
 			d.xp -= Config.XPForLevel(d.level)
 			d.level += 1
+			d.spins += Config.SpinsPerLevel
+			gained += 1
 		end
+		level = d.level
 	end)
+	if gained > 0 then
+		if not levelUpRemote then
+			levelUpRemote = Remotes.Event("LevelUp")
+		end
+		(levelUpRemote :: RemoteEvent):FireClient(player, { level = level, spins = gained * Config.SpinsPerLevel })
+	end
+end
+
 end
 
 local function onPlayerAdded(player: Player)
@@ -297,6 +336,7 @@ local function onPlayerAdded(player: Player)
 		return
 	end
 	sessions[player] = session
+	leaderstats(player, session.data)
 	for _, cb in loadedCallbacks do
 		task.spawn(cb, player, session.data)
 	end

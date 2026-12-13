@@ -1,8 +1,9 @@
 --!strict
--- In-fight HUD (Half Punch look): gold-framed button bar, a controls panel (H), kill feed, the
--- map vote that pops up for the last seconds of every map cycle (play never stops: no round
--- timer, no scores, no winners), points popups for every enemy you down ("KNOCKED OUT name
--- +20 Knock out", "+1 Move spin"), the spins a life earned when it ends, the knockdown / get-up
+-- In-fight HUD (Half Punch look): gold-framed button bar, a controls panel (H), kill feed, your
+-- level and XP bar with the time left on this map (top right), the map vote that pops up for the
+-- last seconds of every map cycle (play never stops: no scores, no winners), points popups for
+-- every enemy you down ("KNOCKED OUT name", "+20 Knock out", "3x KILLSTREAK", "+1 Move spin"),
+-- level-up popups, the spins a life's killstreak earned when it ends, the knockdown / get-up
 -- prompt, a body-silhouette injury icon (each part coloured by how hurt it is:
 -- shared/Injury.luau), the R T C X hotbar and effects. Punches and impacts make no particles; only
 -- slams into walls or floors (and falls) throw up dust and debris, and breaking props splinter.
@@ -26,6 +27,7 @@ local Styles = require(Shared.Styles)
 
 local FighterController = require(script.Parent.FighterController)
 local IconRenderer = require(script.Parent.IconRenderer)
+local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -48,26 +50,9 @@ local GOLD_DARK = Color3.fromRGB(150, 104, 36)
 local WOOD = Color3.fromRGB(46, 32, 24)
 local MEDIEVAL = Enum.Font.Fantasy
 
--- dark plank with a gold frame (Half Punch's top buttons)
+-- dark plank with a gold frame (the top buttons and corners)
 local function goldFrame(g: GuiObject, thickness: number?)
-	g.BackgroundColor3 = WOOD
-	g.BackgroundTransparency = 0.05
-	for _, c in g:GetChildren() do
-		if c:IsA("UIStroke") then
-			c:Destroy()
-		end
-	end
-	local stroke = UI.stroke(GOLD, thickness or 2)
-	UI.new("UIGradient", {
-		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 226, 140)),
-			ColorSequenceKeypoint.new(0.5, GOLD),
-			ColorSequenceKeypoint.new(1, GOLD_DARK),
-		}),
-		Rotation = 90,
-		Parent = stroke,
-	})
-	stroke.Parent = g
+	UI.goldFrame(g, thickness, WOOD)
 end
 
 function HUD.ToggleHelp()
@@ -89,6 +74,7 @@ function HUD.Toast(text: string, color: Color3?)
 	if not toastHolder then
 		return
 	end
+	Sfx.Play(if color == T.Bad then "Error" else "Toast")
 	local l = UI.label(text, {
 		Size = UDim2.new(1, 0, 0, 30),
 		TextXAlignment = Enum.TextXAlignment.Center,
@@ -403,7 +389,7 @@ function HUD.Start()
 		"Hold LMB / RMB — move left / right fist (it starts where it is)",
 		"Move the mouse — swing the held fist",
 		"Double-click LMB / RMB — jab",
-		"LMB + RMB — both fists together (block: arms in front of your head)",
+		"LMB + RMB — both fists together, locked onto whoever you face (block: arms in front of your head)",
 		"Alt + mouse — straight punch",
 		"R T C X — your moves (spin for them in Moves) · Z kick",
 		"Q / E — grab with left / right hand (again: let go)",
@@ -411,11 +397,12 @@ function HUD.Start()
 		"Both hands can lift · lifted or tipped over, they go limp (and light) · attack to throw · you can jump and flip with them",
 		"Space jump — hold WASD to flip (it speeds up)",
 		"In the air: Z jump kick · click to punch",
-		"Shift run · hold Ctrl crouch · middle mouse / L lock-on · B taunt",
+		"Shift run · hold Ctrl crouch · L lock-on · B taunt",
+		"Middle mouse — free the cursor (again: take it back)",
 		"On the ground: hold a direction to get up",
 		"Knocked out or dead: G respawns you now",
 		"K — collapse (go limp on purpose)",
-		"M menu · H hide this panel",
+		"M menu (Moves, Build, Shop, Codes) · H hide this panel",
 	}
 	local PAD_HELP = {
 		"Left stick move / Right stick look",
@@ -454,6 +441,86 @@ function HUD.Start()
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Parent = gui,
 	})
+
+	-- top right (in the top bar's strip, above the player list): level and XP, and the time left
+	-- on this map before it changes
+	local topGui = UI.new("ScreenGui", {
+		Name = "KD_TopRight",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 2,
+		Parent = player:WaitForChild("PlayerGui"),
+	})
+	local corner = UI.new("Frame", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -14, 0, 6),
+		Size = UDim2.fromOffset(262, 48),
+		Parent = topGui,
+	}, { UI.corner(8) })
+	goldFrame(corner, 1)
+	local lvBadge = UI.label("1", {
+		Position = UDim2.fromOffset(6, 5),
+		Size = UDim2.fromOffset(38, 38),
+		BackgroundColor3 = GOLD_DARK,
+		BackgroundTransparency = 0,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = MEDIEVAL,
+		TextSize = 22,
+		TextColor3 = Color3.fromRGB(255, 240, 210),
+		TextStrokeTransparency = 0.4,
+		Parent = corner,
+	})
+	UI.corner(19).Parent = lvBadge
+	UI.stroke(GOLD, 2).Parent = lvBadge
+	UI.label("LV", { Position = UDim2.fromOffset(6, 1), Size = UDim2.fromOffset(38, 10), TextSize = 9, Font = T.Bold, TextColor3 = GOLD, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3, Parent = corner })
+	local xpBack = UI.new("Frame", {
+		Position = UDim2.fromOffset(52, 8),
+		Size = UDim2.new(1, -60, 0, 14),
+		BackgroundColor3 = Color3.fromRGB(20, 14, 10),
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Parent = corner,
+	}, { UI.corner(7), UI.stroke(GOLD_DARK, 1) })
+	local xpFill = UI.new("Frame", { BackgroundColor3 = GOLD, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = xpBack }, {
+		UI.corner(7),
+		UI.new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 226, 140), Color3.fromRGB(214, 140, 40)), Rotation = 90 }),
+	})
+	local xpText = UI.label("", { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextSize = 11, Font = T.Bold, TextStrokeTransparency = 0.3, ZIndex = 3, Parent = xpBack })
+	local mapText = UI.label("", {
+		Position = UDim2.fromOffset(52, 26),
+		Size = UDim2.new(1, -60, 0, 18),
+		TextSize = 14,
+		Font = T.Bold,
+		TextColor3 = Color3.fromRGB(255, 240, 210),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = corner,
+	})
+	local function refreshLevel()
+		local p = State.Profile
+		if not p then
+			return
+		end
+		lvBadge.Text = tostring(p.level or 1)
+		local need = math.max(1, p.xpNeeded or 1)
+		TweenService:Create(xpFill, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { Size = UDim2.fromScale(math.clamp((p.xp or 0) / need, 0, 1), 1) }):Play()
+		xpText.Text = `{p.xp or 0} / {need} XP`
+	end
+	State.ProfileChanged:Connect(refreshLevel)
+	refreshLevel()
+	local mapEndsAt, mapName = 0, ""
+	State.RoundChanged:Connect(function(s)
+		mapEndsAt = if type(s.voteEndsAt) == "number" then s.voteEndsAt else 0
+		mapName = if type(s.mapDisplay) == "string" then s.mapDisplay else ""
+	end)
+	RunService.Heartbeat:Connect(function()
+		if player:GetAttribute("InTraining") == true then
+			mapText.Text = "Training"
+			return
+		end
+		local left = math.max(0, mapEndsAt - Workspace:GetServerTimeNow())
+		mapText.Text = if mapEndsAt > 0 then `⏱ {UI.fmtTime(left)}  ·  {mapName}` else mapName
+		mapText.TextColor3 = if mapEndsAt > 0 and left <= 30 then T.Bad else Color3.fromRGB(255, 240, 210)
+	end)
 
 	-- white flash (knockdowns)
 	flashFrame = UI.new("Frame", {
@@ -654,6 +721,9 @@ function HUD.Start()
 			myVote = nil
 			return
 		end
+		if not votePanel.Visible then
+			Sfx.Play("Bell") -- (the vote opens)
+		end
 		votePanel.Visible = true
 		voteEndsAt = if type(s.voteEndsAt) == "number" then s.voteEndsAt else 0
 		UI.clear(voteRow, true)
@@ -674,6 +744,7 @@ function HUD.Start()
 			end
 			b.Activated:Connect(function()
 				myVote = name
+				Sfx.Play("Vote")
 				Remotes.Event("VoteMap"):FireServer(name)
 				for _, other in voteRow:GetChildren() do
 					if other:IsA("TextButton") then
@@ -739,9 +810,16 @@ function HUD.Start()
 				table.insert(labels, popLine(box, `+{line.points or 0} {line.text or ""}`, 20, Color3.fromRGB(255, 240, 210), i, T.Title))
 			end
 		end
+		local streak = if type(e.streak) == "number" then e.streak else 0
+		if streak >= 2 then
+			table.insert(labels, popLine(box, `{streak}x KILLSTREAK`, 24, Color3.fromRGB(255, 120, 70), 98, MEDIEVAL))
+		end
 		local spins = if type(e.spins) == "number" then e.spins else 0
 		if spins > 0 then
 			table.insert(labels, popLine(box, `+{spins} Move spin{if spins == 1 then "" else "s"}`, 22, SPIN_COLOR, 99, T.Title))
+			Sfx.Play("SpinEarned")
+		else
+			Sfx.Play("Points")
 		end
 		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 		task.delay(2.6, function()
@@ -763,6 +841,38 @@ function HUD.Start()
 			end)
 			boxes[1]:Destroy()
 		end
+	end)
+
+	-- level up: a big gold banner and the Move spin it gave
+	Remotes.Event("LevelUp").OnClientEvent:Connect(function(e)
+		if type(e) ~= "table" then
+			return
+		end
+		popupOrder += 1
+		local box = UI.new("Frame", {
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, 10),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = popupOrder,
+			Parent = popups,
+		}, { UI.list(Enum.FillDirection.Vertical, 0, Enum.HorizontalAlignment.Center) })
+		local scale = UI.new("UIScale", { Scale = 2, Parent = box })
+		local labels = {
+			popLine(box, `LEVEL UP!  LEVEL {tonumber(e.level) or "?"}`, 34, GOLD, 0, MEDIEVAL),
+		}
+		local spins = tonumber(e.spins) or 0
+		if spins > 0 then
+			table.insert(labels, popLine(box, `+{spins} Move spin{if spins == 1 then "" else "s"}`, 22, SPIN_COLOR, 1, T.Title))
+		end
+		Sfx.Reward("Epic")
+		TweenService:Create(scale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		task.delay(3.4, function()
+			for _, l in labels do
+				TweenService:Create(l, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			end
+			task.wait(0.5)
+			box:Destroy()
+		end)
 	end)
 
 	-- the life that just ended: spins it earned and its points (under YOU DIED / UNCONSCIOUS)
@@ -797,9 +907,11 @@ function HUD.Start()
 		end
 		local spins = if type(e.spins) == "number" then e.spins else 0
 		local points = if type(e.points) == "number" then e.points else 0
+		local streak = if type(e.streak) == "number" then e.streak else 0
 		lifeSpins.Text = if spins > 0 then `+{spins} MOVE SPIN{if spins == 1 then "" else "S"}` else ""
-		lifePoints.Text = `This life: {points} points · every {Config.PointsPerSpin} earns a Move spin`
+		lifePoints.Text = `This life: {points} points · {streak} kill{if streak == 1 then "" else "s"} in a row`
 		lifeAt = os.clock()
+		Sfx.Play("KO")
 	end)
 
 	Remotes.Event("KillFeed").OnClientEvent:Connect(function(e)
@@ -840,14 +952,31 @@ function HUD.Start()
 		HUD.Toast(text, T.Sub)
 	end)
 
-	Remotes.Event("Effect").OnClientEvent:Connect(function(kind, pos, damage, color)
+	Remotes.Event("Effect").OnClientEvent:Connect(function(kind, pos, damage, color, detail)
 		if typeof(pos) ~= "Vector3" then
 			return
 		end
-		-- (punches, impacts and knockdowns throw up nothing: only slams and falls do)
+		local dmg = if type(damage) == "number" then damage else 0
+		-- (punches, impacts and knockdowns throw up nothing: only slams and falls do; every one
+		-- of them makes a sound)
 		if kind == "Hit" then
 			flashSilhouette(pos)
+			local loud = math.clamp(0.55 + dmg / 30, 0.55, 1.4)
+			local name = if detail == "Head"
+				then "HitHead"
+				elseif detail == "Kick" then "HitKick"
+				elseif detail == "Arm" then "Block"
+				elseif detail == "Throw" then "Throw"
+				elseif dmg >= 16 then "HitHeavy"
+				else "HitLight"
+			Sfx.At(name, pos, { volume = loud, vary = 0.08, pitch = if dmg >= 25 then 0.92 else 1 })
+			if detail == "Throw" then
+				Sfx.At("Knockdown", pos, { volume = 0.8, vary = 0.05 })
+			end
+		elseif kind == "PropHit" then
+			Sfx.At("PropHit", pos, { volume = math.clamp(0.5 + dmg / 20, 0.5, 1.2), vary = 0.1 })
 		elseif kind == "Knockdown" or kind == "DummyDown" then
+			Sfx.At("Knockdown", pos, { vary = 0.06 })
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 			local dist = if root and root:IsA("BasePart") then (root.Position - pos).Magnitude else math.huge
 			if kind == "Knockdown" and dist < 25 and dist > 2.5 then
@@ -855,16 +984,42 @@ function HUD.Start()
 			end
 		elseif kind == "Fall" then
 			burst(pos, Color3.fromRGB(200, 180, 150), 1)
+			Sfx.At("Land", pos, { volume = 1.4, pitch = 0.85 })
+			Sfx.At("Knockdown", pos, { volume = 0.8 })
 		elseif kind == "Slam" then
 			-- slammed into a wall, a prop or the floor: a puff of dust off it and hit debris
-			local dmg = if type(damage) == "number" then damage else 10
+			dmg = if type(damage) == "number" then damage else 10
+			Sfx.At("Slam", pos, { volume = math.clamp(0.6 + dmg / 40, 0.6, 1.3), vary = 0.07 })
 			burst(pos, Color3.fromRGB(214, 198, 170), math.clamp(dmg / 18, 0.6, 1.8))
 			chipBurst(pos, math.clamp(math.floor(dmg / 3), 3, 12), 12 + dmg * 0.3)
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 			if root and root:IsA("BasePart") and (root.Position - pos).Magnitude < 4 then
 				HUD.Flash(0.25) -- (it was us)
 			end
+		elseif kind == "Burn" then
+			-- thrown in the fire: a sizzle and a spit of embers
+			burst(pos, Color3.fromRGB(255, 140, 50), 0.7)
+			Sfx.At("Slide", pos, { volume = 0.7, pitch = 1.6, vary = 0.1 })
+			Sfx.At("HitLight", pos, { volume = 0.6, pitch = 0.7 })
+		elseif kind == "Shock" then
+			burst(pos, Color3.fromRGB(150, 210, 255), 1)
+			Sfx.At("Block", pos, { volume = 1.1, pitch = 1.8 })
+			Sfx.At("HitHeavy", pos, { volume = 0.8, pitch = 1.3 })
+		elseif kind == "HazardWarn" then
+			-- a trap about to go: the grate clicks, the vent starts to hiss
+			if detail == "Vent" then
+				Sfx.At("Slide", pos, { volume = 0.6, pitch = 0.55 })
+			else
+				Sfx.At("Tick", pos, { volume = 1, pitch = 0.6 })
+			end
+		elseif kind == "HazardFire" then
+			if detail == "Vent" then
+				Sfx.At("SwingHeavy", pos, { volume = 1.4, pitch = 0.5 })
+			else
+				Sfx.At("Slam", pos, { volume = 0.8, pitch = 1.5 })
+			end
 		elseif kind == "Break" then
+			Sfx.At("Break", pos, { vary = 0.08 })
 			local c = if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70)
 			splinterBurst(pos, c, if type(damage) == "number" then damage else 5)
 		end

@@ -7,7 +7,9 @@
 -- hand reaches out for a moment and grabs what it touches (E: the right; both = a two-handed grip
 -- that can lift); press again to let go; held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe),
 -- Space jump (WASD flips you in the air; Z, a click or the hotbar attacks up there: jump kicks),
--- Shift run, hold Ctrl crouch, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
+-- Shift run, hold Ctrl crouch, hold both mouse buttons to lock onto whoever you face (L toggles
+-- lock-on), middle mouse frees the cursor (press again to take it back), B taunt, M menu, H
+-- controls panel, K collapse,
 -- G respawn when knocked out or dead. Knocked down: hold any direction to push up and rise (let
 -- go and you drop again). Controller: A jump, R1 grab / let go with both hands. There is no
 -- dodge: movement moves (slides, hops, dashes) are won from Move spins.
@@ -40,7 +42,7 @@ local function use(binding: string)
 end
 InputController.Use = use
 
--- Basic attack: alternates the class's two basic strikes into a quick combo.
+-- Basic attack: alternates the two basic strikes into a quick combo.
 local lastBasic = 0
 local nextBasic = 1
 local function basic()
@@ -58,6 +60,31 @@ local triggersHeld = 0
 
 local function toggleLock()
 	FighterController.Notify(if CameraController.ToggleLock() then "Lock-on: ON" else "Lock-on: OFF")
+end
+
+-- Middle mouse: let the cursor go (held fists drop) or take it back.
+local function toggleCursor()
+	if State.ToggleCursor() then
+		FighterController.SetHand("Left", false)
+		FighterController.SetHand("Right", false)
+		CameraController.HoldLock(false)
+		FighterController.Notify("Cursor free · middle mouse to take it back")
+	else
+		FighterController.Notify("Cursor locked")
+	end
+end
+
+-- both mouse buttons down = lock onto the fighter you face until one is let go
+local mouseHeld = { Left = false, Right = false }
+local function setMouseHeld(hand: string, on: boolean)
+	local both = mouseHeld.Left and mouseHeld.Right
+	mouseHeld[hand] = on
+	local now = mouseHeld.Left and mouseHeld.Right
+	if now and not both then
+		CameraController.HoldLock(true)
+	elseif both and not now then
+		CameraController.HoldLock(false)
+	end
 end
 
 -- Q / E grab with the left / right hand (press reaches and grabs, press again lets go).
@@ -189,11 +216,13 @@ function InputController.Start()
 		local t = input.UserInputType
 		if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2) and not processed and not State.UIOpen and not State.MouseFree then
 			-- hold = raise that fist and move it with the mouse; double-click = jab
-			FighterController.SetHand(if t == Enum.UserInputType.MouseButton1 then "Left" else "Right", true)
+			local hand = if t == Enum.UserInputType.MouseButton1 then "Left" else "Right"
+			FighterController.SetHand(hand, true)
+			setMouseHeld(hand, true)
 			return
 		end
-		if t == Enum.UserInputType.MouseButton3 and not processed and not State.UIOpen then
-			toggleLock()
+		if t == Enum.UserInputType.MouseButton3 and not State.UIOpen then
+			toggleCursor()
 			return
 		end
 		if processed or State.UIOpen then
@@ -232,8 +261,10 @@ function InputController.Start()
 	UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			FighterController.SetHand("Left", false)
+			setMouseHeld("Left", false)
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
 			FighterController.SetHand("Right", false)
+			setMouseHeld("Right", false)
 		end
 		local key = input.KeyCode
 		if key == Enum.KeyCode.LeftShift or key == Enum.KeyCode.ButtonL3 then

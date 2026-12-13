@@ -1,7 +1,7 @@
 --!strict
 -- Moves: Move spins win preset moves from the pool (shared/MovePool), and up to four owned moves
--- go on the R / T / C / X hotbar. Spins come from points (CombatService: every
--- Config.PointsPerSpin points in one life), the starting gift and developer products
+-- go on the R / T / C / X hotbar. Spins come from killstreaks (RoundService), level-ups
+-- (ProfileService), the starting gift, codes and the tutorial, and developer products
 -- (ShopService). Also game-pass ownership (VIP).
 
 local MarketplaceService = game:GetService("MarketplaceService")

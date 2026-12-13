@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
+local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local FighterPoser = require(Shared.FighterPoser)
 local Grip = require(Shared.Grip)
@@ -26,7 +27,7 @@ local CombatService = require(script.Parent.CombatService)
 
 local BotService = {}
 
--- Everything a class can throw except Stomp (only useful on a downed target).
+-- Every basic move except Stomp (only useful on a downed target).
 local BOT_BINDINGS = { "Basic1", "Basic2", "Kick", "Slot1", "Slot2", "Slot3", "Slot4" }
 
 type Bot = {
@@ -57,7 +58,7 @@ local PALETTES = {
 	{ Color3.fromRGB(86, 66, 54), Color3.fromRGB(245, 205, 48), Color3.fromRGB(27, 42, 53) },
 }
 
-local function makeModel(name: string, dummy: boolean): Model
+local function makeModel(name: string, dummy: boolean, fx: Builds.Effects): Model
 	local pal = PALETTES[math.random(1, #PALETTES)]
 	-- training dummies look like Half Punch's sparring partners: tan skin, a maroon vest and
 	-- dark trousers; sparring bots wear coloured shirts
@@ -66,12 +67,17 @@ local function makeModel(name: string, dummy: boolean): Model
 	local top = if dummy then Color3.fromRGB(128, 34, 40) else pal[2]
 	local pants = if dummy then Color3.fromRGB(52, 42, 46) else pal[3]
 	local colors = Body.Colors(skin, top, pants)
-	return Body.FromDescription(Body.Plain(skin, top, pants), name, colors) or Body.Build({ name = name, colors = colors })
+	return Body.FromDescription(Body.Plain(skin, top, pants), name, colors, fx.height, fx.width)
+		or Body.Build({ name = name, colors = colors, height = fx.height, width = fx.width })
 end
 
-local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, styleId: string?, parent: Instance): Bot?
+local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, parent: Instance): Bot?
 	local name = if kind == "Dummy" then "Training Dummy" else `Bot {NAMES[math.random(1, #NAMES)]}`
-	local model = makeModel(name, kind == "Dummy")
+	-- sparring and arena bots roll a build like players do (sizes vary); dummies stay standard
+	local build = if kind == "Dummy" then Builds.Plain() else Builds.Roll(function()
+		return math.random()
+	end)
+	local model = makeModel(name, kind == "Dummy", Builds.Effects(build))
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.UseJumpPower = true
 	humanoid.JumpPower = 0
@@ -79,16 +85,18 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	Rig.Build(model)
 	Rig.Unpower(humanoid) -- (the server owns bots' Humanoids: muscles and balance move them)
-	model:PivotTo(at)
+	model:PivotTo(at + Vector3.new(0, math.max(0, Body.RootHeightOf(model) - Body.RootHeight), 0))
 	model.Parent = parent
 	CombatService.SetOwner(model, nil)
-	local style = styleId or Styles.List[math.random(1, 2)].id
+	local style = Styles.Default -- (one style for everyone: no classes)
 	local f = CombatService.Register(model, { bot = true, dummy = kind == "Dummy", styleId = style })
 	if not f then
 		model:Destroy()
 		return nil
 	end
 	CombatService.SetStyle(f, style)
+	CombatService.SetBuild(f, build)
+	f.health = f.maxHealth
 	if kind ~= "Dummy" then
 		-- four random moves from the spin pool on the bot's hotbar
 		local pool = table.clone(MovePool.List)
@@ -130,8 +138,8 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 	return bot
 end
 
-local function spawnBot(kind: "Dummy" | "Spar" | "Arena", at: CFrame, styleId: string?, parent: Instance): Bot?
-	local ok, result = pcall(spawnBotInner, kind, at, styleId, parent)
+local function spawnBot(kind: "Dummy" | "Spar" | "Arena", at: CFrame, parent: Instance): Bot?
+	local ok, result = pcall(spawnBotInner, kind, at, parent)
 	if not ok then
 		warn("[Knuckledust] bot spawn failed:", result)
 		return nil
@@ -286,7 +294,7 @@ local function think(bot: Bot, t: number)
 	if not busy and not bot.cover and dist < 5.5 then
 		local aggression = if bot.kind == "Spar" then 0.35 else 0.55
 		if math.random() < aggression then
-			if f.styleId == "Grappler" and math.random() < 0.15 then
+			if math.random() < 0.06 then
 				-- both hands, then a throw
 				CombatService.TryGrab(f, target, "Right")
 				CombatService.TryGrab(f, target, "Left")
@@ -499,7 +507,7 @@ function BotService.SetArenaBots(count: number, spawns: { CFrame })
 		end
 	end
 	while #arenaBots < count do
-		local b = spawnBot("Arena", spawns[math.random(1, #spawns)], Styles.List[math.random(1, #Styles.List)].id, folder)
+		local b = spawnBot("Arena", spawns[math.random(1, #spawns)], folder)
 		if not b then
 			break
 		end
@@ -551,11 +559,11 @@ function BotService.Start(dummySpots: { CFrame }, sparSpot: CFrame)
 		end
 		for _, spot in dummySpots do
 			if not alive[spot] then
-				spawnBot("Dummy", spot, "Brawler", training)
+				spawnBot("Dummy", spot, training)
 			end
 		end
 		if not alive[sparSpot] then
-			spawnBot("Spar", sparSpot, "Boxer", training)
+			spawnBot("Spar", sparSpot, training)
 		end
 		busy = false
 	end

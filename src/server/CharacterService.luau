@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Aura = require(Shared.Aura)
 local Body = require(Shared.Body)
 local Builds = require(Shared.Builds)
 local Cosmetics = require(Shared.Cosmetics)
@@ -55,28 +56,11 @@ function CharacterService.ApplyCosmetics(model: Model, player: Player)
 		local wraps = eq.Wraps and Cosmetics.ById[eq.Wraps]
 		Body.SetWraps(model, if wraps then wraps.color else nil)
 	end
-	-- aura
-	local torso = model:FindFirstChild("UpperTorso")
-	if torso and model:GetAttribute("AuraId") ~= (eq.Aura or "") then
+	-- aura: layered particles over the whole body (shared/Aura)
+	if model:GetAttribute("AuraId") ~= (eq.Aura or "") then
 		model:SetAttribute("AuraId", eq.Aura or "")
-		local old = torso:FindFirstChild("KD_Aura")
-		if old then
-			old:Destroy()
-		end
 		local aura = eq.Aura and Cosmetics.ById[eq.Aura]
-		if aura then
-			local e = Instance.new("ParticleEmitter")
-			e.Name = "KD_Aura"
-			e.Color = ColorSequence.new(aura.color)
-			e.LightEmission = 0.8
-			e.Rate = 18
-			e.Lifetime = NumberRange.new(0.6, 1.1)
-			e.Speed = NumberRange.new(1, 3)
-			e.SpreadAngle = Vector2.new(180, 180)
-			e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 0) })
-			e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1) })
-			e.Parent = torso
-		end
+		Aura.Apply(model, if aura then aura.id else nil, if aura then aura.color else nil)
 	end
 	model:SetAttribute("VIP", MoveService.OwnsPass(player, "VIP"))
 end
@@ -96,7 +80,10 @@ local OUTFITS = {
 
 buildPlayerModel = function(player: Player): Model
 	local desc = getDescription(player.UserId)
-	local model = Body.FromDescription(desc, player.Name)
+	-- the rolled build's Height and Weight set the body's proportions
+	local data = ProfileService.Get(player)
+	local fx = Builds.Effects(Builds.Sanitize(data and data.build))
+	local model = Body.FromDescription(desc, player.Name, nil, fx.height, fx.width)
 	if model then
 		return model
 	end
@@ -107,26 +94,31 @@ buildPlayerModel = function(player: Player): Model
 		if desc.Pants == 0 then desc.LeftLegColor else outfit.pants
 	)
 	colors.head = desc.HeadColor
-	return Body.Build({ name = player.Name, colors = colors })
+	return Body.Build({ name = player.Name, colors = colors, height = fx.height, width = fx.width })
 end
 
 local spawning: { [Player]: boolean } = {}
 
-local spawnInner: (Player) -> ()
+-- A body rebuilt in place (a new height or width): where it stands, its share of health and this
+-- life's points and spins carry over.
+type Carry = { at: CFrame, health: number, points: number, spins: number, streak: number }
 
-function CharacterService.Spawn(player: Player)
+local spawnInner: (Player, Carry?) -> ()
+
+-- A fresh body at a spawn (or, with `carry`, in place of the old one).
+function CharacterService.Spawn(player: Player, carry: Carry?)
 	if not player.Parent or spawning[player] or not ProfileService.Get(player) then
 		return
 	end
 	spawning[player] = true
-	local ok, err = pcall(spawnInner, player)
+	local ok, err = pcall(spawnInner, player, carry)
 	spawning[player] = nil
 	if not ok then
 		warn("[Knuckledust] spawn failed", player.Name, err)
 	end
 end
 
-spawnInner = function(player: Player)
+spawnInner = function(player: Player, carry: Carry?)
 	local data = ProfileService.Get(player) :: ProfileService.Data
 	local old = player.Character
 	if old then
@@ -141,10 +133,11 @@ spawnInner = function(player: Player)
 	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.AutoRotate = false
-	local style = Styles.ById[data.style] or Styles.ById[Styles.Default]
+	local style = Styles.ById[Styles.Default] -- (one style for everyone: no classes)
 	humanoid.WalkSpeed = style.stats.walkSpeed
 	Rig.Build(model)
-	local spawnCf = CharacterService.SpawnProvider(player)
+	-- (spawn points suit the standard body: a taller one starts that much higher)
+	local spawnCf = (if carry then carry.at else CharacterService.SpawnProvider(player)) + Vector3.new(0, math.max(0, Body.RootHeightOf(model) - Body.RootHeight), 0)
 	pcall(function()
 		player:RequestStreamAroundAsync(spawnCf.Position, 5)
 	end)
@@ -156,7 +149,12 @@ spawnInner = function(player: Player)
 	if f then
 		f.inTraining = player:GetAttribute("InTraining") == true
 		CombatService.SetBuild(f, Builds.Sanitize(data.build))
-		f.health = f.maxHealth
+		f.health = f.maxHealth * (if carry then math.clamp(carry.health, 0.05, 1) else 1)
+		if carry then
+			f.lifePoints = carry.points
+			f.lifeSpins = carry.spins
+			f.streak = carry.streak
+		end
 		CombatService.Teleported(f)
 	end
 	CharacterService.ApplyCosmetics(model, player)
@@ -232,11 +230,24 @@ function CharacterService.Start()
 	ProfileService.OnChanged(function(player, data)
 		local model = player.Character
 		local f = model and CombatService.Get(model)
-		if f and f.styleId ~= data.style then
-			CombatService.SetStyle(f, data.style)
-		end
 		if f then
-			CombatService.SetBuild(f, Builds.Sanitize(data.build)) -- (a new roll applies at once)
+			local build = Builds.Sanitize(data.build)
+			CombatService.SetBuild(f, build) -- (a new roll applies at once)
+			-- a new height or width needs a new body: it takes the old one's place (not mid-grab,
+			-- knocked down or out: then it waits for the next spawn)
+			local fx = Builds.Effects(build)
+			local h, w = Body.ScaleOf(f.model)
+			local resized = math.abs(h - fx.height) > 1e-3 or math.abs(w - fx.width) > 1e-3
+			if resized and not (f.out or f.downed or f.grab or f.grabbedBy) and player.Character == f.model then
+				local share = if f.maxHealth > 0 then f.health / f.maxHealth else 1
+				local floor = f.root.Position.Y - Body.RootHeightOf(f.model)
+				local look = f.root.CFrame.LookVector
+				local flat = Vector3.new(look.X, 0, look.Z)
+				local pos = Vector3.new(f.root.Position.X, floor + Body.RootHeight + 0.3, f.root.Position.Z)
+				local cf = if flat.Magnitude > 1e-3 then CFrame.lookAt(pos, pos + flat) else CFrame.new(pos)
+				task.defer(CharacterService.Spawn, player, { at = cf, health = share, points = f.lifePoints, spins = f.lifeSpins, streak = f.streak })
+				return
+			end
 		end
 		if model then
 			CharacterService.ApplyCosmetics(model, player)

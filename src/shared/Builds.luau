@@ -1,5 +1,5 @@
 --!strict
--- Builds: a rolled set of trade-off stats for your fighter (Menu > Build). Five stats run from
+-- Builds: a rolled set of trade-off stats for your fighter (Menu > Build). Six stats run from
 -- -Builds.Max to +Builds.Max points. A roll moves points between them at random, so most builds
 -- even out (more strength, less speed...), and rarer tiers get a few points on top. What a point
 -- does is in Config.BuildEffects.
@@ -16,6 +16,7 @@ export type Build = {
 	Weight: number,
 	Reach: number,
 	Toughness: number,
+	Height: number,
 	tier: string,
 	name: string,
 }
@@ -23,7 +24,8 @@ export type Build = {
 Builds.Stats = {
 	{ id = "Strength", name = "Strength", desc = "hits harder, stronger muscles" },
 	{ id = "Speed", name = "Speed", desc = "walks and runs faster" },
-	{ id = "Weight", name = "Weight", desc = "knocked back less, shoves harder, a little slower" },
+	{ id = "Height", name = "Height", desc = "a taller body: longer arms and legs, a bigger target" },
+	{ id = "Weight", name = "Weight", desc = "a wider body: knocked back less, shoves harder, a little slower" },
 	{ id = "Reach", name = "Reach", desc = "steps in further behind every strike" },
 	{ id = "Toughness", name = "Toughness", desc = "takes more punishment before going out" },
 }
@@ -41,6 +43,7 @@ local ARCHETYPE = {
 	Weight = "Heavyweight",
 	Reach = "Lanky",
 	Toughness = "Iron Jaw",
+	Height = "Giant",
 }
 
 local function ids(): { string }
@@ -52,7 +55,7 @@ local function ids(): { string }
 end
 
 function Builds.Plain(): Build
-	return { Strength = 0, Speed = 0, Weight = 0, Reach = 0, Toughness = 0, tier = "Common", name = "Balanced" }
+	return { Strength = 0, Speed = 0, Weight = 0, Reach = 0, Toughness = 0, Height = 0, tier = "Common", name = "Balanced" }
 end
 
 -- The name a build goes by: its best stat's archetype ("Balanced" when nothing stands out).
@@ -146,6 +149,8 @@ export type Effects = {
 	reach: number, -- studs added to the server's hit reach check
 	health: number, -- x health
 	daze: number, -- x consciousness lost per hit
+	height: number, -- x body height (shared/Body Dims)
+	width: number, -- x body width and depth
 }
 
 function Builds.Effects(b: Build): Effects
@@ -160,6 +165,8 @@ function Builds.Effects(b: Build): Effects
 		reach = e.Reach * b.Reach,
 		health = math.max(0.4, 1 + e.Health * b.Toughness),
 		daze = math.max(0.4, 1 - e.Daze * b.Toughness),
+		height = math.clamp(1 + e.Height * b.Height, 0.7, 1.35),
+		width = math.clamp(1 + e.Width * b.Weight, 0.7, 1.35),
 	}
 end
 

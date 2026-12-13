@@ -2,9 +2,12 @@
 -- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar, the
 -- Training gym and the admin test room. Each stands in its own backdrop (countryside or city
 -- stretching off into the haze: nobody fights on a platform floating in the sky) and has
--- breakable props (crates, barrels, chairs, tables: server/PropService).
+-- breakable props (crates, barrels, chairs, tables: server/PropService) and hazards
+-- (server/HazardService): the Rooftop's open edges and steam vent, the Courtyard's fire pit and
+-- spike traps, the Bar's fireplace and fuse box.
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 
@@ -105,9 +108,13 @@ end
 
 -- Breakable props ------------------------------------------------------------------------------
 
--- A stack of crates standing at `at`: `count` of them, two side by side and the rest on top.
+-- A stack of crates standing at `at`: `count` of them, two side by side and the rest on top
+-- (a hair apart: crates that start overlapping shove each other about, and touching faces flicker).
 local function crateStack(map: string, at: CFrame, count: number)
-	local spots = { CFrame.new(-1.55, 0, 0), CFrame.new(1.55, 0, 0), CFrame.new(0, 3.02, 0) * CFrame.Angles(0, math.rad(20), 0) }
+	local k = PropService.Crate
+	local wide = k.size + k.post * 2 -- across the corner posts
+	local tall = k.size + k.lip * 2 -- post foot to post top
+	local spots = { CFrame.new(-wide / 2 - 0.05, 0, 0), CFrame.new(wide / 2 + 0.05, 0, 0), CFrame.new(0, tall + 0.03, 0) * CFrame.Angles(0, math.rad(20), 0) }
 	for i = 1, math.min(count, #spots) do
 		PropService.Spot(map, "Crate", at * spots[i])
 	end
@@ -292,8 +299,210 @@ local function city(parent: Instance, c: Vector3, rng: Random, inner: number)
 	end
 end
 
--- Courtyard (map key "Pit"): Half Punch's castle courtyard. Sandstone tiles inside a spiked
--- wooden railing, grey stone walls with arches and torches, grass tufts and rocks. Default map.
+-- Hazards ----------------------------------------------------------------------------------
+
+-- The invisible box a hazard hurts inside (server/HazardService reads the tag). It sits in the
+-- hazard's own model with the parts that move or glow.
+local function hazardZone(parent: Instance, kind: string, cf: CFrame, size: Vector3): BasePart
+	local z = part(parent, {
+		Name = "HazardZone",
+		CFrame = cf,
+		Size = size,
+		Transparency = 1,
+		CanCollide = false,
+		CanQuery = false,
+		CanTouch = false,
+		CastShadow = false,
+	})
+	z:SetAttribute("KD_HazardKind", kind)
+	CollectionService:AddTag(z, "KD_Hazard")
+	return z
+end
+
+local function flames(at: BasePart, size: number)
+	local fire = Instance.new("Fire")
+	fire.Size = size
+	fire.Heat = size * 1.5
+	fire.Color = Color3.fromRGB(255, 140, 40)
+	fire.SecondaryColor = Color3.fromRGB(255, 60, 20)
+	fire.Parent = at
+	local embers = Instance.new("ParticleEmitter")
+	embers.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	embers.Color = ColorSequence.new(Color3.fromRGB(255, 190, 90), Color3.fromRGB(255, 80, 20))
+	embers.LightEmission = 1
+	embers.LightInfluence = 0
+	embers.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+	embers.Lifetime = NumberRange.new(0.8, 1.6)
+	embers.Rate = 14
+	embers.Speed = NumberRange.new(4, 9)
+	embers.SpreadAngle = Vector2.new(25, 25)
+	embers.Acceleration = Vector3.new(0, 4, 0)
+	embers.Drag = 1
+	embers.EmissionDirection = Enum.NormalId.Top
+	embers.Parent = at
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 150, 70)
+	light.Range = size * 3
+	light.Brightness = 2
+	light.Parent = at
+end
+
+-- A fire pit: a ring of stones round a bed of coals with flames on it.
+local function firePit(parent: Instance, pos: Vector3, radius: number)
+	local m = Instance.new("Model")
+	m.Name = "FirePit"
+	for i = 0, 9 do
+		local a = i / 10 * math.pi * 2
+		part(m, {
+			Name = "PitStone",
+			Size = Vector3.new(1.6, 1.1, radius * 0.7),
+			CFrame = CFrame.new(pos + Vector3.new(math.cos(a) * radius, 0.55, math.sin(a) * radius)) * CFrame.Angles(0, -a, 0),
+			Color = Color3.fromRGB(96, 92, 88),
+			Material = Enum.Material.Slate,
+		})
+	end
+	local coals = part(m, {
+		Name = "Coals",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, radius * 2 - 0.6, radius * 2 - 0.6),
+		CFrame = CFrame.new(pos + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(255, 96, 30),
+		Material = Enum.Material.Neon,
+		CanCollide = false,
+	})
+	flames(coals, radius * 2.2)
+	hazardZone(m, "Fire", CFrame.new(pos + Vector3.new(0, 2.2, 0)), Vector3.new(radius * 1.8, 4.4, radius * 1.8))
+	m.Parent = parent
+end
+
+-- A floor spike trap: a grate that glows, then spikes shoot up through it.
+local function spikeTrap(parent: Instance, pos: Vector3, size: number)
+	local m = Instance.new("Model")
+	m.Name = "SpikeTrap"
+	part(m, {
+		Name = "Grate",
+		Size = Vector3.new(size, 0.16, size),
+		CFrame = CFrame.new(pos + Vector3.new(0, 0.13, 0)),
+		Color = Color3.fromRGB(70, 66, 62),
+		Material = Enum.Material.DiamondPlate,
+	})
+	part(m, { -- warning stripes round the edge
+		Name = "TrapRim",
+		Size = Vector3.new(size + 0.8, 0.12, size + 0.8),
+		CFrame = CFrame.new(pos + Vector3.new(0, 0.11, 0)),
+		Color = Color3.fromRGB(220, 180, 40),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+	})
+	local n = 4
+	for ix = 1, n do
+		for iz = 1, n do
+			local off = Vector3.new((ix - 0.5) / n * size - size / 2, 0, (iz - 0.5) / n * size - size / 2)
+			local low = CFrame.new(pos + off + Vector3.new(0, -1.3, 0)) * CFrame.Angles(0, math.rad(45), 0)
+			local high = low + Vector3.new(0, 2.4, 0)
+			local spike = part(m, {
+				Name = "Spike",
+				Size = Vector3.new(0.35, 2.2, 0.35),
+				CFrame = low,
+				Color = Color3.fromRGB(200, 196, 186),
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+				CanQuery = false,
+			})
+			spike:SetAttribute("KD_Low", low)
+			spike:SetAttribute("KD_High", high)
+		end
+	end
+	hazardZone(m, "Spikes", CFrame.new(pos + Vector3.new(0, 1.5, 0)), Vector3.new(size, 3, size))
+	m.Parent = parent
+end
+
+-- A steam vent: a grille in a metal box that hisses, then blasts up (and along `look`).
+local function steamVent(parent: Instance, cf: CFrame)
+	local m = Instance.new("Model")
+	m.Name = "SteamVent"
+	part(m, { Name = "VentBox", Size = Vector3.new(4.4, 0.8, 4.4), CFrame = cf * CFrame.new(0, 0.4, 0), Color = Color3.fromRGB(150, 150, 156), Material = Enum.Material.DiamondPlate })
+	local grille = part(m, {
+		Name = "Grate",
+		Size = Vector3.new(3.4, 0.1, 3.4),
+		CFrame = cf * CFrame.new(0, 0.85, 0),
+		Color = Color3.fromRGB(70, 66, 62),
+		Material = Enum.Material.DiamondPlate,
+		CanCollide = false,
+	})
+	local steam = Instance.new("ParticleEmitter")
+	steam.Name = "Steam"
+	steam.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	steam.Color = ColorSequence.new(Color3.fromRGB(235, 235, 240))
+	steam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1) })
+	steam.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.5), NumberSequenceKeypoint.new(1, 5) })
+	steam.Lifetime = NumberRange.new(0.6, 1.1)
+	steam.Speed = NumberRange.new(4, 8)
+	steam.SpreadAngle = Vector2.new(12, 12)
+	steam.EmissionDirection = Enum.NormalId.Top
+	steam.Enabled = false
+	steam.Parent = grille
+	hazardZone(m, "Vent", cf * CFrame.new(0, 3.4, 0), Vector3.new(4.4, 5.2, 4.4))
+	m.Parent = parent
+end
+
+-- A fuse box on a wall (facing `out`): sparks, and a jolt for whoever touches it.
+local function fuseBox(parent: Instance, pos: Vector3, out: Vector3)
+	local m = Instance.new("Model")
+	m.Name = "FuseBox"
+	local face = CFrame.lookAt(pos, pos + out)
+	local box = part(m, { Name = "Box", Size = Vector3.new(3, 4, 0.8), CFrame = face, Color = Color3.fromRGB(120, 124, 120), Material = Enum.Material.Metal })
+	part(m, { Name = "Bolt", Size = Vector3.new(0.9, 1.4, 0.1), CFrame = face * CFrame.new(0, 0.6, -0.45), Color = Color3.fromRGB(255, 220, 40), Material = Enum.Material.Neon, CanCollide = false })
+	part(m, { Name = "Cable", Size = Vector3.new(0.3, 6, 0.3), CFrame = face * CFrame.new(0.9, 4.9, 0.1), Color = Color3.fromRGB(30, 30, 30), Material = Enum.Material.SmoothPlastic })
+	local sparks = Instance.new("ParticleEmitter")
+	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	sparks.Color = ColorSequence.new(Color3.fromRGB(255, 250, 200), Color3.fromRGB(120, 200, 255))
+	sparks.LightEmission = 1
+	sparks.LightInfluence = 0
+	sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4), NumberSequenceKeypoint.new(1, 0) })
+	sparks.Lifetime = NumberRange.new(0.2, 0.5)
+	sparks.Rate = 18
+	sparks.Speed = NumberRange.new(6, 14)
+	sparks.SpreadAngle = Vector2.new(70, 70)
+	sparks.Acceleration = Vector3.new(0, -40, 0)
+	sparks.EmissionDirection = Enum.NormalId.Front
+	sparks.Parent = box
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(150, 210, 255)
+	light.Range = 10
+	light.Brightness = 1.5
+	light.Parent = box
+	hazardZone(m, "Shock", face * CFrame.new(0, -0.5, -1.4), Vector3.new(4, 6, 3))
+	m.Parent = parent
+end
+
+-- A fireplace set into a wall (facing `out`): a stone surround, a hearth and a fire.
+local function fireplace(parent: Instance, pos: Vector3, out: Vector3)
+	local m = Instance.new("Model")
+	m.Name = "Fireplace"
+	local face = CFrame.lookAt(pos, pos + out)
+	local stone = Color3.fromRGB(110, 104, 98)
+	for _, x in { -4.8, 4.8 } do
+		part(m, { Name = "Jamb", Size = Vector3.new(1.6, 8, 2), CFrame = face * CFrame.new(x, 4, -1), Color = stone, Material = Enum.Material.Cobblestone })
+	end
+	part(m, { Name = "Mantel", Size = Vector3.new(12, 1.4, 2.6), CFrame = face * CFrame.new(0, 8.6, -1.2), Color = Color3.fromRGB(70, 46, 32), Material = Enum.Material.Wood })
+	part(m, { Name = "Back", Size = Vector3.new(8, 8, 0.6), CFrame = face * CFrame.new(0, 4, 0.2), Color = Color3.fromRGB(30, 26, 24), Material = Enum.Material.Slate })
+	local hearth = part(m, {
+		Name = "Hearth",
+		Size = Vector3.new(8, 0.3, 3.6),
+		CFrame = face * CFrame.new(0, 0.15, -1.6),
+		Color = Color3.fromRGB(255, 96, 30),
+		Material = Enum.Material.Neon,
+		CanCollide = false,
+	})
+	flames(hearth, 6)
+	hazardZone(m, "Fire", face * CFrame.new(0, 2.5, -1.8), Vector3.new(7.6, 5, 3.6))
+	m.Parent = parent
+end
+
+-- Courtyard (map key "Pit"): a castle courtyard. Sandstone tiles inside a spiked wooden
+-- railing, grey stone walls with arches and torches, grass tufts and rocks, a fire pit and two
+-- spike traps. Default map.
 local function wallTorch(parent: Instance, pos: Vector3, facing: Vector3)
 	local cf = CFrame.lookAt(pos, pos + facing)
 	part(parent, { Name = "Bracket", Size = Vector3.new(0.5, 0.5, 1.6), CFrame = cf * CFrame.new(0, 0, -0.8), Color = Color3.fromRGB(45, 40, 38), Material = Enum.Material.Metal })
@@ -532,6 +741,11 @@ local function buildPit(): MapInfo
 			PropService.Spot("Pit", "Chair", CFrame.lookAt(pos + o, pos))
 		end
 	end
+	-- hazards: a fire pit in the middle of the ring, spike traps either side of it
+	firePit(model, center, 3.4)
+	for _, x in { -14, 14 } do
+		spikeTrap(model, center + Vector3.new(x, 0, 0), 6)
+	end
 	model.Parent = root
 	return { name = "Pit", display = "The Courtyard", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
 end
@@ -548,17 +762,33 @@ local function buildRooftop(): MapInfo
 	local bPos = c + Vector3.new(0, roofY / 2, -18)
 	part(model, { Name = "Building", Size = Vector3.new(56, roofY, 40), CFrame = CFrame.new(bPos), Color = Color3.fromRGB(150, 95, 75), Material = Enum.Material.Brick })
 	part(model, { Name = "Roof", Size = Vector3.new(56, 0.6, 40), CFrame = CFrame.new(c + Vector3.new(0, roofY + 0.3, -18)), Color = concrete, Material = Enum.Material.Concrete })
-	-- railings along the roof edge with gaps so people can be knocked off
+	-- the roof edge: railings only at the corners, and between them nothing but a knee-high
+	-- yellow lip. Thrown over it you fall to the street, and a fall that far kills
+	-- (Config.LethalFall).
 	local railColor = Color3.fromRGB(40, 40, 44)
 	local function rail(cf: CFrame, len: number)
 		part(model, { Name = "Rail", Size = Vector3.new(len, 0.4, 0.4), CFrame = cf + Vector3.new(0, 3, 0), Color = railColor, Material = Enum.Material.Metal })
 		part(model, { Name = "RailBase", Size = Vector3.new(len, 1, 0.5), CFrame = cf + Vector3.new(0, 0.5, 0), Color = railColor, Material = Enum.Material.Metal })
 	end
+	local function lip(cf: CFrame, len: number)
+		part(model, { Name = "Ledge", Size = Vector3.new(len, 0.5, 0.6), CFrame = cf + Vector3.new(0, 0.25, 0), Color = Color3.fromRGB(230, 190, 40), Material = Enum.Material.SmoothPlastic })
+	end
 	local top = roofY + 0.6
-	rail(CFrame.new(c + Vector3.new(-14, top, 2)), 24)
-	rail(CFrame.new(c + Vector3.new(18, top, 2)), 16)
-	rail(CFrame.new(c + Vector3.new(0, top, -38)), 56)
-	rail(CFrame.new(c + Vector3.new(-28, top, -18)) * CFrame.Angles(0, math.rad(90), 0), 40)
+	local side = CFrame.Angles(0, math.rad(90), 0)
+	-- front (z = 2): corners railed, 36 studs open in the middle
+	rail(CFrame.new(c + Vector3.new(-22, top, 1.75)), 8)
+	rail(CFrame.new(c + Vector3.new(22, top, 1.75)), 8)
+	lip(CFrame.new(c + Vector3.new(0, top, 1.7)), 36)
+	-- back (z = -38)
+	rail(CFrame.new(c + Vector3.new(-17, top, -37.75)), 18)
+	rail(CFrame.new(c + Vector3.new(17, top, -37.75)), 18)
+	lip(CFrame.new(c + Vector3.new(0, top, -37.7)), 16)
+	-- west (x = -28)
+	rail(CFrame.new(c + Vector3.new(-27.75, top, -32)) * side, 12)
+	rail(CFrame.new(c + Vector3.new(-27.75, top, -4)) * side, 12)
+	lip(CFrame.new(c + Vector3.new(-27.7, top, -18)) * side, 16)
+	-- east (x = 28): open from the stair landing to the front corner
+	lip(CFrame.new(c + Vector3.new(27.7, top, -15)) * side, 34)
 	-- ramp stairs up the east side: ground at z = +10, roof landing at z = -36
 	local rampLen = 46
 	local rampAngle = math.atan(roofY / rampLen)
@@ -590,6 +820,8 @@ local function buildRooftop(): MapInfo
 		light.Parent = lamp
 	end
 	sign(model, CFrame.new(c + Vector3.new(0, 14, 2.4)), "ROOFTOP", Color3.fromRGB(120, 220, 255))
+	-- a steam vent near the open front edge: it blasts whoever stands on it up and that way
+	steamVent(model, CFrame.lookAt(c + Vector3.new(-6, top, -9), c + Vector3.new(-6, top, 2)))
 	city(model, c, Random.new(23), 55)
 
 	-- breakable props: crates by the AC unit, barrels by the water tank, a table and chairs on the
@@ -665,6 +897,9 @@ local function buildBar(): MapInfo
 		light.Parent = lamp
 	end
 	sign(model, CFrame.new(c + Vector3.new(0, 13, -D / 2 + 0.8)), "THE KNUCKLE BAR", Color3.fromRGB(255, 120, 120))
+	-- hazards: a fireplace in the west wall, a sparking fuse box on the east wall
+	fireplace(model, c + Vector3.new(-W / 2 + 0.6, 0, 10), Vector3.new(1, 0, 0))
+	fuseBox(model, c + Vector3.new(W / 2 - 0.9, 4, -4), Vector3.new(-1, 0, 0))
 	model.Parent = root
 
 	-- tables with a chair either side, chairs along the counter, crates and barrels in the corners

@@ -56,13 +56,9 @@ local UPPER_LEG_H, LOWER_LEG_H = 1.4, 1.4
 -- The shoulders turn about a point half an arm's thickness below the top of the arm, on its
 -- centre line (as R6): an arm raised out to the side or forward then meets the chest flush, its
 -- top level with the shoulders, instead of standing off it. The hips turn about the top of the
--- leg (as R15), which keeps the legs out of each other.
-local SHOULDER_PIVOT = ARM / 2
+-- leg (as R15), which keeps the legs out of each other. (Body.Dims works these out.)
 local HEAD = Vector3.new(1.2, 1.2, 1.2)
 local ROOT = Vector3.new(2, 2, 1)
--- the pelvis centre above the soles with straight legs, and the HumanoidRootPart's offset from it
-local PELVIS_HEIGHT = UPPER_LEG_H + LOWER_LEG_H + LOWER_TORSO_H / 2
-local ROOT_TO_PELVIS = PELVIS_HEIGHT - Body.RootHeight
 
 Body.FistLength = 0.6 -- the striking end of a forearm (the fist) or a shin (the foot)
 Body.FistInset = 0.3 -- the fist's centre, this far up from the end of the forearm
@@ -80,6 +76,77 @@ local SIZES: { [string]: Vector3 } = {
 	LeftLowerLeg = Vector3.new(LEG, LOWER_LEG_H, DEPTH),
 }
 Body.Sizes = SIZES
+
+-- Per-fighter proportions (a build's Height and Weight stats, shared/Builds): `height` stretches
+-- every length of the torso, arms and legs; `width` thickens them side to side and front to back.
+-- The head keeps its size. Balance, the poser and the hit checks measure the body they're given
+-- (Rig.Measure), so a taller or wider fighter needs nothing else.
+export type Dims = {
+	height: number,
+	width: number,
+	torsoW: number,
+	depth: number,
+	arm: number,
+	leg: number,
+	upperTorso: number,
+	lowerTorso: number,
+	upperArm: number,
+	lowerArm: number,
+	upperLeg: number,
+	lowerLeg: number,
+	shoulderPivot: number,
+	rootHeight: number, -- HumanoidRootPart centre above the soles (legs straight)
+	rootToPelvis: number,
+	hipHeight: number,
+	sizes: { [string]: Vector3 },
+}
+
+Body.MinScale, Body.MaxScale = 0.7, 1.35
+
+function Body.Dims(height: number?, width: number?): Dims
+	local h = math.clamp(height or 1, Body.MinScale, Body.MaxScale)
+	local w = math.clamp(width or 1, Body.MinScale, Body.MaxScale)
+	local torsoW, depth, arm, leg = TORSO_W * w, DEPTH * w, ARM * w, LEG * w
+	local ut, lt = UPPER_TORSO_H * h, LOWER_TORSO_H * h
+	local ua, la = UPPER_ARM_H * h, LOWER_ARM_H * h
+	local ul, ll = UPPER_LEG_H * h, LOWER_LEG_H * h
+	local rootHeight = Body.RootHeight * h
+	local sizes: { [string]: Vector3 } = {}
+	for name, base in SIZES do
+		sizes[name] = Vector3.new(base.X * w, base.Y * h, base.Z * w)
+	end
+	return {
+		height = h,
+		width = w,
+		torsoW = torsoW,
+		depth = depth,
+		arm = arm,
+		leg = leg,
+		upperTorso = ut,
+		lowerTorso = lt,
+		upperArm = ua,
+		lowerArm = la,
+		upperLeg = ul,
+		lowerLeg = ll,
+		shoulderPivot = math.min(arm / 2, ua * 0.4),
+		rootHeight = rootHeight,
+		rootToPelvis = ul + ll + lt / 2 - rootHeight,
+		hipHeight = Body.HipHeight * h,
+		sizes = sizes,
+	}
+end
+
+-- A built body's proportions (1, 1 for anything else).
+function Body.ScaleOf(model: Model): (number, number)
+	local h, w = model:GetAttribute("KD_Height"), model:GetAttribute("KD_Width")
+	return if type(h) == "number" then h else 1, if type(w) == "number" then w else 1
+end
+
+-- How high a body's HumanoidRootPart stands above the ground (legs straight).
+function Body.RootHeightOf(model: Model): number
+	local h = Body.ScaleOf(model)
+	return Body.RootHeight * h
+end
 
 -- What strikes for each kind of attack (move `hand` / `striker`). Forearms and shins strike with
 -- their ends (Body.Tip).
@@ -324,6 +391,8 @@ export type Options = {
 	face: string?, -- decal texture for the default head
 	clothing: Clothing?,
 	accessories: { Accessory }?,
+	height: number?, -- proportions (Body.Dims): 1 is the standard body
+	width: number?,
 }
 
 -- Plain outfit colours: skin (head and arms), a top (chest) and trousers (hips and legs).
@@ -349,22 +418,24 @@ local HEAD_ATTACHMENTS: { [string]: CFrame } = {
 }
 
 -- Accessory attachment points on the body (same names as R15, so avatar accessories fit).
-local BODY_ATTACHMENTS: { { any } } = {
-	{ "UpperTorso", "NeckAttachment", Vector3.new(0, UPPER_TORSO_H / 2, 0) },
-	{ "UpperTorso", "BodyFrontAttachment", Vector3.new(0, 0, -DEPTH / 2) },
-	{ "UpperTorso", "BodyBackAttachment", Vector3.new(0, 0, DEPTH / 2) },
-	{ "UpperTorso", "LeftCollarAttachment", Vector3.new(-TORSO_W / 2, UPPER_TORSO_H / 2, 0) },
-	{ "UpperTorso", "RightCollarAttachment", Vector3.new(TORSO_W / 2, UPPER_TORSO_H / 2, 0) },
-	{ "LowerTorso", "WaistCenterAttachment", Vector3.new(0, -LOWER_TORSO_H / 2 + 0.2, 0) },
-	{ "LowerTorso", "WaistFrontAttachment", Vector3.new(0, -LOWER_TORSO_H / 2 + 0.2, -DEPTH / 2) },
-	{ "LowerTorso", "WaistBackAttachment", Vector3.new(0, -LOWER_TORSO_H / 2 + 0.2, DEPTH / 2) },
-	{ "LeftUpperArm", "LeftShoulderAttachment", Vector3.new(0, UPPER_ARM_H / 2, 0) },
-	{ "RightUpperArm", "RightShoulderAttachment", Vector3.new(0, UPPER_ARM_H / 2, 0) },
-	{ "LeftLowerArm", "LeftGripAttachment", Vector3.new(0, -LOWER_ARM_H / 2, 0) },
-	{ "RightLowerArm", "RightGripAttachment", Vector3.new(0, -LOWER_ARM_H / 2, 0) },
-	{ "LeftLowerLeg", "LeftFootAttachment", Vector3.new(0, -LOWER_LEG_H / 2, 0) },
-	{ "RightLowerLeg", "RightFootAttachment", Vector3.new(0, -LOWER_LEG_H / 2, 0) },
-}
+local function bodyAttachments(d: Dims): { { any } }
+	return {
+		{ "UpperTorso", "NeckAttachment", Vector3.new(0, d.upperTorso / 2, 0) },
+		{ "UpperTorso", "BodyFrontAttachment", Vector3.new(0, 0, -d.depth / 2) },
+		{ "UpperTorso", "BodyBackAttachment", Vector3.new(0, 0, d.depth / 2) },
+		{ "UpperTorso", "LeftCollarAttachment", Vector3.new(-d.torsoW / 2, d.upperTorso / 2, 0) },
+		{ "UpperTorso", "RightCollarAttachment", Vector3.new(d.torsoW / 2, d.upperTorso / 2, 0) },
+		{ "LowerTorso", "WaistCenterAttachment", Vector3.new(0, -d.lowerTorso / 2 + 0.2, 0) },
+		{ "LowerTorso", "WaistFrontAttachment", Vector3.new(0, -d.lowerTorso / 2 + 0.2, -d.depth / 2) },
+		{ "LowerTorso", "WaistBackAttachment", Vector3.new(0, -d.lowerTorso / 2 + 0.2, d.depth / 2) },
+		{ "LeftUpperArm", "LeftShoulderAttachment", Vector3.new(0, d.upperArm / 2, 0) },
+		{ "RightUpperArm", "RightShoulderAttachment", Vector3.new(0, d.upperArm / 2, 0) },
+		{ "LeftLowerArm", "LeftGripAttachment", Vector3.new(0, -d.lowerArm / 2, 0) },
+		{ "RightLowerArm", "RightGripAttachment", Vector3.new(0, -d.lowerArm / 2, 0) },
+		{ "LeftLowerLeg", "LeftFootAttachment", Vector3.new(0, -d.lowerLeg / 2, 0) },
+		{ "RightLowerLeg", "RightFootAttachment", Vector3.new(0, -d.lowerLeg / 2, 0) },
+	}
+end
 
 local function part(model: Model, name: string, size: Vector3, color: Color3): BasePart
 	local template = skinTemplates and skinTemplates[name]
@@ -464,13 +535,17 @@ function Body.Build(o: Options): Model
 	local model = Instance.new("Model")
 	model.Name = o.name
 	local c = o.colors
+	local d = Body.Dims(o.height, o.width)
+	model:SetAttribute("KD_Height", d.height)
+	model:SetAttribute("KD_Width", d.width)
+	local sizes = d.sizes
 
-	local root = part(model, "HumanoidRootPart", ROOT, c.upperTorso)
+	local root = part(model, "HumanoidRootPart", Vector3.new(ROOT.X * d.width, ROOT.Y * d.height, ROOT.Z * d.width), c.upperTorso)
 	root.Transparency = 1
 	model.PrimaryPart = root
 
-	local lower = part(model, "LowerTorso", SIZES.LowerTorso, c.lowerTorso)
-	local upper = part(model, "UpperTorso", SIZES.UpperTorso, c.upperTorso)
+	local lower = part(model, "LowerTorso", sizes.LowerTorso, c.lowerTorso)
+	local upper = part(model, "UpperTorso", sizes.UpperTorso, c.upperTorso)
 
 	local head: BasePart
 	if o.head then
@@ -490,19 +565,19 @@ function Body.Build(o: Options): Model
 		local armColor = if side == "Right" then c.rightArm else c.leftArm
 		local legColor = if side == "Right" then c.rightLeg else c.leftLeg
 		-- arms hang beside the chest, tops flush with the shoulders
-		local ua = part(model, `{side}UpperArm`, SIZES[`{side}UpperArm`], armColor)
-		local la = part(model, `{side}LowerArm`, SIZES[`{side}LowerArm`], armColor)
-		motor(`{side}Shoulder`, upper, ua, v((TORSO_W + ARM) / 2 * sx, UPPER_TORSO_H / 2 - SHOULDER_PIVOT, 0), v(0, UPPER_ARM_H / 2 - SHOULDER_PIVOT, 0))
-		motor(`{side}Elbow`, ua, la, v(0, -UPPER_ARM_H / 2, 0), v(0, LOWER_ARM_H / 2, 0))
+		local ua = part(model, `{side}UpperArm`, sizes[`{side}UpperArm`], armColor)
+		local la = part(model, `{side}LowerArm`, sizes[`{side}LowerArm`], armColor)
+		motor(`{side}Shoulder`, upper, ua, v((d.torsoW + d.arm) / 2 * sx, d.upperTorso / 2 - d.shoulderPivot, 0), v(0, d.upperArm / 2 - d.shoulderPivot, 0))
+		motor(`{side}Elbow`, ua, la, v(0, -d.upperArm / 2, 0), v(0, d.lowerArm / 2, 0))
 		-- legs under the hips, side by side
-		local ul = part(model, `{side}UpperLeg`, SIZES[`{side}UpperLeg`], legColor)
-		local ll = part(model, `{side}LowerLeg`, SIZES[`{side}LowerLeg`], legColor)
-		motor(`{side}Hip`, lower, ul, v(TORSO_W / 4 * sx, -LOWER_TORSO_H / 2, 0), v(0, UPPER_LEG_H / 2, 0))
-		motor(`{side}Knee`, ul, ll, v(0, -UPPER_LEG_H / 2, 0), v(0, LOWER_LEG_H / 2, 0))
+		local ul = part(model, `{side}UpperLeg`, sizes[`{side}UpperLeg`], legColor)
+		local ll = part(model, `{side}LowerLeg`, sizes[`{side}LowerLeg`], legColor)
+		motor(`{side}Hip`, lower, ul, v(d.torsoW / 4 * sx, -d.lowerTorso / 2, 0), v(0, d.upperLeg / 2, 0))
+		motor(`{side}Knee`, ul, ll, v(0, -d.upperLeg / 2, 0), v(0, d.lowerLeg / 2, 0))
 	end
-	motor("Root", root, lower, v(0, ROOT_TO_PELVIS, 0), CFrame.identity)
-	motor("Waist", lower, upper, v(0, LOWER_TORSO_H / 2, 0), v(0, -UPPER_TORSO_H / 2, 0))
-	motor("Neck", upper, head, v(0, UPPER_TORSO_H / 2, 0), neckC1)
+	motor("Root", root, lower, v(0, d.rootToPelvis, 0), CFrame.identity)
+	motor("Waist", lower, upper, v(0, d.lowerTorso / 2, 0), v(0, -d.upperTorso / 2, 0))
+	motor("Neck", upper, head, v(0, d.upperTorso / 2, 0), neckC1)
 
 	for name in SIZES do
 		local p = model:FindFirstChild(name)
@@ -511,7 +586,7 @@ function Body.Build(o: Options): Model
 		end
 	end
 
-	for _, a in BODY_ATTACHMENTS do
+	for _, a in bodyAttachments(d) do
 		local p = model:FindFirstChild(a[1])
 		if p then
 			local att = Instance.new("Attachment")
@@ -523,12 +598,12 @@ function Body.Build(o: Options): Model
 
 	-- place every part at its rest position (Motor6Ds would do this once simulated, but
 	-- viewport copies and PivotTo need sensible CFrames straight away)
-	root.CFrame = CFrame.new(0, Body.RootHeight, 0)
+	root.CFrame = CFrame.new(0, d.rootHeight, 0)
 	local placed: { [BasePart]: boolean } = { [root] = true }
 	local motors = {}
-	for _, d in model:GetDescendants() do
-		if d:IsA("Motor6D") then
-			table.insert(motors, d)
+	for _, inst in model:GetDescendants() do
+		if inst:IsA("Motor6D") then
+			table.insert(motors, inst)
 		end
 	end
 	local progress = true
@@ -554,7 +629,7 @@ function Body.Build(o: Options): Model
 
 	local humanoid = Instance.new("Humanoid")
 	humanoid.RigType = Enum.HumanoidRigType.R15
-	humanoid.HipHeight = Body.HipHeight
+	humanoid.HipHeight = d.hipHeight
 	humanoid.AutomaticScalingEnabled = false
 	humanoid.RequiresNeck = false
 	humanoid.BreakJointsOnDeath = false
@@ -936,9 +1011,10 @@ end
 
 -- Builds a fighter from a HumanoidDescription: Roblox builds the avatar, and its head (with face,
 -- hats and hair), accessories, body colours and classic clothing go onto our block body.
--- `colors` overrides the description's body colours (bots). Returns nil if Roblox can't build
+-- `colors` overrides the description's body colours (bots); `height` and `width` are the body's
+-- proportions (Body.Dims). Returns nil if Roblox can't build
 -- the avatar right now; callers fall back to Body.Build.
-function Body.FromDescription(desc: HumanoidDescription, name: string, colors: Colors?): Model?
+function Body.FromDescription(desc: HumanoidDescription, name: string, colors: Colors?, height: number?, width: number?): Model?
 	Body.Classic(desc)
 	local ok, result = pcall(function()
 		return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
@@ -992,6 +1068,8 @@ function Body.FromDescription(desc: HumanoidDescription, name: string, colors: C
 		head = head,
 		clothing = clothing,
 		accessories = accessories,
+		height = height,
+		width = width,
 	})
 	avatar:Destroy()
 	return model

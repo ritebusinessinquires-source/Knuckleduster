@@ -1,14 +1,19 @@
 --!strict
 -- Tiny UI toolkit: one theme and a declarative constructor so every screen looks consistent.
+-- Buttons click and tick on hover (Sfx) and swell a touch under the mouse.
+
+local TweenService = game:GetService("TweenService")
+
+local Sfx = require(script.Parent.Sfx)
 
 local UI = {}
 
 UI.Theme = {
-	Bg = Color3.fromRGB(22, 18, 17),
-	Panel = Color3.fromRGB(36, 30, 27),
-	Panel2 = Color3.fromRGB(52, 43, 38),
-	Accent = Color3.fromRGB(255, 138, 61),
-	Accent2 = Color3.fromRGB(255, 196, 92),
+	Bg = Color3.fromRGB(24, 17, 13),
+	Panel = Color3.fromRGB(40, 29, 22),
+	Panel2 = Color3.fromRGB(58, 42, 31),
+	Accent = Color3.fromRGB(232, 184, 82), -- gold (buttons that matter, the chosen tab)
+	Accent2 = Color3.fromRGB(255, 214, 120),
 	Text = Color3.fromRGB(245, 236, 226),
 	Sub = Color3.fromRGB(180, 165, 150),
 	Good = Color3.fromRGB(110, 210, 120),
@@ -17,6 +22,13 @@ UI.Theme = {
 	Title = Enum.Font.GothamBlack,
 	Body = Enum.Font.GothamMedium,
 	Bold = Enum.Font.GothamBold,
+	-- the gold-framed wood look of the HUD's corners and the menu
+	Gold = Color3.fromRGB(226, 182, 88),
+	GoldLight = Color3.fromRGB(255, 226, 140),
+	GoldDark = Color3.fromRGB(150, 104, 36),
+	Wood = Color3.fromRGB(46, 32, 24),
+	WoodLight = Color3.fromRGB(70, 50, 37),
+	Fancy = Enum.Font.Fantasy,
 }
 
 local T = UI.Theme
@@ -59,6 +71,42 @@ function UI.stroke(color: Color3?, thickness: number?, transparency: number?): U
 	})
 end
 
+-- A dark wooden plank with a gold frame (shaded top to bottom).
+function UI.goldFrame(g: GuiObject, thickness: number?, wood: Color3?)
+	g.BackgroundColor3 = wood or T.Wood
+	g.BackgroundTransparency = 0.05
+	for _, c in g:GetChildren() do
+		if c:IsA("UIStroke") then
+			c:Destroy()
+		end
+	end
+	local stroke = UI.stroke(T.Gold, thickness or 2)
+	UI.new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, T.GoldLight),
+			ColorSequenceKeypoint.new(0.5, T.Gold),
+			ColorSequenceKeypoint.new(1, T.GoldDark),
+		}),
+		Rotation = 90,
+		Parent = stroke,
+	})
+	stroke.Parent = g
+end
+
+-- Gold lettering: a light-to-dark gradient down the text.
+function UI.goldText(l: GuiObject)
+	(l :: any).TextColor3 = Color3.new(1, 1, 1)
+	UI.new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, T.GoldLight),
+			ColorSequenceKeypoint.new(0.55, T.Gold),
+			ColorSequenceKeypoint.new(1, T.GoldDark),
+		}),
+		Rotation = 90,
+		Parent = l,
+	})
+end
+
 function UI.pad(px: number): UIPadding
 	local u = UDim.new(0, px)
 	return UI.new("UIPadding", { PaddingTop = u, PaddingBottom = u, PaddingLeft = u, PaddingRight = u })
@@ -85,7 +133,7 @@ function UI.panel(props: Props): Frame
 		end
 	end
 	UI.corner(10).Parent = f
-	UI.stroke(T.Panel2, 1).Parent = f
+	UI.stroke(Color3.fromRGB(150, 104, 36), 1, 0.45).Parent = f
 	if props.Parent then
 		f.Parent = props.Parent
 	end
@@ -115,6 +163,44 @@ function UI.label(text: string, props: Props?): TextLabel
 	return l
 end
 
+-- Hover and press feedback for any button: it swells a little under the mouse, dips as it's
+-- pressed, ticks on hover and plays `click` (default "Click"; false for silence) when used.
+local QUICK = TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+function UI.feel(b: GuiButton, click: (string | false)?)
+	if b:GetAttribute("KD_Feel") then
+		return
+	end
+	b:SetAttribute("KD_Feel", true)
+	local scale = b:FindFirstChildOfClass("UIScale") or UI.new("UIScale", { Parent = b })
+	local over = false
+	local function to(v: number)
+		TweenService:Create(scale, QUICK, { Scale = v }):Play()
+	end
+	b.MouseEnter:Connect(function()
+		over = true
+		if b.Active then
+			to(1.04)
+			Sfx.Play("Hover", { volume = 0.35 })
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		over = false
+		to(1)
+	end)
+	b.MouseButton1Down:Connect(function()
+		to(0.95)
+	end)
+	b.MouseButton1Up:Connect(function()
+		to(if over then 1.04 else 1)
+	end)
+	if click ~= false then
+		local name = click or "Click"
+		b.Activated:Connect(function()
+			Sfx.Play(name)
+		end)
+	end
+end
+
 function UI.button(text: string, props: Props?, onClick: (() -> ())?): TextButton
 	local b = UI.new("TextButton", {
 		AutoButtonColor = true,
@@ -127,9 +213,12 @@ function UI.button(text: string, props: Props?, onClick: (() -> ())?): TextButto
 		BorderSizePixel = 0,
 	})
 	UI.corner(8).Parent = b
+	local click: (string | false)? = nil
 	if props then
 		for k, v in props do
-			if k ~= "Parent" then
+			if k == "Sound" then
+				click = v
+			elseif k ~= "Parent" then
 				(b :: any)[k] = v
 			end
 		end
@@ -137,6 +226,7 @@ function UI.button(text: string, props: Props?, onClick: (() -> ())?): TextButto
 			b.Parent = props.Parent
 		end
 	end
+	UI.feel(b, click)
 	if onClick then
 		b.Activated:Connect(onClick)
 	end

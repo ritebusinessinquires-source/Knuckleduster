@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 44 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 45 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -253,13 +253,21 @@ Config.KnockbackSwing = 0.95
 
 -- Slams (server/SlamService): a body flung into a wall or a solid item hurts --------
 -- Only a body that's been launched counts (down, held, or hit in the last second): walking,
--- running or dodging into a wall never hurts. The speed is how fast it was going into the
--- surface; floors don't count (falls have their own damage).
+-- running or dodging into a wall never hurts (unless it's going SlamAnySpeed: flung by anything).
+-- The speed is how fast it was going into the surface.
 Config.SlamMinSpeed = 30 -- studs/s into a wall before a slam hurts (a throw goes 55)
 Config.SlamDamage = 6 -- damage at SlamMinSpeed...
 Config.SlamDamagePerSpeed = 0.8 -- ...plus this much per stud/s faster...
 Config.MaxSlamDamage = 45 -- ...up to this
 Config.SlamCooldown = 0.5 -- s between one body's slams
+Config.SlamAnySpeed = 55 -- studs/s into a wall that hurts any body, launched or not
+-- A launched body slammed down onto the floor (dropped from a jump while held, a ragdoll coming
+-- down from a throw or a launch): damage by how fast it came down. Tipping over where you stand
+-- comes down at about 25 studs/s and doesn't hurt.
+Config.FloorSlamMinSpeed = 32
+Config.FloorSlamDamage = 6 -- damage at FloorSlamMinSpeed...
+Config.FloorSlamDamagePerSpeed = 0.7 -- ...plus this much per stud/s faster...
+Config.MaxFloorSlamDamage = 40 -- ...up to this
 
 -- Breakable props (server/PropService): crates, barrels, chairs and tables on every map. Fists,
 -- feet and bodies slammed into them break them; they come back after PropRespawn seconds, and all
@@ -271,10 +279,21 @@ Config.PropBodyScale = 1.5 -- a whole body slammed into a prop hits it this much
 Config.PropSlamScale = 0.5 -- a body slammed into a prop takes this share of a wall slam's damage (the prop gives)
 Config.PropRespawn = 30 -- s before a broken prop comes back
 
--- Fall damage (there are no ring-outs) -------------------------------------
+-- Fall damage (from a height, on the feet or not; a launched body slamming down is a floor slam)
 Config.FallSafeHeight = 12
 Config.FallDamagePerStud = 2.2
 Config.MaxFallDamage = 70
+Config.LethalFall = 19 -- studs: a fall this far kills outright (thrown off the Rooftop onto the street)
+
+-- Map hazards (server/HazardService): fire burns `damage` every `every` s while you're in it; the
+-- fuse box shocks and throws you off (`push` studs/s); floor spikes and the steam vent sit `idle`
+-- s, warn for `warn` s, then are live for `up` s, launching whoever is on them.
+Config.Hazards = {
+	Fire = { damage = 6, every = 0.5 },
+	Shock = { damage = 15, every = 1.2, push = 45 },
+	Spikes = { damage = 16, every = 10, idle = 3.5, warn = 0.9, up = 0.7, launch = 48 },
+	Vent = { damage = 3, every = 10, idle = 5, warn = 1.3, up = 0.8, launch = 46, throw = 22 },
+}
 
 -- Stamina costs -------------------------------------------------------------
 Config.MoveStaminaBase = 6
@@ -311,11 +330,11 @@ Config.CrouchTime = 0.18 -- s to sink into a crouch or come back up
 Config.GrabStamina = 15 -- to take hold (the second hand joins for free)
 Config.GrabCooldown = 3 -- s before grabbing again after a throw, or after someone broke free
 Config.GrabRegrab = 0.4 -- s before grabbing again after simply letting go
-Config.GrabBreakPresses = 7 -- mashes to break free (x class grip strength, x1.5 against both hands, +1 per Iron Grip point)
+Config.GrabBreakPresses = 7 -- mashes to break free (x grip strength, x1.5 against both hands, +1 per Iron Grip point)
 Config.GripDrain = 2 -- stamina per second per holding hand (running out doesn't let go)
 Config.GripReachTime = 1.5 -- s a grab press keeps the hand reaching for something to hold
 Config.GripCatch = 1.2 -- studs from a reaching fist to a body part that count as touching it
-Config.GripReach = 1 -- studs a hold may lie past the class's grab range from the chest (network slack)
+Config.GripReach = 1 -- studs a hold may lie past the grab range from the chest (network slack)
 Config.GripHoldForce = 400 -- studs/s² x the held body's mass: the most one hand's joint pulls hold and fist together (strong, but jammed bodies give instead of flying apart)
 Config.GripHoldSpeed = 20 -- studs/s: the fastest the joint closes a gap between fist and hold (no snap)
 Config.GripJoinDelay = 0.3 -- s after the held body is handed over before the joint forms (its ownership has to arrive first)
@@ -334,6 +353,8 @@ Config.GripKnockOff = 10 -- damage a hit on a holding arm needs to knock that ha
 Config.GripCarryReach = 0.6 -- both hands draw the hold in to this fraction of arm's reach in front of the chest
 Config.GripHeldWeight = 0.15 -- a held body that's down limp weighs this share of its weight (easy to lift and swing about)
 Config.GripLimpLift = 0.5 -- a limp body held in one hand: that hand can lift up to this many times its weight (raise the limb it holds)
+Config.GripMaxSpeed = 85 -- studs/s no part of a gripping pair goes past (a jammed pair can't fling itself)
+Config.GripMaxSpin = 30 -- rad/s, the same for spin
 Config.GripLiftOff = 0.6 -- held and lifted this many studs past standing height (feet off the floor): you lose your footing and go limp
 Config.GripLetGoDown = 0.5 -- knocked down while held you can't get up; you can this long after they let go
 Config.GrabShove = 0.5 -- attacking with one hand holding shoves (this share of a two-handed throw)
@@ -389,17 +410,34 @@ Config.XPPerKnockdown = 10
 Config.XPPerMinute = 6
 Config.FarmLimit = 4 -- downs of the same fighter per map cycle that still pay (cash, XP, points)
 
--- Points and Move spins (shared/Points.luau) ----------------------------------------
+-- Points, killstreaks and Move spins (shared/Points.luau) ---------------------------------
 -- Points for downing someone, kept per life: knocked out (down or out cold) / killed, plus a
--- headshot bonus when the finishing hit was to the head. Every PointsPerSpin points in one life
--- is a Move spin (three knockouts = one spin). Bots count; training dummies and the gym don't.
+-- headshot bonus when the finishing hit was to the head. Points are a score; Move spins come from
+-- killstreaks: putting StreakFirst fighters out (out cold or dead) in one life is a spin, then one
+-- more every StreakEvery kills after (3, 5, 7...). Every level up is a spin as well. Bots count;
+-- training dummies and the gym don't.
 Config.Points = { KnockOut = 20, Kill = 30, Headshot = 50 }
-Config.PointsPerSpin = 60
+Config.StreakFirst = 3
+Config.StreakEvery = 2
+Config.SpinsPerLevel = 1
 Config.StartingSpins = 3 -- every player gets these once, to start their move collection
 -- relative odds of each rarity on a spin (only rarities with moves you don't own yet can come up)
 Config.RarityWeights = { Common = 55, Rare = 30, Epic = 12, Legendary = 3 }
 Config.SpinDupeCash = 100 -- a spin once you own every move pays this much Cash instead
 Config.HotbarSlots = 4 -- R T C X: equipped moves
+
+-- Codes (Menu > Codes): each can be redeemed once per player. Keys are upper case (what's typed
+-- is trimmed and upper-cased); expires is an os.time() after which it stops working (nil = never).
+Config.Codes = {
+	KNUCKLES = { spins = 2, cash = 100 },
+	FIRSTPUNCH = { spins = 1 },
+	SOUNDCHECK = { cash = 250 },
+} :: { [string]: { spins: number?, cash: number?, expires: number? } }
+
+-- The tutorial (client/Tutorial): Move spins it makes sure you have to spin your starter moves,
+-- and the Cash for finishing it (both once).
+Config.TutorialSpins = 2
+Config.TutorialCash = 150
 
 -- Builds (shared/Builds.luau): rolled trade-off stats. What one point of each does:
 Config.BuildRollPrice = 150 -- Cash per roll (the first roll is free)
@@ -414,6 +452,8 @@ Config.BuildEffects = {
 	Reach = 0.35, -- ...(and the server's reach check allows this many studs more)
 	Health = 0.08, -- Toughness: +8% health...
 	Daze = 0.05, -- ...and 5% less consciousness lost per hit
+	Height = 0.05, -- Height: the body stands 5% taller per point (longer arms and legs)
+	Width = 0.06, -- Weight also makes the body 6% wider and thicker per point
 }
 
 -- Monetization: the ids of the passes / products on the Creator Dashboard (0 = not made yet: the
@@ -425,11 +465,14 @@ Config.GamePasses = {
 Config.GamePassPrices = {
 	VIP = 149,
 }
+Config.GamePassIcons = {
+	VIP = 124792390616707,
+}
 -- Developer products that sell Move spins.
 Config.SpinProducts = {
-	{ id = 3744944315, spins = 1, name = "1 Move spin", robux = 25 },
-	{ id = 3744944337, spins = 5, name = "5 Move spins", robux = 99 },
-	{ id = 3744944360, spins = 12, name = "12 Move spins", robux = 199 },
+	{ id = 3744944315, spins = 1, name = "1 Move spin", robux = 25, icon = 127428380810044 },
+	{ id = 3744944337, spins = 5, name = "5 Move spins", robux = 99, icon = 97075877025627 },
+	{ id = 3744944360, spins = 12, name = "12 Move spins", robux = 199, icon = 136857190825373 },
 }
 
 -- Levels: xp needed to go from level n to n+1

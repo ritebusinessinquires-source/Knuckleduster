@@ -68,7 +68,9 @@ export type Fighter = {
 	fx: Builds.Effects, -- what the fighter's rolled build does (shared/Builds)
 	loadout: { string }?, -- bots: the pool moves on their Slot1..4
 	lifePoints: number, -- points this life (shared/Points; RoundService awards them)
-	lifeSpins: number, -- Move spins those points won this life
+	lifeSpins: number, -- Move spins its killstreak won this life
+	streak: number, -- fighters it put out (out cold or dead) this life (shared/Points)
+	streakCounted: boolean, -- this life's end already counted toward someone's streak
 	lastHitPart: string?, -- the part the latest hit landed on (a headshot finishes on the head)
 	out: string?, -- "KO" (knocked out) or "Dead": no getting up, a respawn instead
 	outStart: number,
@@ -94,13 +96,18 @@ export type Fighter = {
 	grab: Grab?, -- whom we hold, and with which hands
 	grabHands: number, -- hands that hold (published as the GrabHands attribute)
 	grabbedBy: any?,
+	releasedAt: number, -- when it last let go of someone it held...
+	releasedTarget: any?, -- ...and whom
 	grabCooldownUntil: number,
 	breakPresses: number,
 	jumpCooldownUntil: number,
 	jumpAirUntil: number, -- a jump's expected landing plus its grace (moves started before then are jump kicks)
+	jumpAt: number, -- when it last left the floor of its own accord (a jump or a leaping move)
+	jumpFromY: number, -- where its HumanoidRootPart was then: a fall from its own jump counts from there
 	allowFastUntil: number,
 	inTraining: boolean,
 	peakY: number,
+	fallHurtAt: number, -- when fall damage last landed (a floor slam the same moment doesn't count twice)
 	lastPos: Vector3,
 	lastPosTime: number,
 	strikes: { number },
@@ -285,6 +292,8 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		loadout = nil,
 		lifePoints = 0,
 		lifeSpins = 0,
+		streak = 0,
+		streakCounted = false,
 		lastHitPart = nil,
 		out = nil,
 		outStart = 0,
@@ -314,9 +323,14 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		breakPresses = 0,
 		jumpCooldownUntil = 0,
 		jumpAirUntil = 0,
+		releasedAt = -math.huge,
+		releasedTarget = nil,
+		jumpAt = -math.huge,
+		jumpFromY = 0,
 		allowFastUntil = t + 2,
 		inTraining = false,
 		peakY = root.Position.Y,
+		fallHurtAt = -math.huge,
 		lastPos = root.Position,
 		lastPosTime = t,
 		strikes = {},
@@ -542,6 +556,10 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 		local air = 2 * move.hop / math.max(1, Workspace.Gravity)
 		f.allowFastUntil = math.max(f.allowFastUntil, t + stats.duration + air + 0.5)
 		f.jumpAirUntil = math.max(f.jumpAirUntil, t + stats.duration + air + Config.JumpLandGrace)
+		if t >= f.jumpAirUntil - stats.duration - air - Config.JumpLandGrace - 0.05 then
+			f.jumpAt = t
+			f.jumpFromY = f.root.Position.Y
+		end
 	end
 	if t < f.jumpAirUntil then
 		-- a jump kick (or punch): it throws the body forward and may come down mid-move, so it
@@ -687,7 +705,7 @@ local function goOut(f: Fighter, kind: string)
 		setAttr(f, "RespawnAt", Workspace:GetServerTimeNow() + Config.RespawnTime)
 		-- the life is over: tell the player what it earned (points start again at the respawn)
 		if f.player and not f.inTraining then
-			LifeOverRemote:FireClient(f.player, { points = f.lifePoints, spins = f.lifeSpins })
+			LifeOverRemote:FireClient(f.player, { points = f.lifePoints, spins = f.lifeSpins, streak = f.streak })
 		end
 	end
 	if f.out ~= "Dead" then
@@ -731,6 +749,8 @@ local function respawn(f: Fighter)
 			CombatService.Reset(f) -- (nothing else did it: come to where it lies)
 			f.lifePoints = 0 -- (a new life all the same)
 			f.lifeSpins = 0
+			f.streak = 0
+			f.streakCounted = false
 		end
 	end)
 end
@@ -874,8 +894,9 @@ end
 
 -- Damage from the world (a slam into a wall or a prop): credited to whoever is holding the
 -- fighter (they swung them into it), else to whoever last hit them if that was within
--- Config.FallCredit seconds ("<their move> + <what>"). `effect`: the clients' effect at `pos`.
-function CombatService.WorldDamage(victim: Fighter, damage: number, what: string, pos: Vector3, partName: string?, effect: string?)
+-- Config.FallCredit seconds ("<their move> + <what>"). `effect`: the clients' effect at `pos`;
+-- `push`: a shove that goes with it (a hazard throwing the body).
+function CombatService.WorldDamage(victim: Fighter, damage: number, what: string, pos: Vector3, partName: string?, effect: string?, push: Vector3?)
 	if damage <= 0 or victim.respawning or not victim.model.Parent then
 		return
 	end
@@ -894,8 +915,21 @@ function CombatService.WorldDamage(victim: Fighter, damage: number, what: string
 			info = { name = `{base} + {string.lower(what)}`, code = last.info.code, presetId = last.info.presetId, author = last.info.author }
 		end
 	end
-	CombatService.ApplyDamage(victim, damage, credit, info, nil, partName)
+	CombatService.ApplyDamage(victim, damage, credit, info, push, partName)
 	EffectRemote:FireAllClients(effect or "Slam", pos, damage, nil)
+end
+
+-- What a hit sounds like on the clients (the Effect remote's last value): "Head", "Arm" (it
+-- landed on a guard), "Kick", or nil for a body blow.
+local function hitSound(partName: string, kick: boolean?): string?
+	if kick then
+		return "Kick"
+	elseif partName == "Head" then
+		return "Head"
+	elseif string.find(partName, "Arm", 1, true) then
+		return "Arm"
+	end
+	return nil
 end
 
 -- Shared by validated player claims and trusted server bots.
@@ -975,7 +1009,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		local up = Vector3.new(0, Config.KnockdownLift, 0)
 		knockback(victim, push * Config.KnockdownFling + up, 1, part.Name)
 	end
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name, move.hand == "Kick"))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -995,7 +1029,7 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1043,7 +1077,7 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 	local info: MoveInfo = { name = Impact.Name(striker.Name, t < attacker.jumpAirUntil), author = 0 }
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1306,6 +1340,31 @@ function CombatService.TryGrab(f: Fighter, target: Fighter, hand: string): (bool
 	if not best then
 		return false, "parts"
 	end
+	-- a fist already inside the part (it sank in on the way) takes hold on the skin, on the side
+	-- facing us: a hold inside a body keeps the arm buried in it, and the two bodies fight (the
+	-- pair slides about or flies apart)
+	do
+		local bp = best :: BasePart
+		local half = bp.Size / 2
+		local q = bestPoint
+		if math.abs(q.X) < half.X and math.abs(q.Y) < half.Y and math.abs(q.Z) < half.Z then
+			local toward = bp.CFrame:VectorToObjectSpace(chest.Position - bp.Position)
+			-- the face the line toward our chest leaves the box through
+			local best_, axis = math.huge, "Z"
+			for _, ax in { "X", "Y", "Z" } do
+				local d = math.abs((toward :: any)[ax])
+				if d > 1e-4 then
+					local k = (half :: any)[ax] / d
+					if k < best_ then
+						best_, axis = k, ax
+					end
+				end
+			end
+			local sign = if (toward :: any)[axis] >= 0 then 1 else -1
+			local skin = (half :: any)[axis] * sign
+			bestPoint = Vector3.new(if axis == "X" then skin else q.X, if axis == "Y" then skin else q.Y, if axis == "Z" then skin else q.Z)
+		end
+	end
 	-- within an arm's reach of the chest (with slack: this copy of the bodies is a moment behind)
 	if ((best :: BasePart).CFrame * bestPoint - chest.Position).Magnitude > styleOf(f).stats.grabRange + Config.GripReach then
 		return false, "range"
@@ -1398,6 +1457,8 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 	end
 	f.grab = nil
 	f.grabHands = 0
+	f.releasedAt = now()
+	f.releasedTarget = target
 	f.grabCooldownUntil = math.max(f.grabCooldownUntil, now() + Config.GrabRegrab)
 	for _, h in g.hands do
 		if h.apart then
@@ -1428,7 +1489,7 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 		local push = (Vector3.new(look.X, 0, look.Z).Unit * Config.ThrowSpeed + Vector3.new(0, 30, 0)) * power
 		local damage = Config.ThrowDamage * styleOf(f).stats.grabStrength * power
 		local info: MoveInfo = {
-			name = if hands < 2 then "Shove" elseif f.styleId == "Grappler" then "Hip Throw" else "Throw",
+			name = if hands < 2 then "Shove" else "Throw",
 			presetId = nil,
 			code = nil,
 			author = 0,
@@ -1436,7 +1497,7 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 		task.delay(0.1, function()
 			if target.model.Parent then
 				CombatService.ApplyDamage(target, damage, f, info, push)
-				EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f))
+				EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f), "Throw")
 			end
 		end)
 	end
@@ -1469,6 +1530,8 @@ function CombatService.Jump(f: Fighter): boolean
 	f.jumpCooldownUntil = t + Config.JumpCooldown * 0.8 -- (a little slack for network jitter)
 	local air = 2 * math.max(0, Config.JumpVelocity) / math.max(1, workspace.Gravity)
 	f.jumpAirUntil = t + air + Config.JumpLandGrace
+	f.jumpAt = t
+	f.jumpFromY = f.root.Position.Y
 	f.allowFastUntil = math.max(f.allowFastUntil, t + air + 0.5)
 	syncAttributes(f)
 	return true
@@ -1565,10 +1628,23 @@ end
 
 -- Fallen over (seen here or reported by the fighter's own client): a knockdown, credited to
 -- whoever hit it last; a big hit that put it on the floor knocks it out.
+-- Who gets the credit for a fall: the last fighter to hit it, lately - never one it is holding
+-- (a body in your hands can't throw you: you jumped or tripped with it).
+local function fallCredit(f: Fighter, t: number, window: number): { fighter: Fighter, info: MoveInfo, time: number }?
+	local last = f.lastAttacker
+	if not (last and t - last.time < window and last.fighter.model.Parent) then
+		return nil
+	end
+	local held = f.grab and f.grab.target
+	if last.fighter == held or (t - f.releasedAt < 2 and last.fighter == f.releasedTarget) then
+		return nil
+	end
+	return last
+end
+
 local function fallOver(f: Fighter, t: number)
 	f.fallTime = 0
-	local last = f.lastAttacker
-	local credit = if last and t - last.time < Config.FallCredit and last.fighter.model.Parent then last else nil
+	local credit = fallCredit(f, t, Config.FallCredit)
 	local info: MoveInfo = if credit
 		then { name = credit.info.name, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author }
 		else { name = "Fell over", author = 0 }
@@ -1711,10 +1787,18 @@ local function upkeep(dt: number)
 		local vy = f.root.AssemblyLinearVelocity.Y
 		if vy > -6 then
 			local drop = f.peakY - pos.Y
+			-- coming down from its own jump (nobody hit it since): the fall counts from where it
+			-- jumped, not from how high it went. A jump on flat ground never hurts, however a body
+			-- in its hands tugged it about on the way up; jumping off a roof still does.
+			if f.jumpAt > f.lastHit and t - f.jumpAt < 4 then
+				drop = math.min(drop, f.jumpFromY - pos.Y)
+			end
 			if drop > Config.FallSafeHeight then
 				local damage = math.min(Config.MaxFallDamage, (drop - Config.FallSafeHeight) * Config.FallDamagePerStud)
-				local last = f.lastAttacker
-				local credit = if last and t - last.time < 6 then last else nil
+				if drop >= Config.LethalFall then
+					damage = f.health + 100 -- (off a roof onto the street: nobody gets up from that)
+				end
+				local credit = fallCredit(f, t, 6)
 				CombatService.ApplyDamage(
 					f,
 					damage,
@@ -1723,6 +1807,7 @@ local function upkeep(dt: number)
 					nil
 				)
 				EffectRemote:FireAllClients("Fall", pos, damage, nil)
+				f.fallHurtAt = t
 			end
 			f.peakY = pos.Y
 		elseif pos.Y > f.peakY then

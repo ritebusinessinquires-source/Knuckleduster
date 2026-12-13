@@ -70,19 +70,31 @@ end
 
 local WOOD = Color3.fromRGB(120, 80, 50)
 
--- A 3-stud wooden crate: planks with darker corner posts and bands.
+-- A 3-stud wooden crate: planks with darker corner posts and bands. No two faces lie in one
+-- plane (that flickers: z-fighting): the bands stand 0.1 out from the planks and stop short of the
+-- crate's top and bottom, the posts stand 0.2 out and reach past both (they're its feet).
+PropService.Crate = { size = 3, band = 0.1, post = 0.2, lip = 0.08 }
 local function crate(at: CFrame): Model
 	local m = Instance.new("Model")
-	local s = 3
+	local k = PropService.Crate
+	local s, band, out, lip = k.size, k.band, k.post, k.lip
+	local postW, bandH = 0.45, 0.3
 	local light, dark = Color3.fromRGB(176, 132, 82), Color3.fromRGB(110, 76, 46)
-	local body = part(m, { Name = "Body", Size = Vector3.new(s, s, s), CFrame = at * CFrame.new(0, s / 2, 0), Color = light, Material = Enum.Material.WoodPlanks })
+	local body = part(m, { Name = "Body", Size = Vector3.new(s, s, s), CFrame = at * CFrame.new(0, s / 2 + lip, 0), Color = light, Material = Enum.Material.WoodPlanks })
+	local c = s / 2 + out - postW / 2
 	for _, x in { -1, 1 } do
 		for _, z in { -1, 1 } do
-			part(m, { Name = "Post", Size = Vector3.new(0.35, s + 0.02, 0.35), CFrame = body.CFrame * CFrame.new(x * (s / 2 - 0.15), 0, z * (s / 2 - 0.15)), Color = dark, Material = Enum.Material.Wood })
+			part(m, { Name = "Post", Size = Vector3.new(postW, s + lip * 2, postW), CFrame = body.CFrame * CFrame.new(x * c, 0, z * c), Color = dark, Material = Enum.Material.Wood })
 		end
 	end
 	for _, y in { -1, 1 } do
-		part(m, { Name = "Band", Size = Vector3.new(s + 0.04, 0.3, s + 0.04), CFrame = body.CFrame * CFrame.new(0, y * (s / 2 - 0.15), 0), Color = dark, Material = Enum.Material.Wood })
+		part(m, {
+			Name = "Band",
+			Size = Vector3.new(s + band * 2, bandH, s + band * 2),
+			CFrame = body.CFrame * CFrame.new(0, y * (s / 2 - lip - bandH / 2), 0),
+			Color = dark,
+			Material = Enum.Material.Wood,
+		})
 	end
 	m.PrimaryPart = body
 	return m
@@ -98,7 +110,7 @@ local function barrel(at: CFrame): Model
 		part(m, {
 			Name = "Hoop",
 			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(0.25, d + 0.08, d + 0.08),
+			Size = Vector3.new(0.25, d + 0.14, d + 0.14),
 			CFrame = up * CFrame.new(x * h * 0.3, 0, 0),
 			Color = Color3.fromRGB(60, 58, 56),
 			Material = Enum.Material.Metal,

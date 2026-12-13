@@ -1,15 +1,19 @@
 --!strict
 -- Over-the-shoulder fight camera. Mouse (locked to centre), right stick and touch-drag rotate
 -- it, and the fighter turns toward where it looks at a limited rate (FighterController). While
--- a fist is held the mouse moves the fist instead (MouseSink), so the camera stays put. Z
--- toggles lock-on: the camera is pulled toward the nearest opponent in view.
+-- a fist is held the mouse moves the fist instead (MouseSink), so the camera stays put.
+-- Lock-on pulls the camera (and so the body) toward an opponent, marked with a dot at the middle
+-- of their body: hold both mouse buttons to lock onto whoever you face until you let go, or
+-- press L to toggle it.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 
 local CameraController = {}
@@ -38,62 +42,127 @@ local LOCK_RANGE = 35
 local LOCK_KEEP_RANGE = 45
 local LOCK_PULL = 240 -- degrees/s at most
 local lockTarget: Model? = nil
-local lockHighlight: Highlight? = nil
+local lockMarker: BillboardGui? = nil
+local held = false -- the lock lasts while both mouse buttons are held (else it's L's toggle)
 
 local function rootOf(m: Model?): BasePart?
 	local r = m and m:FindFirstChild("HumanoidRootPart")
 	return if r and r:IsA("BasePart") then r else nil
 end
 
-local function setLock(target: Model?)
-	if lockHighlight then
-		lockHighlight:Destroy()
-		lockHighlight = nil
+-- the lock-on marker: a small dot drawn over the middle of the target's body, seen through walls
+local function marker(target: Model): BillboardGui?
+	local part = target:FindFirstChild("UpperTorso") or rootOf(target)
+	if not (part and part:IsA("BasePart")) then
+		return nil
 	end
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "KD_LockOn"
+	bb.AlwaysOnTop = true
+	bb.LightInfluence = 0
+	bb.Size = UDim2.fromOffset(16, 16)
+	bb.Adornee = part
+	bb.ResetOnSpawn = false
+	local dot = Instance.new("Frame")
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Position = UDim2.fromScale(0.5, 0.5)
+	dot.Size = UDim2.fromScale(2.2, 2.2) -- (pops in from bigger)
+	dot.BackgroundColor3 = Color3.fromRGB(255, 70, 60)
+	dot.BorderSizePixel = 0
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.5, 0)
+	corner.Parent = dot
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(255, 255, 255)
+	stroke.Thickness = 2
+	stroke.Parent = dot
+	dot.Parent = bb
+	bb.Parent = player:FindFirstChildOfClass("PlayerGui")
+	TweenService:Create(dot, TweenInfo.new(0.15, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(12, 12) }):Play()
+	return bb
+end
+
+local function setLock(target: Model?)
+	if lockMarker then
+		lockMarker:Destroy()
+		lockMarker = nil
+	end
+	local was = lockTarget
 	lockTarget = target
 	if target then
-		local h = Instance.new("Highlight")
-		h.Name = "KD_LockOn"
-		h.FillTransparency = 1
-		h.OutlineColor = Color3.fromRGB(255, 200, 60)
-		h.DepthMode = Enum.HighlightDepthMode.Occluded
-		h.Adornee = target
-		h.Parent = target
-		lockHighlight = h
+		lockMarker = marker(target)
+		if target ~= was then
+			Sfx.Play("LockOn", { volume = 0.7 })
+		end
+	elseif was then
+		Sfx.Play("LockOff", { volume = 0.6 })
 	end
 end
 
--- Toggles lock-on; returns whether it is now on.
-function CameraController.ToggleLock(): boolean
-	if lockTarget then
-		setLock(nil)
-		return false
-	end
+-- The opponent most nearly straight ahead along `look` (within reach), if any.
+local function pick(look: Vector3): Model?
 	local me = player.Character
 	local myRoot = rootOf(me)
 	if not myRoot then
-		return false
+		return nil
 	end
-	local look = Workspace.CurrentCamera.CFrame.LookVector
-	local flatLook = Vector3.new(look.X, 0, look.Z).Unit
-	local best, bestScore = nil, -1
+	local flatLook = Vector3.new(look.X, 0, look.Z)
+	if flatLook.Magnitude < 1e-3 then
+		return nil
+	end
+	flatLook = flatLook.Unit
+	local best, bestScore = nil, -math.huge
 	for _, m in CollectionService:GetTagged("KD_Fighter") do
-		if m:IsA("Model") and m ~= me then
+		if m:IsA("Model") and m ~= me and m:GetAttribute("Out") == nil then
 			local r = rootOf(m)
 			if r then
 				local off = r.Position - myRoot.Position
 				local flat = Vector3.new(off.X, 0, off.Z)
-				if flat.Magnitude < LOCK_RANGE and flat.Magnitude > 0.5 then
+				local dist = flat.Magnitude
+				if dist < LOCK_RANGE and dist > 0.5 then
 					local dot = flatLook:Dot(flat.Unit)
-					if dot > 0.5 and dot > bestScore then
-						best, bestScore = m, dot
+					-- straight ahead counts most; nearer breaks ties
+					local score = dot - dist / LOCK_RANGE * 0.25
+					if dot > 0.5 and score > bestScore then
+						best, bestScore = m, score
 					end
 				end
 			end
 		end
 	end
+	return best
+end
+
+-- Toggles lock-on (L); returns whether it is now on.
+function CameraController.ToggleLock(): boolean
+	if lockTarget then
+		held = false
+		setLock(nil)
+		return false
+	end
+	local best = pick(Workspace.CurrentCamera.CFrame.LookVector)
 	setLock(best)
 	return best ~= nil
+end
+
+-- Both mouse buttons held (true) / one let go (false): lock onto the fighter you're facing for
+-- as long as both are down. A lock L already made stays.
+function CameraController.HoldLock(on: boolean)
+	if on then
+		if lockTarget then
+			return
+		end
+		local myRoot = rootOf(player.Character)
+		local look = if myRoot then myRoot.CFrame.LookVector else Workspace.CurrentCamera.CFrame.LookVector
+		local best = pick(look) or pick(Workspace.CurrentCamera.CFrame.LookVector)
+		if best then
+			held = true
+			setLock(best)
+		end
+	elseif held then
+		held = false
+		setLock(nil)
+	end
 end
 
 function CameraController.LockTarget(): Model?

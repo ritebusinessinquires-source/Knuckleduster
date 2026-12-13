@@ -22,6 +22,7 @@ local RoundService = require(script.Parent.RoundService)
 local AdminService = require(script.Parent.AdminService)
 local PropService = require(script.Parent.PropService)
 local SlamService = require(script.Parent.SlamService)
+local HazardService = require(script.Parent.HazardService)
 
 MapBuilder.Build()
 if Config.SkinnedBodies then
@@ -32,6 +33,7 @@ MoveService.Start()
 CombatService.Start()
 PropService.Start() -- broken props come back
 SlamService.Start() -- bodies slammed into walls and props
+HazardService.Start() -- fire, shocks, spike traps and the steam vent (MapBuilder tagged them)
 ShopService.Start()
 RoundService.Start() -- sets the spawn provider before anyone spawns
 CharacterService.Start()

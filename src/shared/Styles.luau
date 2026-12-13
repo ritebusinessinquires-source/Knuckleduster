@@ -1,7 +1,9 @@
 --!strict
--- The four launch styles. Every preset move is plain Move data, checked by the validator (see
--- tests/). Each class's signature moves are also in the spin pool (shared/MovePool), which
--- builds its own moves with the helpers in Styles.Make.
+-- Fighting styles: the stance, stats and basic moves a fighter uses. There are no classes to pick
+-- any more: every fighter uses Styles.Default (Brawler) and its basics (jab, straight, front kick,
+-- stomp). The other three styles stay as move libraries: their signature moves are in the spin
+-- pool (shared/MovePool), which builds its own moves with the helpers in Styles.Make. Every
+-- preset move is plain Move data, checked by the validator (see tests/).
 
 local Types = require(script.Parent.Types)
 local Config = require(script.Parent.Config)
@@ -499,8 +501,8 @@ for _, s in { brawler, boxer, kicker, grappler } do
 	Styles.ById[s.id] = s
 end
 
-Styles.Default = "Brawler"
--- Every binding a class fills. Slot1..Slot4 are the E / R / T / C hotbar.
+Styles.Default = "Brawler" -- everyone's style
+-- Every binding a style fills. Slot1..Slot4 are the E / R / T / C hotbar.
 Styles.Bindings = { "Basic1", "Basic2", "Kick", "Stomp", "Slot1", "Slot2", "Slot3", "Slot4" }
 Styles.SlotKeys = { "R", "T", "C", "X" } -- (Q and E are the grab keys)
 Styles.LegRest = { RightHip = LEG_REST[1], RightKnee = LEG_REST[2], LeftHip = mirror(LEG_REST[1]), LeftKnee = LEG_REST[2] }
@@ -521,7 +523,7 @@ Styles.Make = {
 	legRest = LEG_REST,
 }
 
--- Any class move by id ("Boxer.Jab"). (MovePool.Find also knows the pool's own moves.)
+-- Any style move by id ("Boxer.Jab"). (MovePool.Find also knows the pool's own moves.)
 function Styles.FindMove(id: string): Move?
 	local styleId = string.match(id, "^(%w+)%.")
 	local s = styleId and Styles.ById[styleId]
