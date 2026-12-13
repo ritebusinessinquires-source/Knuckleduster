@@ -85,6 +85,7 @@ local gripState: Grip.State = Grip.NewState()
 local puppet: Model? = nil
 local puppetBody: Puppet.Puppet? = nil
 local puppetState: Grip.State = Grip.NewState()
+local puppetJoinAt = 0 -- (the joint to our fists waits until the body has had time to become ours)
 local simmedSelf = true -- (we simulated our own body last frame: held, a holder's machine does)
 local nextCatch: { [string]: number } = {} -- (a reaching hand asks the server at most every 0.25 s)
 local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: the grab is over)
@@ -872,6 +873,15 @@ local function sims(m: Model): boolean
 	return by == player.UserId
 end
 
+-- For the body we hold: both bodies are ours, so they can be joined (not until the handed-over
+-- body has had time to arrive: a joint to a body another machine still simulates yanks us).
+local function puppetSims(m: Model): boolean
+	if m == char then
+		return os.clock() >= puppetJoinAt and sims(m)
+	end
+	return sims(m)
+end
+
 -- The body we hold, once the server has handed it to us: drive it for its player (standing and
 -- fighting, or a ragdoll in our hands), and join it to our fists, with the assist aimed where
 -- our holding hands are going (last frame's targets, the mouse's included).
@@ -883,6 +893,7 @@ local function stepPuppet(c: Model, r: BasePart, dt: number)
 		puppetState = Grip.NewState()
 		puppet = mine
 		puppetBody = nil
+		puppetJoinAt = os.clock() + math.max(0, Config.GripJoinDelay)
 	end
 	if not mine then
 		return
@@ -906,7 +917,7 @@ local function stepPuppet(c: Model, r: BasePart, dt: number)
 			end
 		end
 	end
-	Grip.Step(mine, puppetState, sims, aims)
+	Grip.Step(mine, puppetState, puppetSims, aims)
 end
 
 local function step(dt: number)

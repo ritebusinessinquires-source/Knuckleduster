@@ -12,7 +12,13 @@
 -- network ownership to the holder's client (HeldSim = that player's UserId) or keeps it here when
 -- a bot holds. That machine drives the held body for its player from what the server publishes
 -- (shared/Puppet.luau: its moves, its held fists, knocked down or not), and joins the held point
--- to the fist with a BallSocketConstraint: it moves with the hand, no gap, no lag.
+-- to the fist: a two-attachment AlignPosition (KD_GripJoint) that pulls the hold into the fist and
+-- the fist back onto the hold, hard (Config.GripHoldForce) but never without limit, and closing a
+-- gap no faster than Config.GripHoldSpeed. It moves with the hand, no gap, no lag; and when the
+-- two bodies are jammed into each other it gives a little instead of throwing them apart (a rigid
+-- joint does). The holding arm doesn't collide with the held body at all (the server's
+-- KD_GripApart), and the joint only forms once the held body has had time to arrive on this
+-- machine (Config.GripJoinDelay: a joint to a body another machine still simulates yanks).
 --
 -- The joint carries only what the held body won't do by itself. An AlignPosition at the hold
 -- moves the held body toward where the holder's hand is going, capped: one hand drags you across
@@ -41,9 +47,9 @@ Grip.HeldByName = "KD_HeldBy"
 Grip.HoldName = "KD_GripHold"
 Grip.SimName = "HeldSim" -- on a body simulated away from its own machine: the holder's UserId (0: the server has a player's body)
 
--- one holding hand, on the held body's simulator: the hold's attachment (with the AlignPosition
--- under it), and the joint to the fist once the fist is simulated here too
-type Hold = { att: Attachment, align: AlignPosition, fist: Attachment?, joint: BallSocketConstraint? }
+-- one holding hand, on the held body's simulator: the hold's attachment (with the assist under
+-- it), and the joint to the fist once the fist is simulated here too
+type Hold = { att: Attachment, align: AlignPosition, fist: Attachment?, joint: AlignPosition? }
 
 export type State = {
 	holds: { [string]: Hold }, -- held: one per holding hand, at the held point
@@ -194,7 +200,7 @@ end
 local function dropHold(state: State, hand: string)
 	local hold = state.holds[hand]
 	if hold then
-		hold.att:Destroy() -- (the AlignPosition and the joint are under it)
+		hold.att:Destroy() -- (the assist and the joint are under it)
 		if hold.fist then
 			hold.fist:Destroy()
 		end
@@ -222,7 +228,7 @@ local function newHold(part: BasePart): Hold
 	align.ForceLimitMode = Enum.ForceLimitMode.PerAxis
 	align.ForceRelativeTo = Enum.ActuatorRelativeTo.World
 	align.MaxAxesForce = Vector3.zero
-	align.MaxVelocity = 400
+	align.MaxVelocity = 30 -- (it carries; it never yanks)
 	align.Responsiveness = math.clamp(Config.GripResponsiveness, 5, 200)
 	align.Position = att.WorldPosition
 	align.Parent = att
@@ -240,9 +246,10 @@ local function quietForeign(model: Model, state: State)
 		if part:IsA("BasePart") then
 			for _, att in part:GetChildren() do
 				if att.Name == "KD_GripPoint" and not mine[att] then
-					local align = att:FindFirstChild(Grip.HoldName)
-					if align and align:IsA("AlignPosition") and align.Enabled then
-						align.Enabled = false
+					for _, c in att:GetChildren() do
+						if c:IsA("AlignPosition") and c.Enabled then
+							c.Enabled = false -- (its assist and its joint)
+						end
 					end
 				end
 			end
@@ -250,25 +257,26 @@ local function quietForeign(model: Model, state: State)
 	end
 end
 
--- Joins the hold to the fist: an attachment on the forearm where the hold is now (within the
--- fist), and a ball socket between the two. The hand closes round the part where it is, so
--- nothing jumps.
-local function attach(hold: Hold, fist: BasePart)
-	local center = fist.CFrame * Body.FistOffset(fist)
-	local at = hold.att.WorldPosition
-	local off = at - center.Position
-	if off.Magnitude > 0.6 then
-		at = center.Position + off.Unit * 0.6
-	end
+-- Joins the hold to the fist: an attachment at the fist's centre, and the joint between the two.
+-- It closes whatever gap there is at Config.GripHoldSpeed at most (no snap), then holds them
+-- together.
+local function attach(hold: Hold, fist: BasePart, mass: number)
 	local fa = Instance.new("Attachment")
 	fa.Name = "KD_GripFist"
-	fa.WorldPosition = at
+	fa.CFrame = Body.FistOffset(fist)
 	fa.Parent = fist
-	local joint = Instance.new("BallSocketConstraint")
+	local joint = Instance.new("AlignPosition")
 	joint.Name = "KD_GripJoint"
-	joint.Attachment0 = fa
-	joint.Attachment1 = hold.att
-	joint.LimitsEnabled = false
+	joint.Mode = Enum.PositionAlignmentMode.TwoAttachment
+	joint.Attachment0 = hold.att
+	joint.Attachment1 = fa
+	joint.ReactionForceEnabled = true -- (the fist feels what it holds: equal and opposite)
+	joint.ApplyAtCenterOfMass = false
+	joint.RigidityEnabled = false
+	joint.ForceLimitMode = Enum.ForceLimitMode.Magnitude
+	joint.MaxForce = math.max(0, Config.GripHoldForce) * mass
+	joint.MaxVelocity = math.max(1, Config.GripHoldSpeed)
+	joint.Responsiveness = 200
 	joint.Parent = hold.att
 	hold.fist = fa
 	hold.joint = joint
@@ -316,7 +324,7 @@ function Grip.Step(model: Model, state: State, sims: Sims, aims: { [string]: Vec
 		end
 		local h = hold :: Hold
 		if together and not h.joint then
-			attach(h, fist)
+			attach(h, fist, mass)
 		elseif not together and h.joint then
 			-- (the fist went back to another machine: a joint across machines tears)
 			h.joint:Destroy()
@@ -328,6 +336,11 @@ function Grip.Step(model: Model, state: State, sims: Sims, aims: { [string]: Vec
 		end
 		h.align.Responsiveness = math.clamp(Config.GripResponsiveness, 5, 200)
 		h.align.MaxAxesForce = Grip.Limits(mass, hands, limp)
+		local joint = h.joint
+		if joint then
+			joint.MaxForce = math.max(0, Config.GripHoldForce) * mass
+			joint.MaxVelocity = math.max(1, Config.GripHoldSpeed)
+		end
 		local goal = targets and targets[hand]
 		if together and goal then
 			h.align.Position = goal -- (where the hand is going: the held body goes there itself)

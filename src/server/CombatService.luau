@@ -45,8 +45,8 @@ export type MoveInfo = { name: string, code: string?, presetId: string?, author:
 
 -- One hand's hold: which of the held body's parts, where on it (in its space), and where the
 -- holder's fist stays (in the holder's root space).
--- (`apart`: the fist and the part it holds don't collide: the hand closes round it)
-type GripHand = { part: BasePart, point: Vector3, anchor: Vector3, slip: number, apart: NoCollisionConstraint? }
+-- (`apart`: a folder of NoCollisionConstraints: the holding arm and the held body don't collide)
+type GripHand = { part: BasePart, point: Vector3, anchor: Vector3, slip: number, apart: Instance? }
 type Grab = {
 	target: any, -- Fighter
 	hands: { [string]: GripHand },
@@ -1261,11 +1261,24 @@ function CombatService.TryGrab(f: Fighter, target: Fighter, hand: string): (bool
 		end
 	end
 	local grab = g :: Grab
-	-- the hand closes round what it holds: fist and part don't push each other apart
-	local apart = Instance.new("NoCollisionConstraint")
+	-- the hand closes round what it holds, and the holding arm doesn't collide with the held body
+	-- at all: jammed against it, the joint would be fighting the collision (that throws bodies
+	-- apart)
+	local apart: Instance = Instance.new("Folder")
 	apart.Name = "KD_GripApart"
-	apart.Part0 = arm
-	apart.Part1 = best :: BasePart
+	local armParts: { Instance? } = { arm, f.model:FindFirstChild(hand .. "UpperArm") }
+	for _, armPart in armParts do
+		if armPart and armPart:IsA("BasePart") then
+			for _, part in target.model:GetChildren() do
+				if part:IsA("BasePart") then
+					local nc = Instance.new("NoCollisionConstraint")
+					nc.Part0 = armPart
+					nc.Part1 = part
+					nc.Parent = apart
+				end
+			end
+		end
+	end
 	apart.Parent = arm
 	setGripHand(grab, hand, { part = best :: BasePart, point = bestPoint, anchor = f.root.CFrame:PointToObjectSpace(anchorWorld), slip = 0, apart = apart })
 	f.grabHands = gripCount(grab)

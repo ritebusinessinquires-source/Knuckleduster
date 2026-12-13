@@ -54,6 +54,13 @@ do
 	assert(Config.GripArmTone < 1 and Config.GripArmDamage < 1, "a held arm is weaker")
 	assert(Config.GripLimpLift < 1, "one hand can't lift a whole limp body")
 	assert(Grip.Pull == nil, "the hold is a joint now: no spring pull")
+	-- the joint: strong enough to carry a body and beat its legs, but capped (jammed bodies give
+	-- instead of exploding apart), closing gaps slowly enough not to fling, and waiting for the
+	-- handover
+	assert(Config.GripHoldForce > 108 * 2 and Config.GripHoldForce > Config.Balance.DriveAccel * Config.GripHeldDrive, "the joint carries a body and out-pulls its legs")
+	assert(Config.GripHoldForce < 5000, "the joint is capped")
+	assert(Config.GripHoldSpeed > 0 and Config.GripHoldSpeed <= 40, "the joint never snaps a gap shut")
+	assert(Config.GripJoinDelay >= 0.1 and Config.GripJoinDelay <= 1, "the joint waits for the handover, briefly")
 	for _, gone in { "GripStiffness", "GripSlack", "GripDamping", "GripReaction" } do
 		assert((Config :: any)[gone] == nil, `{gone} is gone (the joint carries the pull)`)
 	end
