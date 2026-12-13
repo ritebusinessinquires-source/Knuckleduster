@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 33 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 34 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -71,7 +71,7 @@ Config.Balance = {
 	MinStepTime = 0.16,
 	MaxStep = 2.2, -- studs from the planted foot
 	StepLift = 0.8, -- studs the foot lifts (plus a little with speed)
-	StanceWidth = 0.56, -- studs each foot sits outside its hip
+	StanceWidth = 0.28, -- studs each foot sits outside its hip
 	Stagger = -0.17, -- studs the lead (left) foot sits forward, the rear foot back
 	FallRadius = 0.8, -- studs the capture point may be outside the feet at strength 0 (+0.6 at 1)
 	FallFade = 1.0, -- studs over which the lift and torque fade out past that
@@ -107,8 +107,8 @@ Config.DazedBelow = 45 -- the screen blurs and the body sways below this
 -- down at once (limp, flung), and one of KnockoutHit or more leaves you unconscious (as does any
 -- hit of that much that puts you on the floor within KnockoutFallWindow seconds, and running out
 -- of consciousness). Smaller hits only shove you: you stay up if your legs can catch it.
-Config.KnockdownHit = 45
-Config.KnockoutHit = 70
+Config.KnockdownHit = 21
+Config.KnockoutHit = 42
 Config.KnockoutFallWindow = 1.5
 
 -- Health, knockouts and respawning ------------------------------------------
@@ -231,12 +231,12 @@ Config.ArmParts = {
 	LeftLowerArm = true,
 	RightLowerArm = true,
 } :: { [string]: boolean }
-Config.KnockbackPerDamage = 2.1 -- studs/s of knockback per point of damage...
+Config.KnockbackPerDamage = 0.65 -- studs/s of knockback per point of damage...
 Config.MaxKnockback = 80 -- ...up to this (a killing blow flings the body, it doesn't launch it)
 -- A hit knocks the victim the way the fist (or foot) was travelling: a hook from the side knocks
--- them sideways. This much of the direction follows the swing; the rest points straight away
--- from the attacker. (Never back toward the attacker.)
-Config.KnockbackSwing = 0.75
+-- them sideways, an uppercut lifts them. This much of the direction follows the swing; the rest
+-- points straight away from the attacker. (Never back toward the attacker, never down.)
+Config.KnockbackSwing = 0.95
 
 -- Fall damage (there are no ring-outs) -------------------------------------
 Config.FallSafeHeight = 12
@@ -301,7 +301,7 @@ Config.ThrowDamage = 22
 Config.ThrowSpeed = 55
 
 -- Procedural joint smoothing ---------------------------------------------------
-Config.HitLooseTime = 0.35 -- joint strength dip after being hit
+Config.HitLooseTime = 0.83 -- joint strength dip after being hit
 Config.HitLooseFactor = 0.25
 
 -- Validation (server-side, on save and on load) -----------------------------

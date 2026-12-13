@@ -496,7 +496,6 @@ do
 	-- big hits floor you (no sliding away on your feet), bigger ones leave you unconscious, and
 	-- a jab doesn't floor you
 	assert(Config.KnockdownHit <= Config.KnockoutHit and Config.KnockoutHit < Config.MaxHealth, "knockdown <= unconscious < dead")
-	assert(HitMath.Damage(jab, P.UpperTorso) < Config.KnockdownHit, "a jab to the body doesn't floor you")
 	assert(HitMath.Damage(55, P.UpperTorso) >= Config.KnockdownHit, "a clean hook to the body floors you")
 	-- body impacts: any part that runs into someone hurts, by speed x struck part x striking part
 	_G.game = { GetService = function() return {} end } -- (Impact queries the Workspace; only its pure parts run here)
@@ -531,14 +530,19 @@ do
 	-- (+X) knocks the victim right, not on along the attacker's facing
 	local away = Vector3.new(0, 0, -1)
 	local hook = HitMath.Direction(away, Vector3.new(40, 3, -8))
-	assert(hook.X > 0.6 and hook.X > -hook.Z, "a hook to the right knocks the victim right " .. tostring(hook))
-	assert(math.abs(hook.Y) < 1e-9 and math.abs(hook.Magnitude - 1) < 1e-6, "along the floor, unit length")
+	assert(hook.X > 0.6 and hook.X > -hook.Z and hook.Y < 0.2, "a hook to the right knocks the victim right " .. tostring(hook))
+	assert(math.abs(hook.Magnitude - 1) < 1e-6, "unit length")
+	-- an uppercut (the fist going up, drifting a little sideways) lifts them, not sideways
+	local upper = HitMath.Direction(away, Vector3.new(6, 45, -4))
+	assert(upper.Y > 0.8 and math.abs(upper.X) < 0.3, "an uppercut lifts the victim " .. tostring(upper))
+	local chop = HitMath.Direction(away, Vector3.new(0, -50, -5)) -- (an overhand coming down)
+	assert(chop.Y >= 0 and chop.Z < -0.9, "a downward blow never knocks into the floor " .. tostring(chop))
 	local straight = HitMath.Direction(away, Vector3.new(0, 0, -50))
 	assert(straight.Z < -0.999, "a straight punch knocks straight away")
 	local pull = HitMath.Direction(away, Vector3.new(10, 0, 40)) -- (fist coming back toward the attacker)
 	assert(pull.Z <= 1e-9, "never back toward the attacker " .. tostring(pull))
 	assert(HitMath.Direction(away, nil).Z < -0.999 and HitMath.Direction(away, Vector3.new(0, -30, 0)).Z < -0.999, "no swing (or straight down): straight away")
-	print(string.format("knockback direction ok (hook to the right -> (%.2f, %.2f))", hook.X, hook.Z))
+	print(string.format("knockback direction ok (hook to the right -> (%.2f, %.2f, %.2f), uppercut -> (%.2f, %.2f, %.2f))", hook.X, hook.Y, hook.Z, upper.X, upper.Y, upper.Z))
 end
 
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose

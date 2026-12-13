@@ -812,8 +812,8 @@ local function armHeld(f: Fighter, side: string): boolean
 	return false
 end
 
--- Which way a hit knocks the victim: the way the fist (or foot) was travelling, along the floor
--- (shared/HitMath). `swing` is the striker's velocity against the part it hit.
+-- Which way a hit knocks the victim: the way the fist (or foot) was travelling, uppercuts up
+-- included (shared/HitMath). `swing` is the striker's velocity against the part it hit.
 local function hitDirection(attacker: Fighter, victim: Fighter, swing: Vector3?): Vector3
 	local away = victim.root.Position - attacker.root.Position
 	if Vector3.new(away.X, 0, away.Z).Magnitude < 0.01 then
