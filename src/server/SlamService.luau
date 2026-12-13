@@ -4,21 +4,21 @@
 -- Walls (anything solid in the world that isn't a fighter or a prop: walls, railings, the bar
 -- counter, a water tank): the server watches every fighter's body. When it was flying at
 -- Config.SlamMinSpeed or more and, within a quarter of a second, lost most of that speed against
--- a surface that faces sideways or down, it takes damage for how fast it went into that surface
--- (shared/Impact.SlamDamage). A launched body slammed down onto the floor (held through a jump
--- and dropped, a ragdoll coming down from a throw or a launch) is hurt by how fast it came down
+-- a surface that faces sideways or down, it takes damage for its mass and how fast it went into
+-- that surface (shared/Impact.SlamDamage: mass and speed, like any hit). A launched body slammed
+-- down onto the floor (held through a jump and dropped, swung down by the arms, a ragdoll coming
+-- down from a throw or a launch) is hurt the same way by how fast it came down
 -- (shared/Impact.FloorSlamDamage), with the same dust and debris: the fastest its torso came down
--- (whichever part of it). A body its holder drives into the floor (still held as it lands, or let
--- go just then) hurts from a lower speed (Config.HeldSlamMinSpeed), and the holder, coming down
--- on it, isn't slammed themselves (CombatService.Cushioned). Only a body that was launched
--- counts (down, held, or hit in the last second), so walking or running into a wall never hurts
--- (only something going Config.SlamAnySpeed does). The damage is credited to whoever holds the
--- body (they swung it into the wall) or whoever last hit it.
+-- (whichever part of it). Whoever holds it, coming down on it, isn't slammed themselves
+-- (CombatService.Cushioned). Only a body that was launched counts (down, held, or hit in the last
+-- second), so walking or running into a wall never hurts (only something going
+-- Config.SlamAnySpeed does). The damage is credited to whoever holds the body (they swung it into
+-- the wall) or whoever last hit it.
 --
 -- Props (server/PropService): any part of a fighter's body running into a prop fast enough
--- (fists, feet, a body thrown into it) takes off the prop's health, a whole body harder than a
--- fist (shared/Impact.PropDamage). A launched body running into a prop takes a share of a wall
--- slam (Config.PropSlamScale): the prop gives way.
+-- (fists, feet, a body thrown into it) takes off the prop's health: the fighter's mass at that
+-- speed (shared/Impact.PropDamage). A launched body running into a prop is hurt by the two masses
+-- together (shared/HitMath.Together): the prop gives way, the lighter it is the more.
 --
 -- Everything is measured on the server from the bodies' replicated motion, so nobody can avoid
 -- a slam by not reporting it.
@@ -30,6 +30,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
+local HitMath = require(Shared.HitMath)
 local Impact = require(Shared.Impact)
 local Remotes = require(Shared.Remotes)
 
@@ -45,7 +46,6 @@ local PROP_COOLDOWN = 0.35 -- s between one fighter's hits on the same prop
 local RAY_PARTS = { "UpperTorso", "Head", "LowerTorso" }
 -- (the torso, not the head: a head whips down fast when a body merely tips over)
 local DOWN_PARTS = { "HumanoidRootPart", "LowerTorso", "UpperTorso" }
-local BODY_KINDS = { Head = true, Torso = true }
 
 type Track = {
 	v: { Vector3 }, -- the root's velocity, each frame of the window
@@ -131,14 +131,12 @@ local function fastestDown(tr: Track): number
 	return best
 end
 
--- A launched body slammed down onto the floor: hurt by how fast it came down, dust and debris.
+-- A launched body slammed down onto the floor: hurt by its mass and how fast it came down, dust
+-- and debris.
 local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, now: number)
 	local down = fastestDown(tr)
-	-- driven down by whoever holds it (a jump slam, or swung into the floor by the arms)
-	local held = f.grabbedBy ~= nil or CombatService.LetGoOf(f, t, 0.3)
-	local min = if held then Config.HeldSlamMinSpeed else Config.FloorSlamMinSpeed
 	-- (stopped: it lost most of that speed against the floor)
-	if down < min * 0.8 or t < tr.floorCool or now > down * 0.4 then
+	if down < Config.FloorSlamMinSpeed * 0.8 or t < tr.floorCool or now > down * 0.4 then
 		return
 	end
 	if CombatService.Cushioned(f, t) then
@@ -150,7 +148,7 @@ local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, now: nu
 			local r = Workspace:Raycast(p.Position, Vector3.new(0, -REACH, 0), rayParams)
 			if r and r.Normal.Y >= 0.6 then
 				tr.floorCool = t + 0.6
-				local damage = Impact.FloorSlamDamage(down, held)
+				local damage = Impact.FloorSlamDamage(HitMath.Mass(f.model), down)
 				if damage > 0 and t - f.fallHurtAt > 0.5 then
 					-- (the fall it was is paid for here: its height won't count again)
 					f.peakY = f.root.Position.Y
@@ -212,7 +210,7 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 	table.clear(tr.v)
 	table.clear(tr.down)
 	table.clear(tr.t)
-	CombatService.WorldDamage(f, Impact.SlamDamage(speed), "Wall Slam", hit.Position, from, "Slam")
+	CombatService.WorldDamage(f, Impact.SlamDamage(HitMath.Mass(f.model), speed), "Wall Slam", hit.Position, from, "Slam")
 end
 
 -- The point of `s` nearest `p`'s centre (where the two meet, near enough).
@@ -225,6 +223,7 @@ end
 local function propHits(f: CombatService.Fighter, tr: Track, t: number)
 	local min = Config.PropMinSpeed
 	local hitThisFrame: { [Model]: boolean } = {}
+	local mass: number? = nil -- (the fighter's, worked out at its first prop hit)
 	for _, name in Impact.Parts do
 		local s = f.model:FindFirstChild(name)
 		if not (s and s:IsA("BasePart")) then
@@ -247,12 +246,14 @@ local function propHits(f: CombatService.Fighter, tr: Track, t: number)
 			end
 			hitThisFrame[prop] = true
 			tr.props[prop] = t + PROP_COOLDOWN
-			local kind = Impact.Kind(name)
-			local body = kind ~= nil and BODY_KINDS[kind] == true
+			local m = mass or HitMath.Mass(f.model)
+			mass = m
 			local flung = launched(f, t)
-			PropService.Damage(prop, Impact.PropDamage(speed, body or flung), point)
+			-- (the fighter's weight behind the part that hit it, as against another fighter)
+			PropService.Damage(prop, Impact.PropDamage(m, speed), point)
 			if flung and t >= tr.cool then
-				local damage = Impact.SlamDamage(speed) * Config.PropSlamScale
+				-- the body takes the two masses together: a light prop gives, a heavy one barely does
+				local damage = Impact.SlamDamage(HitMath.Together(m, HitMath.Mass(prop)), speed)
 				if damage > 0 then
 					tr.cool = t + Config.SlamCooldown
 					CombatService.WorldDamage(f, damage, `{prop.Name} Slam`, point, name, "Slam")

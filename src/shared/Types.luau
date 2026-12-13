@@ -53,7 +53,7 @@ export type Move = {
 	hop: number?, -- studs/s upward at the first live frame: leaping moves leave the floor
 	spin: number?, -- degrees the body turns through the wind-up (+ = left); a full 360 ends facing the same way, less turns back after the hit
 	trip: ("Legs" | "Any")?, -- a hit on a leg ("Legs") or anywhere ("Any") sweeps the victim off their feet
-	power: number?, -- damage multiplier (sweeps and slides hit soft: the trip is the point)
+	power: number?, -- how heavy the move sounds and plays (> 1.1: a heavy whoosh); damage is only mass and speed
 	shove: number?, -- knockback multiplier
 	rarity: string?, -- "Common" / "Rare" / "Epic" / "Legendary"
 	desc: string?, -- one line for the Moves screen
@@ -63,8 +63,7 @@ export type StanceStats = {
 	walkSpeed: number,
 	getUpTime: number, -- seconds on the ground after a knockdown
 	jointStrength: number, -- multiplier on joint torque
-	kickDamage: number, -- multiplier on Kick moves
-	grabStrength: number, -- multiplier on throw damage / grab hold time
+	grabStrength: number, -- multiplier on grab hold time
 	grabRange: number, -- studs
 	reach: number, -- extra hit-validation reach (studs)
 }

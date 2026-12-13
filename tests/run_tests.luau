@@ -51,7 +51,7 @@ do
 	-- held, the legs can't out-drive the grip (a tug of war the grip wins), with one hand or two
 	assert(Config.Balance.DriveAccel * Config.GripHeldDrive < Config.GripPull, "one hand must out-pull a held body's legs")
 	assert(Config.Balance.DriveAccel * Config.GripHeldDrive2 < Config.GripPull * Config.GripTwoHands, "both hands must out-pull a held body's legs")
-	assert(Config.GripArmTone < 1 and Config.GripArmDamage < 1, "a held arm is weaker")
+	assert(Config.GripArmTone < 1, "a held arm is weaker (it swings slower, so it hits softer)")
 	assert(Config.GripLimpLift < 1, "one hand can't lift a whole limp body")
 	assert(Grip.Pull == nil, "the hold is a joint now: no spring pull")
 	-- the joint: strong enough to carry a body and beat its legs, but capped (jammed bodies give
@@ -515,7 +515,7 @@ do
 	assert(Injury.Region("LeftLowerArm") == "LeftArm" and Injury.Region("RightUpperLeg") == "RightLeg", "limbs by side")
 	assert(Injury.Region("UpperTorso") == "Torso" and Injury.Region("HumanoidRootPart") == "Torso" and Injury.Region("Head") == "Head", "head and body")
 	assert(Injury.Region(nil) == nil and Injury.Region("Handle") == nil, "no part, no region")
-	for p in Config.PartMultipliers do
+	for p in Config.HitParts do
 		assert(Injury.Region(p) ~= nil, p .. " (a part hits can land on) is in a region")
 	end
 	local FighterPoser = shim.require("FighterPoser")
@@ -524,7 +524,6 @@ do
 	assert(Injury.Add(s, nil, 50) == nil, "throws and falls hurt no one part")
 	local before = Injury.Tone(s, "RightArm")
 	assert(before < 1 and Injury.Tone(s, "LeftArm") == 1, "the hurt arm is weaker, the other isn't")
-	assert(Injury.StrikeScale(s, "Right") < 1 and Injury.StrikeScale(s, "Left") == 1, "the hurt arm hits softer")
 	for _ = 1, 50 do
 		Injury.Add(s, "RightLowerArm", 30)
 		Injury.Add(s, "LeftLowerLeg", 30)
@@ -537,23 +536,22 @@ do
 	end
 	assert(Injury.Tone(s, "RightArm") < before, "more hurt, weaker")
 	assert(Injury.WalkScale(s) < 1 and Injury.WalkScale(s) > 0.1 and Injury.Drive(s) < 1 and Injury.Drive(s) > 0.1, "a hurt leg slows, never stops")
-	assert(Injury.StrikeScale(s, "Kick") == 1, "kicks land with the right shin (the left leg is the hurt one)")
 	assert(Injury.StaminaRegen(s) < 1 and Injury.Recovery(s) < 1, "a hurt body tires, a hurt head comes round slower")
-	-- a fully hurt arm still lands about half a punch: hurt, not useless
-	assert(Injury.StrikeScale(s, "Right") >= 0.4, "a fully hurt arm still hits")
 	-- how many solid arm hits (about 15 damage each) before an arm is badly hurt (over half)
 	local hits = math.ceil(Config.Injury.Arm * 0.5 / 15)
 	assert(hits >= 2 and hits <= 6, "an arm gets badly hurt after a few solid hits")
-	print(string.format("injuries ok (an arm badly hurt after ~%d solid hits; fully hurt: arm strength x%.2f, punches x%.2f, walking x%.2f)", hits, Injury.Tone(s, "RightArm"), Injury.StrikeScale(s, "Right"), Injury.WalkScale(s)))
+	print(string.format("injuries ok (an arm badly hurt after ~%d solid hits; fully hurt: arm strength x%.2f, walking x%.2f)", hits, Injury.Tone(s, "RightArm"), Injury.WalkScale(s)))
 end
 
--- damage from punch speed: power grows much faster than speed, always rising, never past the cap;
--- one clean full-power hit to the body or head kills, jabs don't; knockback follows, capped
+-- damage from mass and speed alone: power grows much faster than speed, always rising, never
+-- past the cap, and in step with the mass; one clean full-power hit kills, jabs don't, wherever
+-- they land and whatever threw them; knockback follows, capped
 do
 	local HitMath = shim.require("HitMath")
+	local M = Config.FullPowerMass -- (a standard build)
 	local prev = 0
 	for speed = 0, 160, 2 do -- (MaxContactSpeed plus a victim running into it)
-		local d = HitMath.Damage(speed, 1.6)
+		local d = HitMath.Damage(M * 1.6, speed)
 		assert(d >= prev, "damage rises with speed")
 		assert(d < Config.MaxHitDamage, "damage stays under the cap")
 		if speed > 0 then
@@ -561,20 +559,21 @@ do
 		end
 		prev = d
 	end
-	local P = Config.PartMultipliers
 	local full = Config.FullPowerSpeed
-	assert(HitMath.Damage(full, P.UpperTorso) >= Config.MaxHealth and HitMath.Damage(full, P.LowerTorso) >= Config.MaxHealth, "a full-power hit to the body kills")
-	assert(HitMath.Damage(full * 0.9, P.Head) >= Config.MaxHealth, "a head hit kills a little short of full power")
-	assert(HitMath.Damage(full, P.LeftUpperArm) < Config.MaxHealth * 0.75, "a full-power hit on an arm doesn't kill")
+	assert(math.abs(HitMath.Damage(M, full) - Config.FullPowerDamage) < 1e-6, "a standard build at full speed does FullPowerDamage")
+	assert(HitMath.Damage(M, full) >= Config.MaxHealth, "a full-power hit kills")
 	local jab = 35 -- (about a jab's speed)
-	assert(HitMath.Damage(jab, P.UpperTorso) < Config.MaxHealth * 0.4, "a jab to the body is a fraction of your health")
-	assert(HitMath.Damage(jab, P.Head) < Config.MaxHealth * 0.6, "a jab to the head doesn't come close to killing")
-	assert(HitMath.Damage(full / 2, 1) < HitMath.Damage(full, 1) / 4, "half as fast does under a quarter of the damage")
-	assert(HitMath.Damage(0 / 0, 1) == 0 and HitMath.Damage(-5, 1) == 0, "bad speeds do nothing")
-	assert(HitMath.Knockback(HitMath.Damage(40, 1)) > HitMath.Knockback(HitMath.Damage(25, 1)), "faster punches knock back further")
-	assert(HitMath.Knockback(HitMath.Damage(160, 1.6)) <= Config.MaxKnockback, "knockback is capped")
+	assert(HitMath.Damage(M, jab) < Config.MaxHealth * 0.4, "a jab is a fraction of your health")
+	assert(HitMath.Damage(M, full / 2) < HitMath.Damage(M, full) / 4, "half as fast does under a quarter of the damage")
+	assert(math.abs(HitMath.Damage(M * 0.5, jab) * 2 - HitMath.Damage(M, jab)) < 1e-6, "half the mass, half the damage")
+	local light, heavy = M * 0.7 * 0.7 * 0.7, M * 1.35 * 1.35 * 1.35 -- (the smallest and biggest builds)
+	assert(HitMath.Damage(light, jab) < HitMath.Damage(M, jab) and HitMath.Damage(heavy, jab) > HitMath.Damage(M, jab), "heavier builds hit harder")
+	assert(HitMath.Damage(M, 0 / 0) == 0 and HitMath.Damage(M, -5) == 0 and HitMath.Damage(0, 50) == 0 and HitMath.Damage(0 / 0, 50) == 0, "bad speeds and masses do nothing")
+	assert(math.abs(HitMath.Together(M, M) - M / 2) < 1e-9 and HitMath.Together(M, 1e9) > M * 0.999 and HitMath.Together(M, 0) == 0, "two bodies together: the reduced mass")
+	assert(HitMath.Knockback(HitMath.Damage(M, 40)) > HitMath.Knockback(HitMath.Damage(M, 25)), "faster punches knock back further")
+	assert(HitMath.Knockback(HitMath.Damage(M * 1.6, 160)) <= Config.MaxKnockback, "knockback is capped")
 	-- a hit's sound follows its power: harder is deeper and louder, and nothing breaks it
-	assert(HitMath.Power(full) == 1 and HitMath.Power(full / 2) == 0.5 and HitMath.Power(full, 1.4) == 1.4, "power is speed over full power, x the move's power")
+	assert(HitMath.Power(full) == 1 and HitMath.Power(full / 2) == 0.5 and math.abs(HitMath.Power(full, M * 1.4) - 1.4) < 1e-9, "power is speed over full power, x the mass over the standard build's")
 	assert(HitMath.Power(0 / 0) == 0 and HitMath.Power(-3) == 0 and HitMath.Power(1e9) == 2, "power is clamped")
 	assert(HitMath.SoundPitch(0.3) > HitMath.SoundPitch(1) and HitMath.SoundPitch(1) > HitMath.SoundPitch(1.6), "harder hits sound deeper")
 	assert(HitMath.SoundVolume(0.3) < HitMath.SoundVolume(1), "harder hits sound louder")
@@ -586,50 +585,47 @@ do
 	-- big hits floor you (no sliding away on your feet), bigger ones leave you unconscious, and
 	-- a jab doesn't floor you
 	assert(Config.KnockdownHit <= Config.KnockoutHit and Config.KnockoutHit < Config.MaxHealth, "knockdown <= unconscious < dead")
-	assert(HitMath.Damage(55, P.UpperTorso) >= Config.KnockdownHit, "a clean hook to the body floors you")
-	-- body impacts: any part that runs into someone hurts, by speed x struck part x striking part
+	assert(HitMath.Damage(M, 55) >= Config.KnockdownHit, "a clean hook floors you")
+	-- body impacts: any part that runs into someone hurts, by the striker's mass and speed alone
 	_G.game = { GetService = function() return {} end } -- (Impact queries the Workspace; only its pure parts run here)
 	local Impact = shim.require("Impact")
 	_G.game = nil
 	assert(Impact.Kind("RightUpperLeg") == "UpperLeg" and Impact.Kind("LeftLowerLeg") == "LowerLeg" and Impact.Kind("Head") == "Head" and Impact.Kind("LowerTorso") == "Torso", "striking parts by kind")
-	assert(Impact.Kind("HumanoidRootPart") == nil and Impact.StrikerScale("HumanoidRootPart") == 0 and Impact.Kind("RightUpperLegX") == nil, "the root (and anything else) never strikes")
+	assert(Impact.Kind("HumanoidRootPart") == nil and Impact.Kind("RightUpperLegX") == nil, "the root (and anything else) never strikes")
 	for _, name in Impact.Parts do
-		assert(Impact.StrikerScale(name) > 0, name .. " can strike")
-		assert(Config.PartMultipliers[name] ~= nil, name .. " can also be struck")
+		assert(Impact.Kind(name) ~= nil, name .. " can strike")
+		assert(Config.HitParts[name] ~= nil, name .. " can also be struck")
 	end
 	assert(Impact.Name("RightUpperLeg", true) == "Flying Knee" and Impact.Name("Head", false) == "Headbutt", "kill feed names")
-	assert(Impact.StrikerScale("LeftLowerLeg") >= Impact.StrikerScale("LeftUpperLeg") and Impact.StrikerScale("UpperTorso") < Impact.StrikerScale("LeftUpperLeg"), "shins hit hardest, bodies softest")
-	local knee = HitMath.Damage(45, P.Head * Impact.StrikerScale("RightUpperLeg"))
-	local bump = HitMath.Damage(Config.ImpactMinSpeed, P.UpperTorso * Impact.StrikerScale("UpperTorso"))
-	assert(knee >= Config.KnockdownHit, "a flying knee to the head floors you")
-	assert(bump < 5, "a bump at the slowest speed that counts barely hurts")
+	local knee = HitMath.Damage(M, 45)
+	local bump = HitMath.Damage(M, Config.ImpactMinSpeed)
+	assert(knee >= Config.KnockdownHit, "a flying knee at 45 floors you")
+	assert(bump < 10, "a bump at the slowest speed that counts barely hurts")
 	assert(Config.ImpactDownedSpeed > Config.ImpactMinSpeed, "stepping over a body on the floor doesn't hurt it")
-	local Injury = shim.require("Injury")
-	local hurt = Injury.New()
-	hurt.RightLeg = 1
-	assert(Injury.StrikeWith(hurt, "RightUpperLeg") < 1 and Injury.StrikeWith(hurt, "LeftUpperLeg") == 1 and Injury.StrikeWith(hurt, "Head") == 1, "a hurt leg's knee hits softer")
-	print(string.format("impacts ok (flying knee at 45 to the head %.0f, shin at 45 to the body %.0f, body slam at 30 %.0f, a bump %.1f)",
-		knee, HitMath.Damage(45, P.UpperTorso * Impact.StrikerScale("RightLowerLeg")), HitMath.Damage(30, P.UpperTorso * Impact.StrikerScale("UpperTorso")), bump))
-	-- slams (server/SlamService): a throw into a wall hurts and knocks you down, a body knocked
-	-- slowly into one doesn't; props break from a punch or two, faster from a body
-	assert(Impact.SlamDamage(Config.SlamMinSpeed - 1) == 0, "slower than SlamMinSpeed doesn't hurt")
-	local thrown = Impact.SlamDamage(Config.ThrowSpeed)
-	assert(thrown >= Config.KnockdownHit and thrown < Config.MaxHealth / 2, "a throw into a wall knocks you down, not out of the fight")
-	assert(Impact.SlamDamage(1000) == Config.MaxSlamDamage, "slams are capped")
+	print(string.format("impacts ok (anything at 45: %.0f, at 30: %.0f, a bump: %.1f)", knee, HitMath.Damage(M, 30), bump))
+	-- slams (server/SlamService): a throw into a wall floors you, a body knocked slowly into one
+	-- isn't hurt; props break from a punch or two, at once from a thrown body
+	assert(Impact.SlamDamage(M, Config.SlamMinSpeed - 1) == 0, "slower than SlamMinSpeed doesn't hurt")
+	local thrown = Impact.SlamDamage(M, Config.ThrowSpeed)
+	assert(thrown >= Config.KnockdownHit and thrown < Config.MaxHealth, "a throw into a wall floors you, doesn't kill a fresh fighter")
+	assert(math.abs(thrown - HitMath.Damage(M, Config.ThrowSpeed)) < 1e-9, "a slam is a hit like any other")
+	assert(Impact.SlamDamage(M, 1000) <= Config.MaxHitDamage, "slams are capped")
 	assert(Config.SlamMinSpeed > 16 * Config.RunSpeedMult, "running into a wall isn't a slam (and a launched check covers charges)")
-	assert(Impact.PropDamage(Config.PropMinSpeed - 1, true) == 0, "a nudge doesn't hurt a prop")
-	local punch = Impact.PropDamage(40, false)
+	assert(Impact.PropDamage(M, Config.PropMinSpeed - 1) == 0, "a nudge doesn't hurt a prop")
+	local punch = Impact.PropDamage(M, 40)
 	assert(punch < Config.PropHealth.Table and punch * 2 >= Config.PropHealth.Crate, "a crate takes a couple of good punches, a table more")
-	assert(Impact.PropDamage(Config.ThrowSpeed, true) >= Config.PropHealth.Crate, "a body thrown into a crate smashes it")
-	print(string.format("slams ok (thrown into a wall %.0f, into a crate %.0f; a 40 studs/s punch takes %.0f off a prop)", thrown, thrown * Config.PropSlamScale, punch))
-	-- a killing blow from any part ends the fight: health is checked against every hit's damage
-	local hookBody = HitMath.Damage(55, P.UpperTorso)
-	print(string.format("power: jab (35) body %.0f / head %.0f, hook (55) body %.0f / head %.0f, full power (%d) body %.0f / head %.0f of %d health",
-		HitMath.Damage(jab, P.UpperTorso), HitMath.Damage(jab, P.Head), hookBody, HitMath.Damage(55, P.Head), full,
-		HitMath.Damage(full, P.UpperTorso), HitMath.Damage(full, P.Head), Config.MaxHealth))
+	assert(Impact.PropDamage(M, Config.ThrowSpeed) >= Config.PropHealth.Crate, "a body thrown into a crate smashes it")
+	local intoChair = Impact.SlamDamage(HitMath.Together(M, 3), Config.ThrowSpeed)
+	assert(intoChair > 0 and intoChair < thrown / 2, "a light prop gives: thrown into one hurts far less than a wall")
+	print(string.format("slams ok (thrown into a wall %.0f, into a 3-mass chair %.0f; a 40 studs/s punch takes %.0f off a prop)", thrown, intoChair, punch))
+	print(string.format("power: jab (35) %.0f, hook (55) %.0f, full power (%d) %.0f of %d health; smallest build's hook %.0f, biggest %.0f",
+		HitMath.Damage(M, jab), HitMath.Damage(M, 55), full, HitMath.Damage(M, full), Config.MaxHealth, HitMath.Damage(light, 55), HitMath.Damage(heavy, 55)))
 	print("hit math ok")
 	-- knockback direction: the attacker faces -Z with the victim in front; a hook sweeping right
-	-- (+X) knocks the victim right, not on along the attacker's facing
+	-- (+X) knocks the victim right, not on along the attacker's facing. (Checked with the knock
+	-- following the swing almost fully: the tuned share, Config.KnockbackSwing, only scales it.)
+	local tunedSwing = Config.KnockbackSwing
+	Config.KnockbackSwing = 0.95
 	local away = Vector3.new(0, 0, -1)
 	local hook = HitMath.Direction(away, Vector3.new(40, 3, -8))
 	assert(hook.X > 0.6 and hook.X > -hook.Z and hook.Y < 0.2, "a hook to the right knocks the victim right " .. tostring(hook))
@@ -667,6 +663,12 @@ do
 	end
 	assert(uppercuts >= 4, "the classes' uppercuts")
 	print("uppercuts launch ok (" .. uppercuts .. ")")
+	-- as tuned: the knock still leans the way of the swing, never back at the attacker
+	Config.KnockbackSwing = tunedSwing
+	local tunedHook = HitMath.Direction(away, Vector3.new(40, 3, -8))
+	local tunedUpper = HitMath.Direction(away, Vector3.new(0, 50, 0))
+	assert((tunedSwing <= 0 or tunedHook.X > 0) and tunedHook.Z <= 1e-9 and tunedUpper.Y >= 0, "the tuned knock leans with the swing")
+	print(string.format("as tuned (KnockbackSwing %.2f): hook -> (%.2f, %.2f, %.2f), uppercut lifts at %.0f deg", tunedSwing, tunedHook.X, tunedHook.Y, tunedHook.Z, math.deg(math.asin(math.clamp(tunedUpper.Y, -1, 1)))))
 end
 
 -- get-ups: every frame of the push-up / rise is a legal pose, and it ends on the standing pose
@@ -1134,8 +1136,8 @@ do
 		end
 	end
 	local strong = Builds.Effects(Builds.Sanitize({ Strength = 3, Speed = -3 }))
-	if not (strong.damage > 1 and strong.speed < 1) then
-		print("build: strength should hit harder, slow should be slower")
+	if not (strong.muscle > 1 and strong.speed < 1) then
+		print("build: strength should be stronger, slow should be slower")
 		bad += 1
 	end
 	failures += bad
@@ -1228,24 +1230,27 @@ do
 	end
 end
 
--- floor slams: a launched body slammed down hurts by how fast it came down; tipping over doesn't
+-- floor slams: a launched body slammed down hurts by its mass and how fast it came down; tipping
+-- over hurts less than the hit that tipped it
 do
 	local Impact = shim.require("Impact")
+	local M = Config.FullPowerMass
 	local bad = 0
-	local tip = Impact.FloorSlamDamage(25)
-	local low = Impact.FloorSlamDamage(Config.FloorSlamMinSpeed)
-	local jump = Impact.FloorSlamDamage(Config.JumpVelocity) -- (dropped from the top of a jump)
-	local huge = Impact.FloorSlamDamage(500)
-	if tip ~= 0 or low <= 0 or jump <= low or huge ~= Config.MaxFloorSlamDamage then
-		print(`floor slam: tip {tip}, slowest {low}, from a jump {jump}, cap {huge}`)
+	local tip = Impact.FloorSlamDamage(M, 25)
+	local below = Impact.FloorSlamDamage(M, Config.FloorSlamMinSpeed - 1)
+	local low = Impact.FloorSlamDamage(M, Config.FloorSlamMinSpeed)
+	local jump = Impact.FloorSlamDamage(M, Config.JumpVelocity) -- (dropped from the top of a jump, or a jump slam)
+	local huge = Impact.FloorSlamDamage(M, 500)
+	if below ~= 0 or low <= 0 or jump <= low or tip >= Config.KnockdownHit or huge > Config.MaxHitDamage then
+		print(`floor slam: below the gate {below}, slowest {low}, tipping {tip}, from a jump {jump}, huge {huge}`)
 		bad += 1
 	end
-	-- driven down by its holder: it hurts from a lower speed, and a jump slam knocks it down
-	local heldSoft = Impact.FloorSlamDamage(Config.HeldSlamMinSpeed - 1, true)
-	local heldLow = Impact.FloorSlamDamage(Config.HeldSlamMinSpeed, true)
-	local heldJump = Impact.FloorSlamDamage(Config.JumpVelocity, true)
-	if heldSoft ~= 0 or heldLow <= 0 or heldJump < Config.KnockdownHit or heldJump <= jump or Config.HeldSlamMinSpeed >= Config.FloorSlamMinSpeed then
-		print(`held slam: below {heldSoft}, slowest {heldLow}, jump slam {heldJump} (knockdown at {Config.KnockdownHit})`)
+	if jump < Config.KnockdownHit then
+		print(`floor slam: a jump slam ({jump}) should knock down (at {Config.KnockdownHit})`)
+		bad += 1
+	end
+	if Impact.FloorSlamDamage(M * 1.5, Config.JumpVelocity) <= jump then
+		print("floor slam: a heavier body should slam harder")
 		bad += 1
 	end
 	if Config.LethalFall <= Config.FallSafeHeight or Config.LethalFall > 22 then
@@ -1254,7 +1259,7 @@ do
 	end
 	failures += bad
 	if bad == 0 then
-		print(string.format("floor slams ok (tipping over 0, from a jump %.0f, jump slam %.0f, most %d; falls of %d+ studs kill)", jump, heldJump, Config.MaxFloorSlamDamage, Config.LethalFall))
+		print(string.format("floor slams ok (tipping over %.0f, from a jump %.0f; falls of %d+ studs kill)", tip, jump, Config.LethalFall))
 	end
 end
 

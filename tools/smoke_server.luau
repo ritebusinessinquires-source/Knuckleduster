@@ -276,5 +276,63 @@ step("toppling onto the body you're slamming isn't a knockdown", function()
 	local credit = M.CombatService.WorldCredit(held, "Floor Slam")
 	assert(credit == holder, "a slam just after letting go isn't credited to the slammer")
 end)
+step("damage is mass and speed (and a throw does none of its own)", function()
+	local HitMath = require(Shared.HitMath)
+	local pair = {}
+	for model, f in M.CombatService.All() do
+		if f.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not f.downed and not f.grab and not f.grabbedBy then
+			table.insert(pair, f)
+			if #pair == 2 then
+				break
+			end
+		end
+	end
+	assert(#pair == 2, "not two dummies to try it on")
+	local a, v = pair[1], pair[2]
+	for _, f in pair do
+		for _, d in f.model:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+			end
+		end
+	end
+	-- a standard body (height and width 1) with a plain block head, rigged as a fighter's (a
+	-- fighter's own avatar head is a mesh: a little lighter, depending on its shape)
+	local standard = Body.Build({ name = "SmokeMass", colors = Body.Colors(Color3.new(1, 1, 1), Color3.new(1, 0, 0), Color3.new(0, 0, 1)) })
+	require(Shared.Rig).Build(standard)
+	local std = HitMath.Mass(standard)
+	standard:Destroy()
+	print(`  a standard body's mass with a block head {string.format("%.3f", std)} (Config.FullPowerMass {Config.FullPowerMass})`)
+	local mass = HitMath.Mass(a.model)
+	local h, w = Body.ScaleOf(a.model)
+	print(`  this dummy's mass {string.format("%.3f", mass)} (height x{string.format("%.2f", h)}, width x{string.format("%.2f", w)}: x{string.format("%.2f", h * w * w)} of standard)`)
+	assert(math.abs(mass / (Config.FullPowerMass * h * w * w) - 1) < 0.05, "a fighter's mass isn't FullPowerMass x height x width x depth")
+	local kinds = {}
+	for _, m in workspace:GetDescendants() do
+		local kind = m:IsA("Model") and m:GetAttribute("KD_Prop")
+		if type(kind) == "string" and not kinds[kind] then
+			kinds[kind] = HitMath.Mass(m)
+			print(`  a {kind}'s mass {string.format("%.2f", kinds[kind])}`)
+		end
+	end
+	-- a held-hand hit at jab speed: the attacker's mass and the speed, nothing else
+	local health = v.health
+	a.stamina = Config.MaxStamina
+	local dealt = M.CombatService.ApplyHandHit(a, v, v.model:FindFirstChild("Head") :: BasePart, 35, "Right")
+	local want = HitMath.Damage(mass, 35)
+	print(`  a 35 studs/s hand to the head: {string.format("%.1f", dealt)} (health {math.floor(health)} -> {math.floor(v.health)})`)
+	assert(math.abs(dealt - want) < 1e-6 and math.abs((health - v.health) - want) < 1e-6, "the head took more (or less) than mass and speed")
+	-- one hand shoves: no damage, but whatever it slams into is credited to the shover
+	a.grabCooldownUntil = 0
+	v.model:PivotTo(v.model:GetPivot() + (a.root.Position + a.root.CFrame.LookVector * 2.2 - v.root.Position))
+	local ok, why = M.CombatService.TryGrab(a, v, "Right")
+	assert(ok, `couldn't take hold: {why}`)
+	health = v.health
+	M.CombatService.ReleaseGrab(a, true)
+	task.wait(0.3)
+	assert(v.health == health, "the shove itself did damage")
+	local credit, info = M.CombatService.WorldCredit(v, "Wall Slam")
+	assert(credit == a and info and info.name == "Shove + wall slam", `a slam after the shove isn't the shover's ({info and info.name})`)
+end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

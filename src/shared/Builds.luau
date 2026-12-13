@@ -22,10 +22,10 @@ export type Build = {
 }
 
 Builds.Stats = {
-	{ id = "Strength", name = "Strength", desc = "hits harder, stronger muscles" },
+	{ id = "Strength", name = "Strength", desc = "stronger muscles: faster swings, so harder hits" },
 	{ id = "Speed", name = "Speed", desc = "walks and runs faster" },
-	{ id = "Height", name = "Height", desc = "a taller body: longer arms and legs, a bigger target" },
-	{ id = "Weight", name = "Weight", desc = "a wider body: knocked back less, shoves harder, a little slower" },
+	{ id = "Height", name = "Height", desc = "a taller body: longer arms and legs, heavier (hits harder), a bigger target" },
+	{ id = "Weight", name = "Weight", desc = "a wider, heavier body: hits harder, knocked back less, a little slower" },
 	{ id = "Reach", name = "Reach", desc = "steps in further behind every strike" },
 	{ id = "Toughness", name = "Toughness", desc = "takes more punishment before going out" },
 }
@@ -140,7 +140,6 @@ function Builds.Sanitize(raw: any): Build
 end
 
 export type Effects = {
-	damage: number, -- x damage dealt
 	muscle: number, -- x joint strength
 	speed: number, -- x walking / running speed
 	knockTaken: number, -- x knockback taken
@@ -151,12 +150,14 @@ export type Effects = {
 	daze: number, -- x consciousness lost per hit
 	height: number, -- x body height (shared/Body Dims)
 	width: number, -- x body width and depth
+	mass: number, -- x body mass (height x width x depth): damage is mass and speed (shared/HitMath)
 }
 
 function Builds.Effects(b: Build): Effects
 	local e = Config.BuildEffects
+	local height = math.clamp(1 + e.Height * b.Height, 0.7, 1.35)
+	local width = math.clamp(1 + e.Width * b.Weight, 0.7, 1.35)
 	return {
-		damage = 1 + e.Damage * b.Strength,
 		muscle = 1 + e.Muscle * b.Strength,
 		speed = math.max(0.5, (1 + e.Speed * b.Speed) * (1 - e.WeightSlow * b.Weight)),
 		knockTaken = math.max(0.3, 1 - e.KnockTaken * b.Weight),
@@ -165,8 +166,9 @@ function Builds.Effects(b: Build): Effects
 		reach = e.Reach * b.Reach,
 		health = math.max(0.4, 1 + e.Health * b.Toughness),
 		daze = math.max(0.4, 1 - e.Daze * b.Toughness),
-		height = math.clamp(1 + e.Height * b.Height, 0.7, 1.35),
-		width = math.clamp(1 + e.Width * b.Weight, 0.7, 1.35),
+		height = height,
+		width = width,
+		mass = height * width * width,
 	}
 end
 

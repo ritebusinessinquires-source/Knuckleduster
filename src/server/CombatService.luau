@@ -949,11 +949,6 @@ local function letGoBy(victim: Fighter, t: number, within: number): Fighter?
 	return nil
 end
 
--- Was `victim` let go of in the last `within` seconds? (A body slammed down just as it was let go.)
-function CombatService.LetGoOf(victim: Fighter, t: number, within: number): boolean
-	return letGoBy(victim, t, within) ~= nil
-end
-
 -- Is `f` coming down on the body it's slamming (holding it, or let go of it a moment ago and still
 -- right by it)? That body breaks its fall (Config.SlamCushionTime): no fall damage, no floor slam,
 -- and toppling over isn't a knockdown (see fallOver).
@@ -1012,23 +1007,6 @@ local function hitSound(partName: string, kick: boolean?): string?
 	return nil
 end
 
--- Shared by validated player claims and trusted server bots.
--- Is `side`'s arm ("Left"/"Right") held by whoever grabbed `f`? (Its hits are weak.)
-local function armHeld(f: Fighter, side: string): boolean
-	local by = f.grabbedBy
-	local g = by and by.grab
-	if not g or g.target ~= f then
-		return false
-	end
-	for _, h in g.hands do
-		local name = h.part.Name
-		if name == side .. "UpperArm" or name == side .. "LowerArm" then
-			return true
-		end
-	end
-	return false
-end
-
 -- Which way a hit knocks the victim: the way the fist (or foot) was travelling, uppercuts up and
 -- overhands down included (shared/HitMath). `swing` is the striker's velocity against the part it hit.
 local function hitDirection(attacker: Fighter, victim: Fighter, swing: Vector3?): Vector3
@@ -1048,6 +1026,9 @@ local function readSwing(v: any): Vector3?
 	return v
 end
 
+-- A move's hit (shared by validated player claims and trusted server bots). Damage is the
+-- attacker's weight behind the fist or foot at its speed against the part it hit, nothing else
+-- (shared/HitMath): a hurt or held arm hits softer only because it swings slower.
 function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, swing: Vector3?): number?
 	local cur = attacker.current
 	if not cur then
@@ -1055,16 +1036,8 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 	end
 	cur.hits[victim.model] = true
 	local move = cur.move
-	local mult = Config.PartMultipliers[part.Name] or 0.8
-	if move.hand == "Kick" then
-		mult *= styleOf(attacker).stats.kickDamage
-	end
-	local damage = HitMath.Damage(speed, mult) -- faster punches hurt more (shared/HitMath)
-	damage *= (move.power or 1) * attacker.fx.damage
-	if (move.hand == "Left" or move.hand == "Right") and armHeld(attacker, move.hand) then
-		damage *= Config.GripArmDamage -- (thrown with an arm someone holds)
-	end
-	damage *= Injury.StrikeScale(attacker.injury, move.striker or move.hand) -- (a hurt arm or leg hits softer)
+	local mass = HitMath.Mass(attacker.model)
+	local damage = HitMath.Damage(mass, speed)
 	-- hitting an arm that holds you hard enough knocks that hand off
 	local grabber = victim.grab
 	if attacker.grabbedBy == victim and grabber and string.find(part.Name, "Arm") and damage >= Config.GripKnockOff then
@@ -1089,27 +1062,23 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		local up = Vector3.new(0, Config.KnockdownLift, 0)
 		knockback(victim, push * Config.KnockdownFling + up, 1, part.Name)
 	end
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name, move.hand == "Kick"), HitMath.Power(speed, move.power))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name, move.hand == "Kick"), HitMath.Power(speed, mass))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
 	return damage
 end
 
--- A hit from a mouse-held hand (no move running). Damage follows the swing speed, as for moves.
+-- A hit from a mouse-held hand (no move running): mass and speed, as for moves.
 function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, hand: string, swing: Vector3?): number
-	local mult = (Config.PartMultipliers[part.Name] or 0.8) * Config.HandDamageScale
-	local damage = HitMath.Damage(speed, mult) * attacker.fx.damage
-	if armHeld(attacker, hand) then
-		damage *= Config.GripArmDamage -- (swung with an arm someone holds)
-	end
-	damage *= Injury.StrikeScale(attacker.injury, hand) -- (a hurt arm hits softer)
+	local mass = HitMath.Mass(attacker.model)
+	local damage = HitMath.Damage(mass, speed)
 	attacker.stamina = math.max(0, attacker.stamina - Config.HandStamina)
 	attacker.lastStaminaUse = now()
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name), HitMath.Power(speed))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name), HitMath.Power(speed, mass))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1140,13 +1109,12 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 	if (attacker.grab and attacker.grab.target == victim) or (victim.grab and victim.grab.target == attacker) then
 		return nil
 	end
-	local scale = Impact.StrikerScale(striker.Name)
-	if scale <= 0 then
-		return nil
+	if not Impact.Kind(striker.Name) then
+		return nil -- (the root, or anything that isn't a body part)
 	end
 	attacker.impactHits[victim.model] = t + Config.ImpactCooldown - 0.05
-	local damage = HitMath.Damage(speed, (Config.PartMultipliers[part.Name] or 0.8) * scale) * attacker.fx.damage
-	damage *= Injury.StrikeWith(attacker.injury, striker.Name) -- (a hurt arm or leg hits softer)
+	local mass = HitMath.Mass(attacker.model)
+	local damage = HitMath.Damage(mass, speed) -- (the attacker's weight behind whatever part landed)
 	if damage < 0.5 then
 		return nil
 	end
@@ -1157,7 +1125,7 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 	local info: MoveInfo = { name = Impact.Name(striker.Name, t < attacker.jumpAirUntil), author = 0 }
 	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
-	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name), HitMath.Power(speed))
+	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker), hitSound(part.Name), HitMath.Power(speed, mass))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
 	end
@@ -1179,7 +1147,7 @@ local function validateImpact(attacker: Fighter, victimModel: any, partName: any
 	end
 	local part = victim.model:FindFirstChild(partName)
 	local striker = attacker.model:FindFirstChild(strikerName)
-	if not (part and part:IsA("BasePart") and Config.PartMultipliers[partName]) or not (striker and striker:IsA("BasePart")) then
+	if not (part and part:IsA("BasePart") and Config.HitParts[partName]) or not (striker and striker:IsA("BasePart")) then
 		return nil, nil, nil
 	end
 	local slack = (striker.Size.Magnitude + part.Size.Magnitude) / 2 + 2.5 + lagSlack(attacker, victim, 0.15) + speed * 0.03
@@ -1207,7 +1175,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 		return nil, nil
 	end
 	local part = victim.model:FindFirstChild(partName)
-	if not part or not part:IsA("BasePart") or Config.PartMultipliers[partName] == nil then
+	if not part or not part:IsA("BasePart") or not Config.HitParts[partName] then
 		return nil, nil
 	end
 	local reach = Config.BaseReach + styleOf(attacker).stats.reach + attacker.fx.reach + lagSlack(attacker, victim, 0.15)
@@ -1276,7 +1244,7 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 		return nil, nil, "outside active window"
 	end
 	local part = victim.model:FindFirstChild(partName)
-	if not part or not part:IsA("BasePart") or Config.PartMultipliers[partName] == nil then
+	if not part or not part:IsA("BasePart") or not Config.HitParts[partName] then
 		return nil, nil, "part"
 	end
 	local stats = cur.stats
@@ -1567,18 +1535,30 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 		target.allowFastUntil = now() + 1.5
 		local look = f.root.CFrame.LookVector
 		local push = (Vector3.new(look.X, 0, look.Z).Unit * Config.ThrowSpeed + Vector3.new(0, 30, 0)) * power
-		local damage = Config.ThrowDamage * styleOf(f).stats.grabStrength * power
 		local info: MoveInfo = {
 			name = if hands < 2 then "Shove" else "Throw",
 			presetId = nil,
 			code = nil,
 			author = 0,
 		}
+		-- A throw does no damage of its own (damage is mass and speed: nothing has hit them yet):
+		-- it launches them, and whatever they slam into hurts them, credited to the thrower
+		-- ("Throw + wall slam"). Both hands throw them off their feet; one hand only shoves.
 		task.delay(0.1, function()
-			if target.model.Parent then
-				CombatService.ApplyDamage(target, damage, f, info, push)
-				EffectRemote:FireAllClients("Hit", target.root.Position, damage, hitColor(f), "Throw", math.clamp(power, 0.3, 1.5))
+			if not target.model.Parent or target.respawning then
+				return
 			end
+			target.lastAttacker = { fighter = f, info = info, time = now() }
+			if target.downed and not target.hanging then
+				knockback(target, push * target.fx.knockTaken * 0.4, 0) -- (a body already down: as any hit on it)
+			elseif hands >= 2 then
+				CombatService.Knockdown(target, f, info, false)
+				local fling = Vector3.new(push.X * Config.KnockdownFling, push.Y, push.Z * Config.KnockdownFling)
+				knockback(target, fling * target.fx.knockTaken + Vector3.new(0, Config.KnockdownLift, 0), 1)
+			else
+				knockback(target, push * target.fx.knockTaken, 0.2)
+			end
+			EffectRemote:FireAllClients("Hit", target.root.Position, 0, hitColor(f), "Throw", math.clamp(power, 0.3, 1.5))
 		end)
 	end
 end

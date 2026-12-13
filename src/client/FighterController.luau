@@ -686,7 +686,7 @@ local function detectHits(cur: Current, live: boolean)
 		local tip = (Body.Tip(striker)).Position -- (the fist or foot: the part it lands on is the one nearest it)
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
-			if m and m:GetAttribute("KD_Fighter") and not cur.hits[m] and Config.PartMultipliers[p.Name] then
+			if m and m:GetAttribute("KD_Fighter") and not cur.hits[m] and Config.HitParts[p.Name] then
 				local d = (p.Position - tip).Magnitude
 				if not bestDist[m] or d < bestDist[m] then
 					touched[m] = p
@@ -734,7 +734,7 @@ local function detectHandHits(hand: string)
 		local bestDist: { [Model]: number } = {}
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.5, 0.5, 0.5), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
-			if m and m:GetAttribute("KD_Fighter") and Config.PartMultipliers[p.Name] and t >= (hits[m] or 0) then
+			if m and m:GetAttribute("KD_Fighter") and Config.HitParts[p.Name] and t >= (hits[m] or 0) then
 				local dist = (p.Position - tip).Magnitude
 				if not bestDist[m] or dist < bestDist[m] then
 					touched[m] = p

@@ -1,14 +1,18 @@
 --!strict
--- Damage and knockback from the speed of the punch. The speed is the striking fist's (or foot's)
--- speed relative to the part it lands on, as measured by whoever simulates the attacker.
+-- Damage comes from mass and speed alone: how heavy the body that hits is, and how fast it hits.
+-- Nothing else counts: not which move threw it, which part of the body struck or was struck, nor
+-- a fist rather than a shin. A punch, a kick, a headbutt or a body falling on someone is the
+-- attacker's weight behind the part that landed, at that part's speed against the part it hit;
+-- a body slammed into a wall or the floor is its own weight at the speed it hit; a body slammed
+-- into a prop is the two weights together (the prop gives way, so it hurts less).
 --
--- Power grows much faster than speed (Config.PowerCurve: 2.5 by default): a hit landing at
--- Config.FullPowerSpeed does Config.FullPowerDamage x the part's multiplier (and the kick /
--- held-hand / hurt-limb factors), half as fast does well under a quarter of that. So one clean,
--- fast hit to the body or the head can take a fighter's whole health (Config.MaxHealth), while
--- jabs and glancing hits only wear them down. Past 60% of Config.MaxHitDamage the curve bends and
--- creeps toward it without reaching it: no hit is unbounded. Knockback rides on the damage
--- (Config.KnockbackPerDamage), up to Config.MaxKnockback.
+-- A fighter of the standard build (Config.FullPowerMass) landing a hit at Config.FullPowerSpeed
+-- does Config.FullPowerDamage. Damage goes with the mass, and grows with the speed to the power
+-- Config.PowerCurve (2 = kinetic energy; 2.5 by default: half as fast does well under a quarter).
+-- Past 60% of Config.MaxHitDamage the curve bends and creeps toward it without reaching it: no
+-- hit is unbounded. Knockback rides on the damage (Config.KnockbackPerDamage), up to
+-- Config.MaxKnockback. (Where a hit lands still matters for what it does to you, not for how
+-- much: a head hit takes far more consciousness, and every hit hurts the part it lands on.)
 
 local Config = require(script.Parent.Config)
 
@@ -16,13 +20,15 @@ local HitMath = {}
 
 local KNEE = 0.6 -- fraction of MaxHitDamage where the curve starts to bend
 
-function HitMath.Damage(speed: number, multiplier: number): number
+-- Damage from a body of `mass` hitting at `speed` studs/s.
+function HitMath.Damage(mass: number, speed: number): number
 	local max = Config.MaxHitDamage
 	local full = Config.FullPowerSpeed
-	if not (speed > 0) or not (multiplier > 0) or not (max > 0) or not (full > 0) then
+	local standard = Config.FullPowerMass
+	if not (speed > 0) or not (mass > 0) or not (max > 0) or not (full > 0) or not (standard > 0) then
 		return 0
 	end
-	local raw = Config.FullPowerDamage * multiplier * (speed / full) ^ math.max(0.5, Config.PowerCurve)
+	local raw = Config.FullPowerDamage * (mass / standard) * (speed / full) ^ math.max(0.5, Config.PowerCurve)
 	local knee = max * KNEE
 	if raw <= knee then
 		return raw
@@ -30,6 +36,26 @@ function HitMath.Damage(speed: number, multiplier: number): number
 	-- past the knee: the same slope at first, flattening toward the cap
 	local room = max - knee
 	return knee + room * (1 - math.exp(-(raw - knee) / room))
+end
+
+-- The mass of a body (a fighter's model, a prop): all its parts that have weight.
+function HitMath.Mass(model: Instance): number
+	local m = 0
+	for _, p in model:GetChildren() do
+		if p:IsA("BasePart") and not p.Massless then
+			m += p.Mass
+		end
+	end
+	return m
+end
+
+-- Two bodies hitting each other where one gives way (a body slammed into a prop that flies off):
+-- the collision only has their reduced mass, m1 m2 / (m1 + m2), behind it.
+function HitMath.Together(m1: number, m2: number): number
+	if not (m1 > 0) or not (m2 > 0) then
+		return 0
+	end
+	return m1 * m2 / (m1 + m2)
 end
 
 -- Knockback speed (studs/s) for a hit of this much damage.
@@ -62,13 +88,16 @@ function HitMath.Direction(away: Vector3, swing: Vector3?): Vector3
 end
 
 -- How hard a hit landed, for its sound: the striker's speed against Config.FullPowerSpeed (1 = a
--- full-power hit), times a move's own power. 0 for nothing, at most 2.
-function HitMath.Power(speed: number, movePower: number?): number
+-- full-power hit), times its mass against the standard build's (`mass`: a standard build). 0 for
+-- nothing, at most 2.
+function HitMath.Power(speed: number, mass: number?): number
 	local full = Config.FullPowerSpeed
-	if not (speed > 0) or not (full > 0) then
+	local standard = Config.FullPowerMass
+	if not (speed > 0) or not (full > 0) or not (standard > 0) then
 		return 0
 	end
-	return math.clamp(speed / full * (movePower or 1), 0, 2)
+	local m = if mass and mass > 0 then mass / standard else 1
+	return math.clamp(speed / full * m, 0, 2)
 end
 
 -- A hit's sound follows its power: a tap is high and light, a full-power hit deep and loud, and a

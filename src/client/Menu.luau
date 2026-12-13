@@ -113,7 +113,7 @@ renderers.Build = function(frame)
 	UI.goldFrame(top, 1, T.WoodLight)
 	UI.label(b.name:upper(), { Font = T.Title, TextSize = 26, TextColor3 = tierColor, Size = UDim2.new(1, -190, 0, 30), Parent = top })
 	UI.label(`{b.tier} build`, { Font = T.Bold, TextSize = 14, TextColor3 = tierColor, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, -190, 0, 18), Parent = top })
-	UI.label(string.format("Height ×%.2f · Width ×%.2f · Speed ×%.2f · Damage ×%.2f", fx.height, fx.width, fx.speed, fx.damage), {
+	UI.label(string.format("Height ×%.2f · Width ×%.2f · Mass ×%.2f · Speed ×%.2f", fx.height, fx.width, fx.mass, fx.speed), {
 		TextSize = 13,
 		Font = T.Bold,
 		TextColor3 = T.Accent2,

@@ -5,16 +5,16 @@
 -- it every frame (client/FighterController for your own, server/BotService for bots); the server
 -- checks each claim and applies it (CombatService.ApplyImpact).
 --
--- Damage comes from the speed like any hit (shared/HitMath): the striking part's speed relative
--- to the part it runs into, x the struck part's multiplier (Config.PartMultipliers) x the striking
--- part's (Config.ImpactStrikers: a shin hits like a kick, a shoulder much softer). Only the faster
--- of the two parts strikes (running into someone hurts them, being run into doesn't hurt them),
+-- Damage comes from mass and speed like any hit (shared/HitMath): the striker's weight behind
+-- the part, at that part's speed relative to the part it runs into (a shoulder hits as hard as a
+-- fist at the same speed: it just never moves as fast). Only the faster of the two parts strikes (running into someone hurts them, being run into doesn't hurt them),
 -- a slow contact is only a bump (Config.ImpactMinSpeed), and one fighter's impacts on another come
 -- at most every Config.ImpactCooldown seconds.
 
 local Workspace = game:GetService("Workspace")
 
 local Config = require(script.Parent.Config)
+local HitMath = require(script.Parent.HitMath)
 
 local Impact = {}
 
@@ -65,13 +65,6 @@ function Impact.Kind(partName: string): string?
 	return nil
 end
 
--- What hits with this part are worth (x the struck part's multiplier); 0 for parts that don't strike.
-function Impact.StrikerScale(partName: string): number
-	local kind = Impact.Kind(partName)
-	local v = if kind then (Config.ImpactStrikers :: any)[kind] else nil
-	return if type(v) == "number" then math.max(0, v) else 0
-end
-
 -- The kill feed's name for a hit with this part.
 function Impact.Name(partName: string, airborne: boolean): string
 	local kind = Impact.Kind(partName)
@@ -85,32 +78,23 @@ function Impact.Name(partName: string, airborne: boolean): string
 	return if airborne then "Flying " .. name else name
 end
 
--- Damage for a body slammed into a wall at `speed` studs/s (into the surface); 0 below
--- Config.SlamMinSpeed (server/SlamService).
-function Impact.SlamDamage(speed: number): number
-	if speed < Config.SlamMinSpeed then
-		return 0
-	end
-	return math.min(Config.MaxSlamDamage, Config.SlamDamage + (speed - Config.SlamMinSpeed) * Config.SlamDamagePerSpeed)
+-- Damage for a body of `mass` slammed into a wall at `speed` studs/s (into the surface): any
+-- hit's (shared/HitMath), but nothing below Config.SlamMinSpeed (server/SlamService).
+function Impact.SlamDamage(mass: number, speed: number): number
+	return if speed >= Config.SlamMinSpeed then HitMath.Damage(mass, speed) else 0
 end
 
--- Damage a launched body takes slamming down onto the floor at `speed` studs/s (downward).
--- `held`: its holder drove it down (it hurts from Config.HeldSlamMinSpeed).
-function Impact.FloorSlamDamage(speed: number, held: boolean?): number
-	local min = if held then Config.HeldSlamMinSpeed else Config.FloorSlamMinSpeed
-	if speed < min then
-		return 0
-	end
-	return math.min(Config.MaxFloorSlamDamage, Config.FloorSlamDamage + (speed - min) * Config.FloorSlamDamagePerSpeed)
+-- Damage a launched body of `mass` takes slamming down onto the floor at `speed` studs/s
+-- (downward): any hit's, but nothing below Config.FloorSlamMinSpeed.
+function Impact.FloorSlamDamage(mass: number, speed: number): number
+	return if speed >= Config.FloorSlamMinSpeed then HitMath.Damage(mass, speed) else 0
 end
 
--- Damage a prop takes from a hit at `speed` studs/s (relative); `body`: a whole body slammed into
--- it rather than a fist or a foot.
-function Impact.PropDamage(speed: number, body: boolean): number
-	if speed < Config.PropMinSpeed then
-		return 0
-	end
-	return speed * Config.PropDamagePerSpeed * (if body then Config.PropBodyScale else 1)
+-- Damage a prop takes from `mass` hitting it at `speed` studs/s (relative: a fighter's weight
+-- behind a fist or a foot, a whole body slammed into it): any hit's, but nothing below
+-- Config.PropMinSpeed.
+function Impact.PropDamage(mass: number, speed: number): number
+	return if speed >= Config.PropMinSpeed then HitMath.Damage(mass, speed) else 0
 end
 
 -- The point of `s` nearest `p`'s centre (where the two meet, near enough).
@@ -140,7 +124,7 @@ function Impact.Scan(model: Model, overlap: OverlapParams, exclude: { [string]: 
 		end
 		for _, p in Workspace:GetPartBoundsInBox(s.CFrame, s.Size + Vector3.new(0.4, 0.4, 0.4), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
-			if not m or m == model or not m:GetAttribute("KD_Fighter") or not Config.PartMultipliers[p.Name] then
+			if not m or m == model or not m:GetAttribute("KD_Fighter") or not Config.HitParts[p.Name] then
 				continue
 			end
 			if skip and skip(m) then

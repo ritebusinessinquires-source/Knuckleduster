@@ -1,9 +1,9 @@
 --!strict
 -- Injuries: every hit also hurts the part of the body it lands on, and a hurt part works worse.
---   * a hurt arm's muscles are weaker (it swings slower and holds a pose less firmly) and its
---     punches do less damage
---   * a hurt leg's muscles are weaker, its kicks do less damage, and the legs walk slower and
---     can't push the body around as hard (it gets shoved and dragged more easily)
+--   * a hurt arm's muscles are weaker: it swings slower (so it hits softer: damage is only mass
+--     and speed) and holds a pose less firmly
+--   * a hurt leg's muscles are weaker (its kicks are slower, so softer), and the legs walk slower
+--     and can't push the body around as hard (it gets shoved and dragged more easily)
 --   * a hurt body (torso) gets its stamina back slower
 --   * a hurt head comes round slower (consciousness comes back slower)
 -- Hurt stays hurt until the fighter respawns, like health. Health itself is never shown: it is
@@ -93,33 +93,6 @@ function Injury.Tone(state: State, limb: string): number
 	local level = state[limb] or 0
 	local weak = if string.find(limb, "Arm", 1, true) then Config.Injury.ArmWeak else Config.Injury.LegWeak
 	return 1 - math.clamp(weak, 0, 0.95) * level
-end
-
--- What striking with a hurt limb leaves of the hit's damage. `striker` is a move's hand or
--- striker ("Left", "Right", "Kick", "Head", "Torso").
-function Injury.StrikeScale(state: State, striker: string?): number
-	local I = Config.Injury
-	if striker == "Left" or striker == "Right" then
-		return 1 - math.clamp(I.ArmDamage, 0, 0.95) * (state[striker .. "Arm"] or 0)
-	elseif striker == "Kick" then
-		return 1 - math.clamp(I.LegDamage, 0, 0.95) * (state.RightLeg or 0) -- (kicks land with the right shin)
-	end
-	return 1
-end
-
--- What striking with a body part (any: a knee, a shoulder, a fist) leaves of the hit's damage:
--- a hurt arm or leg hits softer.
-function Injury.StrikeWith(state: State, partName: string): number
-	local region = Injury.Region(partName)
-	local I = Config.Injury
-	if not region then
-		return 1
-	elseif string.find(region, "Arm", 1, true) then
-		return 1 - math.clamp(I.ArmDamage, 0, 0.95) * (state[region] or 0)
-	elseif string.find(region, "Leg", 1, true) then
-		return 1 - math.clamp(I.LegDamage, 0, 0.95) * (state[region] or 0)
-	end
-	return 1
 end
 
 -- The worse leg sets the pace.

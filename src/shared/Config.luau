@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 51 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 52 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -20,7 +20,7 @@ Config.MuscleArms = 4.1
 Config.ArmSpeed = 3.4 -- (arm responsiveness)
 Config.MuscleLegs = 2.9
 Config.MuscleTorso = 1
-Config.LimpTorque = 0.03 -- knocked down: fraction of each muscle left (well under gravity)
+Config.LimpTorque = 0.295 -- knocked down: fraction of each muscle left (well under gravity)
 Config.BodyFriction = 0.77
 Config.FootFriction = 0.9 -- shins: their bottoms are the soles
 Config.HitReact = 1.4 -- how hard a struck part snaps away, relative to the body's knockback
@@ -32,7 +32,7 @@ Config.PunchCoil = 0.3 -- how far the body winds away first, as a fraction of th
 Config.PunchHipTurn = 22 -- degrees the hips turn into the punch
 Config.PunchChestTurn = 26 -- degrees the chest twists on top of that
 Config.PunchLean = 16 -- degrees the chest leans forward into it
-Config.KickLean = 14 -- degrees the chest leans back against a kick at hip height (more for higher kicks)
+Config.KickLean = 5.5 -- degrees the chest leans back against a kick at hip height (more for higher kicks)
 Config.PunchStep = 9.5 -- studs/s step forward as the fist goes out (moves with their own lunge use that)
 
 -- Body look ------------------------------------------------------------------
@@ -144,10 +144,8 @@ Config.Injury = {
 	Torso = 160, -- ...the body...
 	Arm = 70, -- ...an arm (upper arm and forearm together)...
 	Leg = 90, -- ...a leg
-	ArmWeak = 0.5, -- a fully hurt arm's muscles lose this much strength...
-	ArmDamage = 0.45, -- ...and its punches this much damage
-	LegWeak = 0.45, -- a fully hurt leg's muscles lose this much strength...
-	LegDamage = 0.4, -- ...and its kicks this much damage
+	ArmWeak = 0.5, -- a fully hurt arm's muscles lose this much strength (it swings slower, so hits softer)
+	LegWeak = 0.45, -- a fully hurt leg's muscles lose this much strength (kicks slower, so softer)
 	LegSlow = 0.35, -- walking speed lost with the worse leg fully hurt...
 	LegDrive = 0.4, -- ...and how much less hard the legs push the body around (shoves move it more)
 	TorsoTire = 0.5, -- stamina comes back this much slower with the body fully hurt
@@ -175,35 +173,28 @@ Config.FallFloorHeight = 0.8 -- ...(within this many stand heights of it). Your 
 Config.FallTiltTime = 0.3 -- the server also counts it on its own after this long (at once coming down from a jump)
 
 -- Damage --------------------------------------------------------------------
--- Damage comes from the speed of the punch: the fist's (or foot's) speed relative to the part it
--- lands on (shared/HitMath). Power grows much faster than speed, so one clean, fast hit to the body
--- or head can kill (FullPowerDamage >= MaxHealth) while jabs only wear you down: a jab at ~35 studs/s
--- does about a quarter of a full-power hit, a hook or haymaker landing at full speed kills. The
--- admin panel (F2) logs every hit's speed and damage.
+-- Damage comes from mass and speed alone (shared/HitMath): the weight of the body that hits and
+-- how fast it hits (a fist, a foot, a knee, a head: its speed against the part it lands on; a
+-- body slammed into a wall or the floor: its own speed). No move, part or kind of hit counts for
+-- more than another. Power grows much faster than speed, so one clean, fast hit can kill
+-- (FullPowerDamage >= MaxHealth) while jabs only wear you down: a jab at ~35 studs/s does about a
+-- quarter of a full-power hit. A heavier build hits (and slams) harder. The admin panel (F2) logs
+-- every hit's speed and damage.
 Config.FullPowerSpeed = 60 -- studs/s: a hit landing this fast is a full-power hit...
-Config.FullPowerDamage = 100 -- ...and does this much damage x the part's multiplier (head 1.6, body 1.1)
+Config.FullPowerMass = 11.55 -- ...from a body this heavy (a standard fighter, avatar head and all: Roblox mass units)...
+Config.FullPowerDamage = 100 -- ...and does this much damage (twice the mass, twice the damage)
 Config.PowerCurve = 2.5 -- damage grows with speed to this power (2 = like kinetic energy; higher = only the fastest hits hurt)
 Config.MinContactSpeed = 6 -- slower contacts are brushes, not hits
 -- Body impacts (shared/Impact.luau): any part of your body that runs into another fighter fast
 -- enough hurts them, not only a move's fist or foot (knees and shins in a flip, headbutts,
--- shoulders, a body coming down on someone). Same speed curve, x the struck part's multiplier x
--- the striking part's below.
+-- shoulders, a body coming down on someone). Same mass and speed as any hit.
 Config.ImpactMinSpeed = 20 -- studs/s (relative) before a contact hurts; slower is a bump
 Config.ImpactDownedSpeed = 35 -- ...against a body lying on the floor (stepping over one doesn't hurt it)
 Config.ImpactCooldown = 0.35 -- s between one fighter's impacts on the same fighter
 Config.ImpactSpeedCap = 110 -- most an impact's speed can count for (anti-cheat; plus the victim's own speed)
-Config.ImpactStrikers = {
-	Head = 0.8, -- headbutts
-	Torso = 0.45, -- body slams, falling on someone
-	UpperArm = 0.5, -- shoulders, elbows
-	LowerArm = 0.7, -- forearms and fists outside a move (as held-hand hits: HandDamageScale)
-	UpperLeg = 0.9, -- knees
-	LowerLeg = 1.0, -- shins and feet: as hard as a kick
-}
 Config.HandMinSpeed = 12 -- held (mouse-controlled) hands must be swung to hit
 Config.HandSpeedCap = 130 -- most a held-hand hit's speed can count for (anti-cheat)
 Config.HandHitCooldown = 0.45 -- per victim, per hand
-Config.HandDamageScale = 0.7 -- held-hand hits vs. move hits at the same speed
 Config.HandStamina = 4
 
 -- Half Sword-style controls --------------------------------------------------
@@ -223,20 +214,21 @@ Config.RunSpeedMult = 1.45 -- Shift
 Config.RunStamina = 9 -- per second while running
 Config.AutoGetUp = 6 -- seconds after you could have got up before the get-up starts on its own
 Config.MaxHitDamage = 200 -- no hit does more (it bends toward this past 60% of it)
-Config.PartMultipliers = {
-	Head = 1.6,
-	UpperTorso = 1.1,
-	LowerTorso = 1.0,
-	HumanoidRootPart = 1.0,
-	LeftUpperLeg = 0.8,
-	RightUpperLeg = 0.8,
-	LeftLowerLeg = 0.9,
-	RightLowerLeg = 0.9,
-	LeftUpperArm = 0.55,
-	RightUpperArm = 0.55,
-	LeftLowerArm = 0.5, -- (forearm and fist: there is no separate hand)
-	RightLowerArm = 0.5,
-} :: { [string]: number }
+-- The parts a hit can land on (forearm and fist are one part: there is no separate hand)
+Config.HitParts = {
+	Head = true,
+	UpperTorso = true,
+	LowerTorso = true,
+	HumanoidRootPart = true,
+	LeftUpperLeg = true,
+	RightUpperLeg = true,
+	LeftLowerLeg = true,
+	RightLowerLeg = true,
+	LeftUpperArm = true,
+	RightUpperArm = true,
+	LeftLowerArm = true,
+	RightLowerArm = true,
+} :: { [string]: boolean }
 Config.ArmParts = {
 	LeftUpperArm = true,
 	RightUpperArm = true,
@@ -244,49 +236,39 @@ Config.ArmParts = {
 	RightLowerArm = true,
 } :: { [string]: boolean }
 Config.KnockbackPerDamage = 0.65 -- studs/s of knockback per point of damage...
-Config.MaxKnockback = 80 -- ...up to this (a killing blow flings the body, it doesn't launch it)
+Config.MaxKnockback = 45 -- ...up to this (a killing blow flings the body, it doesn't launch it)
 -- A hit knocks the victim the way the fist (or foot) was travelling: a hook from the side knocks
 -- them sideways, an uppercut lifts them, an overhand drives them down into the floor. This much
 -- of the direction follows the swing; the rest points straight away from the attacker. (Never
 -- back toward the attacker.)
-Config.KnockbackSwing = 0.95
+Config.KnockbackSwing = 0.3
 
 -- Slams (server/SlamService): a body flung into a wall or a solid item hurts --------
 -- Only a body that's been launched counts (down, held, or hit in the last second): walking,
 -- running or dodging into a wall never hurts (unless it's going SlamAnySpeed: flung by anything).
--- The speed is how fast it was going into the surface.
+-- The speed is how fast it was going into the surface; the damage is its mass and that speed,
+-- as for any hit (shared/HitMath).
 Config.SlamMinSpeed = 30 -- studs/s into a wall before a slam hurts (a throw goes 55)
-Config.SlamDamage = 6 -- damage at SlamMinSpeed...
-Config.SlamDamagePerSpeed = 0.8 -- ...plus this much per stud/s faster...
-Config.MaxSlamDamage = 45 -- ...up to this
 Config.SlamCooldown = 0.5 -- s between one body's slams
-Config.SlamAnySpeed = 55 -- studs/s into a wall that hurts any body, launched or not
+Config.SlamAnySpeed = 21 -- studs/s into a wall that hurts any body, launched or not
 -- A launched body slammed down onto the floor (dropped from a jump while held, a ragdoll coming
--- down from a throw or a launch): damage by how fast it came down. Tipping over where you stand
--- comes down at about 25 studs/s and doesn't hurt.
-Config.FloorSlamMinSpeed = 32
--- A body its holder drives into the floor (still held as it lands, or let go just then) hurts
--- from this speed: their arms swing it down, so it never comes down as fast as a fall.
-Config.HeldSlamMinSpeed = 20
-Config.FloorSlamDamage = 6 -- damage at FloorSlamMinSpeed (or HeldSlamMinSpeed)...
-Config.FloorSlamDamagePerSpeed = 0.7 -- ...plus this much per stud/s faster...
-Config.MaxFloorSlamDamage = 40 -- ...up to this
+-- down from a throw or a launch): its mass and how fast it came down. (A body tipping over where
+-- it stands comes down at about 25 studs/s: under this, it doesn't hurt.)
+Config.FloorSlamMinSpeed = 18
 -- Coming down on the body you're slamming (holding it, or let go of it this long ago and still
 -- next to it): it breaks your fall. No fall damage, and if you topple it's no knockdown: you can
 -- get up at once.
 Config.SlamCushionTime = 1
 
 -- Breakable props (server/PropService): crates, barrels, chairs and tables on every map. Fists,
--- feet and bodies slammed into them break them; they come back after PropRespawn seconds, and all
--- of them whenever the map changes.
+-- feet and bodies slammed into them break them (the fighter's mass and the speed, as any hit);
+-- they come back after PropRespawn seconds, and all of them whenever the map changes.
 Config.PropHealth = { Crate = 45, Barrel = 60, Chair = 30, Table = 70 }
 Config.PropMinSpeed = 16 -- studs/s (relative) before a hit hurts a prop
-Config.PropDamagePerSpeed = 1 -- prop damage per stud/s of the hit
-Config.PropBodyScale = 1.5 -- a whole body slammed into a prop hits it this much harder than a fist
-Config.PropSlamScale = 0.5 -- a body slammed into a prop takes this share of a wall slam's damage (the prop gives)
 Config.PropRespawn = 30 -- s before a broken prop comes back
 
--- Fall damage (from a height, on the feet or not; a launched body slamming down is a floor slam)
+-- Fall damage (from a height, on the feet or not; a launched body slamming down is a floor slam).
+-- A height rule, not a hit: the Rooftop's edges are ring-outs.
 Config.FallSafeHeight = 12
 Config.FallDamagePerStud = 2.2
 Config.MaxFallDamage = 70
@@ -354,8 +336,7 @@ Config.GripTwoHands = 1.6 -- both hands pull this much harder...
 Config.GripLift = 1.4 -- ...and can lift, up to this many times the body's weight
 Config.GripHeldDrive = 0.3 -- share of its walking / bracing drive a body keeps while one hand holds it...
 Config.GripHeldDrive2 = 0.15 -- ...and while both do (so the grip wins: it can't just walk off)
-Config.GripArmTone = 0.3 -- an arm someone holds: its shoulder and elbow muscles at this strength...
-Config.GripArmDamage = 0.35 -- ...and its hits (moves and mouse swings) do this share of the damage
+Config.GripArmTone = 0.3 -- an arm someone holds: its shoulder and elbow muscles at this strength (it can barely swing)
 Config.GripSlip = 10 -- studs a hand torn this far from its hold for GripSlipTime slips off (only when something has gone badly wrong)
 Config.GripSlipTime = 1
 Config.GripKnockOff = 10 -- damage a hit on a holding arm needs to knock that hand off (a weak flail doesn't)
@@ -367,8 +348,7 @@ Config.GripMaxSpin = 30 -- rad/s, the same for spin
 Config.GripLiftOff = 0.6 -- held and lifted this many studs past standing height (feet off the floor): you lose your footing and go limp
 Config.GripLetGoDown = 0.5 -- knocked down while held you can't get up; you can this long after they let go
 Config.GrabShove = 0.5 -- attacking with one hand holding shoves (this share of a two-handed throw)
-Config.ThrowDamage = 22
-Config.ThrowSpeed = 55
+Config.ThrowSpeed = 55 -- a throw does no damage of its own: whatever the body slams into does
 
 -- Procedural joint smoothing ---------------------------------------------------
 Config.HitLooseTime = 0.83 -- joint strength dip after being hit
@@ -451,8 +431,7 @@ Config.TutorialCash = 150
 -- Builds (shared/Builds.luau): rolled trade-off stats. What one point of each does:
 Config.BuildRollPrice = 150 -- Cash per roll (the first roll is free)
 Config.BuildEffects = {
-	Damage = 0.07, -- Strength: +7% damage per point...
-	Muscle = 0.03, -- ...and +3% muscle strength
+	Muscle = 0.03, -- Strength: +3% muscle strength per point (faster swings: harder hits)
 	Speed = 0.06, -- Speed: +6% walking and running speed
 	WeightSlow = 0.025, -- Weight: 2.5% slower per point...
 	KnockTaken = 0.08, -- ...knocked back 8% less...

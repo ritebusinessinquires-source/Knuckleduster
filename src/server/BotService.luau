@@ -180,7 +180,7 @@ local function detectHits(bot: Bot, live: boolean)
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), params) do
 			local victimModel = p:FindFirstAncestorOfClass("Model")
 			local victim = CombatService.Get(victimModel)
-			if victim and victim ~= f and not cur.hits[victim.model] and os.clock() >= victim.invulnUntil and Config.PartMultipliers[p.Name] then
+			if victim and victim ~= f and not cur.hits[victim.model] and os.clock() >= victim.invulnUntil and Config.HitParts[p.Name] then
 				local dist = (p.Position - tip).Magnitude
 				if not bestDist[victim] or dist < bestDist[victim] then
 					touched[victim] = p
