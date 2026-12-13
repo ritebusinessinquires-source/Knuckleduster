@@ -620,6 +620,12 @@ local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName
 	end
 end
 
+-- Sends a body flying at `velocity` (on whichever machine simulates it): a limp body is flung
+-- whole, one on its feet is shoved (it steps, or falls over).
+function CombatService.Fling(f: Fighter, velocity: Vector3)
+	knockback(f, velocity, 1, nil)
+end
+
 -- How much of a hit's damage comes off consciousness: head hits most, limbs least. Hits with no
 -- part (throws, falls) count in full.
 local function consciousnessHit(partName: string?): number
@@ -949,19 +955,63 @@ local function letGoBy(victim: Fighter, t: number, within: number): Fighter?
 	return nil
 end
 
--- Is `f` coming down on the body it's slamming (holding it, or let go of it a moment ago and still
--- right by it)? That body breaks its fall (Config.SlamCushionTime): no fall damage, no floor slam,
--- and toppling over isn't a knockdown (see fallOver).
-function CombatService.Cushioned(f: Fighter, t: number): boolean
+-- The fighter whose body lies right under `f`'s torso (between it and the floor, within a few
+-- studs), if any: what `f` is coming down on.
+local underRay = RaycastParams.new()
+underRay.FilterType = Enum.RaycastFilterType.Exclude
+local UNDER_REACH = 5
+function CombatService.BodyUnder(f: Fighter): Fighter?
+	underRay.FilterDescendantsInstances = { f.model }
+	for _, name in { "LowerTorso", "UpperTorso" } do
+		local p = f.model:FindFirstChild(name)
+		if p and p:IsA("BasePart") then
+			local r = Workspace:Raycast(p.Position, Vector3.new(0, -UNDER_REACH, 0), underRay)
+			local m = r and r.Instance:FindFirstAncestorOfClass("Model")
+			local other = m and fighters[m]
+			if other and other ~= f and not other.respawning then
+				return other
+			end
+		end
+	end
+	return nil
+end
+
+-- Who `f` is in a slam with right now, if anyone: the body it holds or held a moment ago (still
+-- right by it), or whoever holds it or let go of it a moment ago (Config.SlamCushionTime).
+function CombatService.SlamPartner(f: Fighter, t: number): Fighter?
 	local g = f.grab
 	if g and g.target.model.Parent then
-		return true
+		return g.target
+	end
+	local by = f.grabbedBy
+	if by and by.grab and by.grab.target == f then
+		return by
 	end
 	local other = f.releasedTarget
-	return other ~= nil
-		and t - f.releasedAt < Config.SlamCushionTime
-		and other.model.Parent ~= nil
-		and (other.root.Position - f.root.Position).Magnitude < 7
+	if other and t - f.releasedAt < Config.SlamCushionTime and other.model.Parent and (other.root.Position - f.root.Position).Magnitude < 7 then
+		return other
+	end
+	return letGoBy(f, t, Config.SlamCushionTime)
+end
+
+-- Is `f`'s fall broken by the body it's in a slam with (Config.SlamCushionTime)? Whoever ends up
+-- on top is: the body under it took the landing, whichever of the two did the slamming. Side by
+-- side, the slammer is (build 51: it came down on the body it slammed); the body it slammed isn't.
+-- Broken, it takes no fall damage and no floor slam, and toppling over isn't a knockdown (see
+-- fallOver). The body underneath takes the floor slam with the weight on top of it
+-- (server/SlamService).
+function CombatService.Cushioned(f: Fighter, t: number): boolean
+	local other = CombatService.SlamPartner(f, t)
+	if not other then
+		return false
+	end
+	if CombatService.BodyUnder(f) == other then
+		return true -- (on top of it)
+	end
+	if CombatService.BodyUnder(other) == f and (other.downed or other.root.AssemblyLinearVelocity.Y < -Config.FloorSlamMinSpeed * 0.5) then
+		return false -- (it came down on us: limp or falling, not just standing over us)
+	end
+	return (f.grab ~= nil and f.grab.target == other) or f.releasedTarget == other
 end
 
 -- Who gets the credit for the world hurting `victim` right now (see WorldDamage), and the kill

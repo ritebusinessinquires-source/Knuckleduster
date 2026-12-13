@@ -96,6 +96,14 @@ local CLIPS: { [string]: { { number } } } = {
 	BodyThud = { -- a body hitting the floor hard
 		{ 9113524242, 0.252, 1.0, 0.7 },
 	},
+	Shatter = { -- a window smashed: a crash and the glass raining down
+		{ 9114590265, 0, 1.6, 2.6 },
+		{ 9114590269, 0.22, 1.6, 2.3 },
+		{ 9114590476, 0.33, 1.1, 0.8 },
+	},
+	GlassCrack = { -- a pane cracking (the first crack of a plate going)
+		{ 9114590476, 0.33, 0.28, 0.6 },
+	},
 }
 Sfx.Clips = CLIPS
 

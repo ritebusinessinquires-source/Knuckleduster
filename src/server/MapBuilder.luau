@@ -1,10 +1,12 @@
 --!strict
--- Builds the arenas from code at server start: the Courtyard (key "Pit"), Rooftop, Bar, the
--- Training gym, the tutorial ring and the admin test room. Each stands in its own backdrop
--- (countryside or city stretching off into the haze: nobody fights on a platform floating in the
--- sky). The arenas have breakable props (crates, barrels, chairs, tables: server/PropService) and
--- hazards (server/HazardService): the Rooftop's open edges and steam vent, the Courtyard's fire
--- pit, the Bar's fireplace and fuse box.
+-- Builds the arenas from code at server start: the Courtyard (key "Pit"), the Rooftop, the Office
+-- tower, the Foundry, the Training gym, the tutorial ring and the admin test room. Each stands in
+-- its own backdrop (countryside or city stretching off into the haze: nobody fights on a platform
+-- floating in the sky). The arenas have breakable props (crates, barrels, chairs, tables:
+-- server/PropService), glass that smashes (the Office's: server/WindowService) and hazards
+-- (server/HazardService): the Rooftop's open edges and steam vent, the Office's windows and the
+-- long drop behind them, the Courtyard's fire pit, the Foundry's belts into the furnace's fire,
+-- its steam vents and fuse box.
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
 local CollectionService = game:GetService("CollectionService")
@@ -12,6 +14,7 @@ local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 
 local PropService = require(script.Parent.PropService)
+local WindowService = require(script.Parent.WindowService)
 
 local MapBuilder = {}
 
@@ -24,7 +27,7 @@ export type MapInfo = {
 }
 
 MapBuilder.Maps = {} :: { [string]: MapInfo }
-MapBuilder.Order = { "Pit", "Rooftop", "Bar" }
+MapBuilder.Order = { "Pit", "Rooftop", "Office", "Foundry" }
 MapBuilder.Training = nil :: MapInfo?
 MapBuilder.DummySpots = {} :: { CFrame }
 MapBuilder.Admin = nil :: MapInfo?
@@ -133,9 +136,10 @@ end
 
 local BACKDROP = 1900
 
--- The ground under and around a map, its top just under the arena's floor.
+-- The ground under and around a map, its top just under the arena's floor. (Thick: a body
+-- falling off a tower lands on it at 200 studs/s and must not go through.)
 local function backdropGround(parent: Instance, c: Vector3, color: Color3, material: Enum.Material)
-	part(parent, { Name = "Backdrop", Size = Vector3.new(BACKDROP, 2, BACKDROP), CFrame = CFrame.new(c + Vector3.new(0, -1.4, 0)), Color = color, Material = material })
+	part(parent, { Name = "Backdrop", Size = Vector3.new(BACKDROP, 20, BACKDROP), CFrame = CFrame.new(c + Vector3.new(0, -10.4, 0)), Color = color, Material = material })
 end
 
 local function scenery(parent: Instance, props: { [string]: any }): BasePart
@@ -246,6 +250,19 @@ local function building(parent: Instance, rng: Random, base: Vector3, look: Vect
 	local tone = TONES[rng:NextInteger(1, #TONES)]
 	scenery(parent, { Name = "Building", Size = Vector3.new(w, h, d), CFrame = cf, Color = tone.color, Material = tone.material })
 	scenery(parent, { Name = "Cornice", Size = Vector3.new(w + 0.8, 0.8, d + 0.8), CFrame = cf * CFrame.new(0, h / 2, 0), Color = tone.color:Lerp(Color3.new(0, 0, 0), 0.25), Material = tone.material })
+	if h > 120 then
+		-- a tower: glass from the lobby up
+		scenery(parent, {
+			Name = "Glass",
+			Size = Vector3.new(w - 2.4, h - 12, 0.3),
+			CFrame = cf * CFrame.new(0, 4, -d / 2 - 0.1),
+			Color = Color3.fromRGB(70, 92, 116),
+			Material = Enum.Material.Glass,
+			Reflectance = 0.2,
+			CastShadow = false,
+		})
+		return
+	end
 	local floors = math.min(14, math.floor((h - 4) / 5))
 	for k = 1, floors do
 		scenery(parent, {
@@ -261,8 +278,21 @@ local function building(parent: Instance, rng: Random, base: Vector3, look: Vect
 end
 
 -- A city block all round: a sidewalk, buildings shoulder to shoulder just outside the arena
--- (`inner` studs from the middle: they hide the invisible walls), towers further off.
-local function city(parent: Instance, c: Vector3, rng: Random, inner: number)
+-- (`inner` studs from the middle: they hide the invisible walls), towers further off. `c` is on
+-- the street. `opts.tall` scales every building's height (downtown: towers); `opts.clear` =
+-- {lo, hi} (world heights): no roof between them, so none can catch a body thrown off the map
+-- before the fall kills it (a roof that would be there is lowered under `lo`).
+type CityOpts = { tall: number?, clear: { number }? }
+local function city(parent: Instance, c: Vector3, rng: Random, inner: number, opts: CityOpts?)
+	local tall = opts and opts.tall or 1
+	local clear = opts and opts.clear
+	local function height(lo: number, hi: number): number
+		local h = rng:NextNumber(lo, hi) * tall
+		if clear and c.Y + h > clear[1] and c.Y + h < clear[2] then
+			h = clear[1] - c.Y - rng:NextNumber(4, 24)
+		end
+		return h
+	end
 	backdropGround(parent, c, Color3.fromRGB(64, 64, 70), Enum.Material.Asphalt)
 	for side = 0, 3 do
 		local a = side * math.pi / 2
@@ -283,14 +313,14 @@ local function city(parent: Instance, c: Vector3, rng: Random, inner: number)
 			if math.abs(t + w / 2) > 9 then
 				local d = rng:NextNumber(18, 30)
 				local base = c + along * (t + w / 2) + out * (inner + 9 + d / 2)
-				building(parent, rng, base, base - out * 50, w - 0.4, d, rng:NextNumber(28, 80))
+				building(parent, rng, base, base - out * 50, w - 0.4, d, height(28, 80))
 			end
 			t += w
 		end
 		-- down that street: more buildings either side, fading off
 		for k = 1, 6 do
 			for _, s in { -1, 1 } do
-				local h = rng:NextNumber(30, 110)
+				local h = height(30, 110)
 				local pos = c + out * (inner + 50 + k * 34) + along * (s * 24)
 				building(parent, rng, pos, pos - along * s, 30, 28, h)
 			end
@@ -300,7 +330,7 @@ local function city(parent: Instance, c: Vector3, rng: Random, inner: number)
 	for _ = 1, 40 do
 		local pos = ringPoint(rng, c, 300, 760)
 		local w = rng:NextNumber(30, 60)
-		building(parent, rng, pos, c, w, w, rng:NextNumber(80, 300))
+		building(parent, rng, pos, c, w, w, height(80, 300))
 	end
 end
 
@@ -436,30 +466,6 @@ local function fuseBox(parent: Instance, pos: Vector3, out: Vector3)
 	light.Brightness = 1.5
 	light.Parent = box
 	hazardZone(m, "Shock", face * CFrame.new(0, -0.5, -1.4), Vector3.new(4, 6, 3))
-	m.Parent = parent
-end
-
--- A fireplace set into a wall (facing `out`): a stone surround, a hearth and a fire.
-local function fireplace(parent: Instance, pos: Vector3, out: Vector3)
-	local m = Instance.new("Model")
-	m.Name = "Fireplace"
-	local face = CFrame.lookAt(pos, pos + out)
-	local stone = Color3.fromRGB(110, 104, 98)
-	for _, x in { -4.8, 4.8 } do
-		part(m, { Name = "Jamb", Size = Vector3.new(1.6, 8, 2), CFrame = face * CFrame.new(x, 4, -1), Color = stone, Material = Enum.Material.Cobblestone })
-	end
-	part(m, { Name = "Mantel", Size = Vector3.new(12, 1.4, 2.6), CFrame = face * CFrame.new(0, 8.6, -1.2), Color = Color3.fromRGB(70, 46, 32), Material = Enum.Material.Wood })
-	part(m, { Name = "Back", Size = Vector3.new(8, 8, 0.6), CFrame = face * CFrame.new(0, 4, 0.2), Color = Color3.fromRGB(30, 26, 24), Material = Enum.Material.Slate })
-	local hearth = part(m, {
-		Name = "Hearth",
-		Size = Vector3.new(8, 0.3, 3.6),
-		CFrame = face * CFrame.new(0, 0.15, -1.6),
-		Color = Color3.fromRGB(255, 96, 30),
-		Material = Enum.Material.Neon,
-		CanCollide = false,
-	})
-	flames(hearth, 6)
-	hazardZone(m, "Fire", face * CFrame.new(0, 2.5, -1.8), Vector3.new(7.6, 5, 3.6))
 	m.Parent = parent
 end
 
@@ -710,187 +716,614 @@ local function buildPit(): MapInfo
 	return { name = "Pit", display = "The Courtyard", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
 end
 
--- Rooftop: two levels joined by stairs and railings ------------------------------------------
+-- Rooftop ----------------------------------------------------------------------------------
+-- The roof of a tall building, the street 110 studs down. Railings only at the corners; between
+-- them a knee-high yellow lip and then nothing: thrown over the edge, a body falls to the street
+-- and dies (Config.LethalFall). A stairwell hut, a water tank on stilts, AC units, a skylight and a
+-- billboard to slam into; a steam vent near the front edge blasts whoever is on it toward the
+-- drop. All round, across the streets, the roofs of the next blocks: every one of them well below
+-- (a deadly drop too) or a tower going up past this one.
+local ROOF_DROP = 110
+
 local function buildRooftop(): MapInfo
 	local c = Vector3.new(2000, 0, 0)
 	local model = Instance.new("Model")
 	model.Name = "Rooftop"
+	local HX, HZ = 36, 28
 	local concrete = Color3.fromRGB(120, 120, 128)
-	part(model, { Name = "Street", Size = Vector3.new(110, 2, 110), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(60, 60, 66), Material = Enum.Material.Asphalt })
-	-- the building; its roof is the upper level (y = 22)
-	local roofY = 22
-	local bPos = c + Vector3.new(0, roofY / 2, -18)
-	part(model, { Name = "Building", Size = Vector3.new(56, roofY, 40), CFrame = CFrame.new(bPos), Color = Color3.fromRGB(150, 95, 75), Material = Enum.Material.Brick })
-	part(model, { Name = "Roof", Size = Vector3.new(56, 0.6, 40), CFrame = CFrame.new(c + Vector3.new(0, roofY + 0.3, -18)), Color = concrete, Material = Enum.Material.Concrete })
-	-- the roof edge: railings only at the corners, and between them nothing but a knee-high
-	-- yellow lip. Thrown over it you fall to the street, and a fall that far kills
-	-- (Config.LethalFall).
 	local railColor = Color3.fromRGB(40, 40, 44)
-	local function rail(cf: CFrame, len: number)
-		part(model, { Name = "Rail", Size = Vector3.new(len, 0.4, 0.4), CFrame = cf + Vector3.new(0, 3, 0), Color = railColor, Material = Enum.Material.Metal })
-		part(model, { Name = "RailBase", Size = Vector3.new(len, 1, 0.5), CFrame = cf + Vector3.new(0, 0.5, 0), Color = railColor, Material = Enum.Material.Metal })
-	end
-	local function lip(cf: CFrame, len: number)
-		part(model, { Name = "Ledge", Size = Vector3.new(len, 0.5, 0.6), CFrame = cf + Vector3.new(0, 0.25, 0), Color = Color3.fromRGB(230, 190, 40), Material = Enum.Material.SmoothPlastic })
-	end
-	local top = roofY + 0.6
-	local side = CFrame.Angles(0, math.rad(90), 0)
-	-- front (z = 2): corners railed, 36 studs open in the middle
-	rail(CFrame.new(c + Vector3.new(-22, top, 1.75)), 8)
-	rail(CFrame.new(c + Vector3.new(22, top, 1.75)), 8)
-	lip(CFrame.new(c + Vector3.new(0, top, 1.7)), 36)
-	-- back (z = -38)
-	rail(CFrame.new(c + Vector3.new(-17, top, -37.75)), 18)
-	rail(CFrame.new(c + Vector3.new(17, top, -37.75)), 18)
-	lip(CFrame.new(c + Vector3.new(0, top, -37.7)), 16)
-	-- west (x = -28)
-	rail(CFrame.new(c + Vector3.new(-27.75, top, -32)) * side, 12)
-	rail(CFrame.new(c + Vector3.new(-27.75, top, -4)) * side, 12)
-	lip(CFrame.new(c + Vector3.new(-27.7, top, -18)) * side, 16)
-	-- east (x = 28): open from the stair landing to the front corner
-	lip(CFrame.new(c + Vector3.new(27.7, top, -15)) * side, 34)
-	-- ramp stairs up the east side: ground at z = +10, roof landing at z = -36
-	local rampLen = 46
-	local rampAngle = math.atan(roofY / rampLen)
-	local slopeLen = math.sqrt(rampLen ^ 2 + roofY ^ 2)
-	local rampCf = CFrame.new(c + Vector3.new(45, roofY / 2 - 0.4, -13)) * CFrame.Angles(rampAngle, 0, 0)
-	part(model, { Name = "Stairs", Size = Vector3.new(10, 1, slopeLen), CFrame = rampCf, Color = concrete, Material = Enum.Material.Concrete })
-	for i = 0, 22 do
-		local z = 10 - i * (rampLen / 22)
-		local y = roofY * (10 - z) / rampLen
-		part(model, { Name = "Step", Size = Vector3.new(10, 0.4, 1.6), CFrame = CFrame.new(c + Vector3.new(45, y + 0.2, z)), Color = Color3.fromRGB(100, 100, 108), Material = Enum.Material.Concrete, CanCollide = false })
-	end
-	part(model, { Name = "StairRail", Size = Vector3.new(0.4, 0.4, slopeLen), CFrame = rampCf * CFrame.new(5, 3.5, 0), Color = railColor, Material = Enum.Material.Metal })
-	part(model, { Name = "Landing", Size = Vector3.new(24, 0.6, 9), CFrame = CFrame.new(c + Vector3.new(39, roofY + 0.3, -37)), Color = concrete, Material = Enum.Material.Concrete })
-	-- rooftop clutter
-	part(model, { Name = "AC", Size = Vector3.new(6, 4, 5), CFrame = CFrame.new(c + Vector3.new(-12, top + 2, -28)), Color = Color3.fromRGB(180, 180, 185), Material = Enum.Material.DiamondPlate })
-	part(model, { Name = "WaterTank", Shape = Enum.PartType.Cylinder, Size = Vector3.new(8, 7, 7), CFrame = CFrame.new(c + Vector3.new(16, top + 4, -30)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(110, 80, 60), Material = Enum.Material.Wood })
-	-- street boundary: the fronts of the buildings all round (city(), below), the sidewalk in
-	-- front of them included (and across the side streets)
-	for _, d in { Vector3.new(64.5, 0, 0), Vector3.new(-64.5, 0, 0), Vector3.new(0, 0, 64.5), Vector3.new(0, 0, -64.5) } do
-		local size = if d.X ~= 0 then Vector3.new(1, 80, 130) else Vector3.new(130, 80, 1)
-		wall(model, CFrame.new(c + d + Vector3.new(0, 40, 0)), size)
-	end
-	for _, x in { -40, -20, 0, 20, 40 } do
-		local lamp = part(model, { Name = "Lamp", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(c + Vector3.new(x, 14, 30)), Color = Color3.fromRGB(255, 230, 170), Material = Enum.Material.Neon, CanCollide = false })
-		part(model, { Name = "LampPost", Size = Vector3.new(0.6, 14, 0.6), CFrame = CFrame.new(c + Vector3.new(x, 7, 30)), Color = railColor, Material = Enum.Material.Metal })
-		local light = Instance.new("PointLight")
-		light.Range = 26
-		light.Brightness = 1.2
-		light.Parent = lamp
-	end
-	sign(model, CFrame.new(c + Vector3.new(0, 14, 2.4)), "ROOFTOP", Color3.fromRGB(120, 220, 255))
-	-- a steam vent near the open front edge: it blasts whoever stands on it up and that way
-	steamVent(model, CFrame.lookAt(c + Vector3.new(-6, top, -9), c + Vector3.new(-6, top, 2)))
-	city(model, c, Random.new(23), 55)
+	local brick = Color3.fromRGB(150, 95, 75)
 
-	-- breakable props: crates by the AC unit, barrels by the water tank, a table and chairs on the
-	-- roof; crates, barrels and two cafe tables down on the street
-	crateStack("Rooftop", CFrame.new(c + Vector3.new(-21, top, -33)), 3)
-	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(22, top, -24)))
-	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(24.5, top, -21)))
-	PropService.Spot("Rooftop", "Table", CFrame.new(c + Vector3.new(6, top, -6)))
-	PropService.Spot("Rooftop", "Chair", CFrame.lookAt(c + Vector3.new(1.5, top, -6), c + Vector3.new(6, top, -6)))
-	PropService.Spot("Rooftop", "Chair", CFrame.lookAt(c + Vector3.new(10.5, top, -6), c + Vector3.new(6, top, -6)))
-	crateStack("Rooftop", CFrame.new(c + Vector3.new(-46, 0, -46)), 3)
-	crateStack("Rooftop", CFrame.lookAt(c + Vector3.new(-46, 0, 44), c), 2)
-	for _, x in { -44, -41.5 } do
-		PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(x, 0, 8)))
-	end
-	for _, pos in { Vector3.new(30, 0, 44), Vector3.new(-8, 0, 44) } do
-		PropService.Spot("Rooftop", "Table", CFrame.new(c + pos))
-		for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
-			PropService.Spot("Rooftop", "Chair", CFrame.lookAt(c + pos + o, c + pos))
+	-- the building: its roof is the arena (top at y = 0)
+	part(model, { Name = "Roof", Size = Vector3.new(HX * 2, 1, HZ * 2), CFrame = CFrame.new(c + Vector3.new(0, -0.5, 0)), Color = concrete, Material = Enum.Material.Concrete })
+	part(model, { Name = "Building", Size = Vector3.new(HX * 2 - 0.6, ROOF_DROP - 1, HZ * 2 - 0.6), CFrame = CFrame.new(c + Vector3.new(0, -(ROOF_DROP + 1) / 2, 0)), Color = brick, Material = Enum.Material.Brick })
+	part(model, { Name = "Cornice", Size = Vector3.new(HX * 2 + 0.8, 1.2, HZ * 2 + 0.8), CFrame = CFrame.new(c + Vector3.new(0, -1.6, 0)), Color = Color3.fromRGB(110, 70, 56), Material = Enum.Material.Concrete })
+	-- rows of windows down every face
+	local faces: { { at: Vector3, len: number } } = {
+		{ at = Vector3.new(0, 0, HZ), len = HX * 2 },
+		{ at = Vector3.new(0, 0, -HZ), len = HX * 2 },
+		{ at = Vector3.new(HX, 0, 0), len = HZ * 2 },
+		{ at = Vector3.new(-HX, 0, 0), len = HZ * 2 },
+	}
+	for _, f in faces do
+		local out = f.at.Unit
+		for y = -ROOF_DROP + 8, -7, 7 do
+			local pos = c + f.at - out * 0.2 + Vector3.new(0, y, 0)
+			scenery(model, {
+				Name = "Windows",
+				Size = Vector3.new(f.len - 5, 2.6, 0.3),
+				CFrame = CFrame.lookAt(pos, pos + out),
+				Color = Color3.fromRGB(58, 72, 92),
+				Material = Enum.Material.Glass,
+				Reflectance = 0.15,
+				CastShadow = false,
+			})
 		end
 	end
-	model.Parent = root
-	local spawns = {}
-	for i = 0, 3 do
-		table.insert(spawns, CFrame.lookAt(c + Vector3.new(-20 + i * 12, top + 3.5, -18), c + Vector3.new(0, top + 3.5, -18)))
-		table.insert(spawns, CFrame.lookAt(c + Vector3.new(-30 + i * 18, 3.5, 22), c + Vector3.new(0, 3.5, 0)))
+
+	-- the roof edge: railings round the corners, a yellow lip between them (and the drop)
+	local function rail(from: Vector3, to: Vector3)
+		local mid = (from + to) / 2
+		local len = (to - from).Magnitude
+		local cf = CFrame.lookAt(mid, mid + (to - from)) * CFrame.Angles(0, math.rad(90), 0)
+		part(model, { Name = "Rail", Size = Vector3.new(len, 0.4, 0.4), CFrame = cf + Vector3.new(0, 3.2, 0), Color = railColor, Material = Enum.Material.Metal })
+		part(model, { Name = "RailMid", Size = Vector3.new(len, 0.25, 0.25), CFrame = cf + Vector3.new(0, 1.8, 0), Color = railColor, Material = Enum.Material.Metal })
+		for k = 0, 2 do
+			part(model, { Name = "RailPost", Size = Vector3.new(0.35, 3.2, 0.35), CFrame = CFrame.new(from:Lerp(to, k / 2) + Vector3.new(0, 1.6, 0)), Color = railColor, Material = Enum.Material.Metal })
+		end
 	end
-	return { name = "Rooftop", display = "Rooftop", spawns = spawns, center = c, model = model }
+	local function lip(from: Vector3, to: Vector3)
+		local mid = (from + to) / 2
+		local cf = CFrame.lookAt(mid, mid + (to - from)) * CFrame.Angles(0, math.rad(90), 0)
+		part(model, { Name = "Ledge", Size = Vector3.new((to - from).Magnitude, 0.5, 0.6), CFrame = cf + Vector3.new(0, 0.25, 0), Color = Color3.fromRGB(230, 190, 40), Material = Enum.Material.SmoothPlastic })
+	end
+	local RAILED = 10 -- studs of railing each way from a corner
+	local ex, ez = HX - 0.3, HZ - 0.3
+	for _, sx in { -1, 1 } do
+		for _, sz in { -1, 1 } do
+			local corner = c + Vector3.new(sx * ex, 0, sz * ez)
+			rail(corner, corner - Vector3.new(sx * RAILED, 0, 0))
+			rail(corner, corner - Vector3.new(0, 0, sz * RAILED))
+		end
+	end
+	for _, sz in { -1, 1 } do
+		lip(c + Vector3.new(-ex + RAILED, 0, sz * ez), c + Vector3.new(ex - RAILED, 0, sz * ez))
+	end
+	for _, sx in { -1, 1 } do
+		lip(c + Vector3.new(sx * ex, 0, -ez + RAILED), c + Vector3.new(sx * ex, 0, ez - RAILED))
+	end
+
+	-- the stairwell hut (the way down: its door is locked)
+	local hut = c + Vector3.new(-24, 0, -17)
+	part(model, { Name = "Stairwell", Size = Vector3.new(10, 9, 8), CFrame = CFrame.new(hut + Vector3.new(0, 4.5, 0)), Color = brick, Material = Enum.Material.Brick })
+	part(model, { Name = "StairwellRoof", Size = Vector3.new(11, 0.6, 9), CFrame = CFrame.new(hut + Vector3.new(0, 9.3, 0)), Color = concrete, Material = Enum.Material.Concrete })
+	part(model, { Name = "Door", Size = Vector3.new(0.2, 7, 3.6), CFrame = CFrame.new(hut + Vector3.new(5.05, 3.5, 0.5)), Color = Color3.fromRGB(70, 74, 80), Material = Enum.Material.DiamondPlate })
+	local lamp = part(model, { Name = "DoorLamp", Size = Vector3.new(0.6, 0.6, 1.2), CFrame = CFrame.new(hut + Vector3.new(5.3, 7.8, 0.5)), Color = Color3.fromRGB(255, 230, 170), Material = Enum.Material.Neon, CanCollide = false })
+	local light = Instance.new("PointLight")
+	light.Range = 18
+	light.Brightness = 1.2
+	light.Color = Color3.fromRGB(255, 220, 170)
+	light.Parent = lamp
+
+	-- the water tank on its stilts (you can be thrown under it, or into a leg)
+	local tank = c + Vector3.new(24, 0, -17)
+	for _, o in { Vector3.new(3, 0, 3), Vector3.new(-3, 0, 3), Vector3.new(3, 0, -3), Vector3.new(-3, 0, -3) } do
+		part(model, { Name = "TankLeg", Size = Vector3.new(0.8, 8, 0.8), CFrame = CFrame.new(tank + o + Vector3.new(0, 4, 0)), Color = railColor, Material = Enum.Material.Metal })
+	end
+	part(model, { Name = "TankDeck", Size = Vector3.new(8.4, 0.6, 8.4), CFrame = CFrame.new(tank + Vector3.new(0, 8.3, 0)), Color = Color3.fromRGB(70, 60, 50), Material = Enum.Material.WoodPlanks })
+	local up = CFrame.Angles(0, 0, math.rad(90))
+	part(model, { Name = "WaterTank", Shape = Enum.PartType.Cylinder, Size = Vector3.new(9, 7.6, 7.6), CFrame = CFrame.new(tank + Vector3.new(0, 13.1, 0)) * up, Color = Color3.fromRGB(110, 80, 60), Material = Enum.Material.Wood })
+	part(model, { Name = "TankLid", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.6, 8.2, 8.2), CFrame = CFrame.new(tank + Vector3.new(0, 17.9, 0)) * up, Color = Color3.fromRGB(80, 60, 46), Material = Enum.Material.Wood })
+	for _, y in { 10.4, 15.6 } do
+		part(model, { Name = "Hoop", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.3, 7.8, 7.8), CFrame = CFrame.new(tank + Vector3.new(0, y, 0)) * up, Color = Color3.fromRGB(60, 58, 56), Material = Enum.Material.Metal })
+	end
+
+	-- AC units, a skylight, vent pipes, the billboard
+	for _, x in { -4, 6 } do
+		local at = c + Vector3.new(x, 0, -22)
+		part(model, { Name = "AC", Size = Vector3.new(6, 4, 5), CFrame = CFrame.new(at + Vector3.new(0, 2, 0)), Color = Color3.fromRGB(180, 180, 185), Material = Enum.Material.DiamondPlate })
+		part(model, { Name = "Fan", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.3, 3.4, 3.4), CFrame = CFrame.new(at + Vector3.new(0, 4.15, 0)) * up, Color = Color3.fromRGB(50, 52, 56), Material = Enum.Material.Metal })
+	end
+	local sky = c + Vector3.new(-20, 0, 8)
+	part(model, { Name = "SkylightFrame", Size = Vector3.new(8, 1.4, 8), CFrame = CFrame.new(sky + Vector3.new(0, 0.7, 0)), Color = concrete, Material = Enum.Material.Concrete })
+	part(model, { Name = "Skylight", Size = Vector3.new(7.2, 0.2, 7.2), CFrame = CFrame.new(sky + Vector3.new(0, 1.5, 0)), Color = Color3.fromRGB(150, 190, 210), Material = Enum.Material.Glass, Transparency = 0.4 })
+	for _, o in { Vector3.new(30, 0, -24), Vector3.new(31.6, 0, -21.6) } do
+		part(model, { Name = "VentPipe", Shape = Enum.PartType.Cylinder, Size = Vector3.new(2.6, 1, 1), CFrame = CFrame.new(c + o + Vector3.new(0, 1.3, 0)) * up, Color = Color3.fromRGB(150, 150, 156), Material = Enum.Material.Metal })
+	end
+	for _, x in { -7, 7 } do
+		part(model, { Name = "BillboardPost", Size = Vector3.new(0.8, 10, 0.8), CFrame = CFrame.new(c + Vector3.new(x, 5, -HZ + 1.5)), Color = railColor, Material = Enum.Material.Metal })
+	end
+	sign(model, CFrame.new(c + Vector3.new(0, 10, -HZ + 1.2)), "ROOFTOP", Color3.fromRGB(120, 220, 255))
+	-- a steam vent near the open front edge: it blasts whoever stands on it up and over
+	steamVent(model, CFrame.lookAt(c + Vector3.new(12, 0, 18), c + Vector3.new(12, 0, HZ)))
+	-- the next blocks across the streets: roofs well below this one, towers above it
+	city(model, c + Vector3.new(0, -ROOF_DROP, 0), Random.new(23), 58, { tall = 1.5, clear = { -34, 26 } })
+
+	-- breakable props: crates by the stairwell and in a corner, barrels by the water tank and in
+	-- the other corner, a table and chairs
+	crateStack("Rooftop", CFrame.lookAt(c + Vector3.new(-24, 0, -8), c), 3)
+	crateStack("Rooftop", CFrame.lookAt(c + Vector3.new(-29, 0, 21), c), 2)
+	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(17, 0, -24)))
+	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(19.6, 0, -25.4)))
+	PropService.Spot("Rooftop", "Barrel", CFrame.new(c + Vector3.new(30, 0, 21)))
+	local tablePos = c + Vector3.new(22, 0, 6)
+	PropService.Spot("Rooftop", "Table", CFrame.new(tablePos))
+	for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
+		PropService.Spot("Rooftop", "Chair", CFrame.lookAt(tablePos + o, tablePos))
+	end
+	model.Parent = root
+	return { name = "Rooftop", display = "Rooftop", spawns = ring(c + Vector3.new(0, 0, 2), 13, 8, 3.5), center = c, model = model }
 end
 
--- Bar ------------------------------------------------------------------------------------
-local function buildBar(): MapInfo
-	local c = Vector3.new(-2000, 0, 0)
-	local model = Instance.new("Model")
-	model.Name = "Bar"
-	local W, D, H = 84, 64, 18
-	part(model, { Name = "Floor", Size = Vector3.new(W, 2, D), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(110, 72, 45), Material = Enum.Material.WoodPlanks })
-	local wallColor = Color3.fromRGB(90, 50, 45)
-	for _, w in {
-		{ Vector3.new(0, H / 2, -D / 2), Vector3.new(W, H, 1) },
-		{ Vector3.new(0, H / 2, D / 2), Vector3.new(W, H, 1) },
-		{ Vector3.new(-W / 2, H / 2, 0), Vector3.new(1, H, D) },
-		{ Vector3.new(W / 2, H / 2, 0), Vector3.new(1, H, D) },
-	} do
-		part(model, { Name = "Wall", Size = w[2], CFrame = CFrame.new(c + w[1]), Color = wallColor, Material = Enum.Material.Brick })
-		wall(model, CFrame.new(c + w[1] + Vector3.new(0, H, 0)), w[2] + Vector3.new(0, H, 0))
+-- Glass that breaks (server/WindowService): a pane is one anchored part, its thin side along
+-- `cf`'s Z, tagged for the service with the map it is on.
+local GLASS = Color3.fromRGB(170, 205, 225)
+local function pane(parent: Instance, map: string, cf: CFrame, size: Vector3, transparency: number)
+	local p = part(parent, {
+		Name = "Window",
+		CFrame = cf,
+		Size = size,
+		Color = GLASS,
+		Material = Enum.Material.Glass,
+		Transparency = transparency,
+		Reflectance = 0.1,
+		CastShadow = false,
+	})
+	p:SetAttribute("KD_Map", map)
+	CollectionService:AddTag(p, WindowService.Tag)
+end
+
+-- A wall of glass panes on the floor from `a` to `b`, `count` panes between thin steel posts,
+-- `tall` high; pane number `door` (if any) left open.
+local function glassWall(parent: Instance, map: string, a: Vector3, b: Vector3, count: number, tall: number, transparency: number, door: number?)
+	local step = (b - a) / count
+	local across = step.Unit
+	local steel = Color3.fromRGB(58, 62, 68)
+	for i = 0, count do
+		part(parent, { Name = "Mullion", Size = Vector3.new(0.5, tall, 0.5), CFrame = CFrame.new(a + step * i + Vector3.new(0, tall / 2, 0)), Color = steel, Material = Enum.Material.Metal })
 	end
-	-- beams (open ceiling keeps the camera free)
-	for i = -3, 3 do
-		part(model, { Name = "Beam", Size = Vector3.new(1, 1, D), CFrame = CFrame.new(c + Vector3.new(i * 12, H, 0)), Color = Color3.fromRGB(60, 40, 28), Material = Enum.Material.Wood })
+	for i = 1, count do
+		if i == door then
+			continue
+		end
+		local mid = a + step * (i - 0.5)
+		local frame = CFrame.fromMatrix(mid, across, Vector3.yAxis)
+		part(parent, { Name = "Sill", Size = Vector3.new(step.Magnitude, 0.5, 0.6), CFrame = frame * CFrame.new(0, 0.25, 0), Color = steel, Material = Enum.Material.Metal })
+		part(parent, { Name = "Head", Size = Vector3.new(step.Magnitude, 0.4, 0.6), CFrame = frame * CFrame.new(0, tall - 0.2, 0), Color = steel, Material = Enum.Material.Metal })
+		pane(parent, map, frame * CFrame.new(0, 0.5 + (tall - 0.9) / 2, 0), Vector3.new(step.Magnitude - 0.5, tall - 0.9, 0.3), transparency)
 	end
-	-- bar counter along the back wall
-	part(model, { Name = "Counter", Size = Vector3.new(50, 4, 3), CFrame = CFrame.new(c + Vector3.new(0, 2, -D / 2 + 6)), Color = Color3.fromRGB(70, 42, 28), Material = Enum.Material.Wood })
-	part(model, { Name = "CounterTop", Size = Vector3.new(51, 0.4, 3.6), CFrame = CFrame.new(c + Vector3.new(0, 4.2, -D / 2 + 6)), Color = Color3.fromRGB(40, 28, 22), Material = Enum.Material.Marble })
-	part(model, { Name = "Shelf", Size = Vector3.new(40, 0.5, 2), CFrame = CFrame.new(c + Vector3.new(0, 8, -D / 2 + 1.5)), Color = Color3.fromRGB(70, 42, 28), Material = Enum.Material.Wood })
-	for i = -9, 9 do
-		part(model, {
-			Name = "Bottle",
-			Size = Vector3.new(0.5, 1.4, 0.5),
-			CFrame = CFrame.new(c + Vector3.new(i * 2, 9, -D / 2 + 1.5)),
-			Color = Color3.fromHSV((i + 10) / 20, 0.6, 0.7),
-			Material = Enum.Material.Glass,
-			Transparency = 0.2,
+end
+
+-- A potted plant.
+local function plant(parent: Instance, pos: Vector3)
+	part(parent, {
+		Name = "Pot",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(2, 2.2, 2.2),
+		CFrame = CFrame.new(pos + Vector3.new(0, 1, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(196, 190, 180),
+		Material = Enum.Material.CeramicTiles,
+	})
+	for k, o in { Vector3.new(0, 3.2, 0), Vector3.new(0.6, 2.6, 0.4), Vector3.new(-0.5, 2.8, -0.5) } do
+		local d = 2.4 - k * 0.3
+		part(parent, {
+			Name = "Leaves",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(d, d, d),
+			CFrame = CFrame.new(pos + o),
+			Color = Color3.fromRGB(62, 120, 58),
+			Material = Enum.Material.Grass,
 			CanCollide = false,
+			CastShadow = false,
 		})
 	end
-	for _, x in { -24, -8, 8, 24 } do
-		local lamp = part(model, { Name = "Lamp", Size = Vector3.new(2, 1, 2), CFrame = CFrame.new(c + Vector3.new(x, H - 3, 4)), Color = Color3.fromRGB(255, 200, 120), Material = Enum.Material.Neon, CanCollide = false })
-		local light = Instance.new("PointLight")
-		light.Range = 28
-		light.Brightness = 1.4
-		light.Color = Color3.fromRGB(255, 200, 140)
-		light.Parent = lamp
-	end
-	sign(model, CFrame.new(c + Vector3.new(0, 13, -D / 2 + 0.8)), "THE KNUCKLE BAR", Color3.fromRGB(255, 120, 120))
-	-- hazards: a fireplace in the west wall, a sparking fuse box on the east wall
-	fireplace(model, c + Vector3.new(-W / 2 + 0.6, 0, 10), Vector3.new(1, 0, 0))
-	fuseBox(model, c + Vector3.new(W / 2 - 0.9, 4, -4), Vector3.new(-1, 0, 0))
-	model.Parent = root
-
-	-- tables with a chair either side, chairs along the counter, crates and barrels in the corners
-	for _, pos in { Vector3.new(-20, 0, 6), Vector3.new(0, 0, 10), Vector3.new(20, 0, 6), Vector3.new(-12, 0, 20), Vector3.new(12, 0, 20) } do
-		PropService.Spot("Bar", "Table", CFrame.new(c + pos))
-		for _, o in { Vector3.new(4.5, 0, 0), Vector3.new(-4.5, 0, 0) } do
-			PropService.Spot("Bar", "Chair", CFrame.lookAt(c + pos + o, c + pos))
-		end
-	end
-	for i = -5, 5, 2 do
-		PropService.Spot("Bar", "Chair", CFrame.new(c + Vector3.new(i * 4, 0, -D / 2 + 10.5)))
-	end
-	for _, x in { -1, 1 } do
-		crateStack(model.Name, CFrame.new(c + Vector3.new(x * 34, 0, -D / 2 + 4)), 3)
-		PropService.Spot("Bar", "Barrel", CFrame.new(c + Vector3.new(x * 38, 0, D / 2 - 4)))
-		PropService.Spot("Bar", "Barrel", CFrame.new(c + Vector3.new(x * 35, 0, D / 2 - 3.5)))
-	end
-	city(model, c, Random.new(31), 52)
-
-	local spawns = {}
-	for i = 0, 7 do
-		local x = -30 + (i % 4) * 20
-		local z = if i < 4 then -10 else 26
-		table.insert(spawns, CFrame.lookAt(c + Vector3.new(x, 3.5, z), c + Vector3.new(0, 3.5, 8)))
-	end
-	return { name = "Bar", display = "The Knuckle Bar", spawns = spawns, center = c, model = model }
 end
 
--- Every breakable prop on the map back where it started (the start of a round).
+-- Office ------------------------------------------------------------------------------------
+-- One floor of an office tower, 200 studs above the street. Carpet tiles, two blocks of cubicles,
+-- a glass-walled meeting room, a kitchen and lounge, the lift core in the middle; floor-to-ceiling
+-- glass all round and nothing behind it but the drop. Throw someone hard into a pane and they
+-- smash through it and fall to their death (server/WindowService, Config.LethalFall); the meeting
+-- room's glass breaks the same way. Downtown all round: towers going up past this floor, the
+-- street far below.
+local OFFICE_DROP = 200
+
+-- Six desks back to back along a spine partition, three a side, at `at`: each cell opens away
+-- from the spine, with a desk, a monitor and a chair (a prop).
+local function cubicles(model: Model, at: Vector3)
+	local fabric = Color3.fromRGB(104, 112, 126)
+	local trim = Color3.fromRGB(176, 178, 182)
+	local desk = Color3.fromRGB(196, 178, 150)
+	local CELL, TALL = 9, 5
+	local function partition(cf: CFrame, len: number)
+		part(model, { Name = "Partition", Size = Vector3.new(len, TALL, 0.4), CFrame = cf * CFrame.new(0, TALL / 2, 0), Color = fabric, Material = Enum.Material.Fabric })
+		part(model, { Name = "PartitionTrim", Size = Vector3.new(len + 0.1, 0.15, 0.5), CFrame = cf * CFrame.new(0, TALL + 0.075, 0), Color = trim, Material = Enum.Material.Metal })
+	end
+	partition(CFrame.new(at), CELL * 3)
+	for i = 0, 3 do
+		partition(CFrame.new(at + Vector3.new((i - 1.5) * CELL, 0, 0)) * CFrame.Angles(0, math.rad(90), 0), CELL * 2)
+	end
+	for _, side in { -1, 1 } do
+		for col = -1, 1 do
+			local base = at + Vector3.new(col * CELL, 0, 0)
+			-- (looking out of the spine, into the cell: -Z of `cell` is into it)
+			local cell = CFrame.lookAt(base, base + Vector3.new(0, 0, side))
+			part(model, { Name = "Desk", Size = Vector3.new(7.4, 0.3, 3.2), CFrame = cell * CFrame.new(0, 2.65, -2), Color = desk, Material = Enum.Material.Wood })
+			for _, x in { -3.5, 3.5 } do
+				part(model, { Name = "DeskSide", Size = Vector3.new(0.25, 2.5, 3), CFrame = cell * CFrame.new(x, 1.25, -2), Color = Color3.fromRGB(150, 150, 154), Material = Enum.Material.Metal })
+			end
+			part(model, { Name = "Monitor", Size = Vector3.new(2.6, 1.6, 0.2), CFrame = cell * CFrame.new(0, 3.95, -0.9), Color = Color3.fromRGB(30, 30, 34), Material = Enum.Material.SmoothPlastic })
+			part(model, {
+				Name = "Screen",
+				Size = Vector3.new(2.3, 1.3, 0.05),
+				CFrame = cell * CFrame.new(0, 3.95, -1.02),
+				Color = Color3.fromRGB(90, 140, 190),
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+			})
+			part(model, { Name = "MonitorStand", Size = Vector3.new(0.3, 0.6, 0.3), CFrame = cell * CFrame.new(0, 3.1, -0.9), Color = Color3.fromRGB(30, 30, 34), Material = Enum.Material.Metal })
+			part(model, { Name = "Keyboard", Size = Vector3.new(1.8, 0.1, 0.6), CFrame = cell * CFrame.new(0, 2.85, -2.5), Color = Color3.fromRGB(40, 40, 44), Material = Enum.Material.SmoothPlastic, CanCollide = false })
+			local seat = (cell * CFrame.new(0, 0, -5.4)).Position
+			PropService.Spot("Office", "Chair", CFrame.lookAt(seat, base))
+		end
+	end
+end
+
+local function buildOffice(): MapInfo
+	local c = Vector3.new(-2000, 0, 0)
+	local model = Instance.new("Model")
+	model.Name = "Office"
+	local rng = Random.new(19)
+	local HX, HZ, H = 64, 48, 20 -- the glass line this far from the middle; floor to ceiling
+	local concrete = Color3.fromRGB(150, 150, 154)
+	local towerGlass = Color3.fromRGB(52, 66, 84)
+	local steel = Color3.fromRGB(58, 62, 68)
+
+	-- the floor slab, carpet tiles on it, the ceiling and its lights
+	part(model, { Name = "Slab", Size = Vector3.new(HX * 2 + 0.6, 2, HZ * 2 + 0.6), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = concrete, Material = Enum.Material.Concrete })
+	local TILE = 8
+	for ix = -HX / TILE, HX / TILE - 1 do
+		for iz = -HZ / TILE, HZ / TILE - 1 do
+			local shade = if (ix + iz) % 2 == 0 then 0 else 8
+			part(model, {
+				Name = "Carpet",
+				Size = Vector3.new(TILE - 0.06, 0.04, TILE - 0.06),
+				CFrame = CFrame.new(c + Vector3.new((ix + 0.5) * TILE, 0.02, (iz + 0.5) * TILE)),
+				Color = Color3.fromRGB(70 + shade + rng:NextInteger(0, 4), 76 + shade, 88 + shade),
+				Material = Enum.Material.Carpet,
+				CanCollide = false,
+				CanQuery = false,
+				CastShadow = false,
+			})
+		end
+	end
+	part(model, { Name = "Ceiling", Size = Vector3.new(HX * 2 + 0.6, 2, HZ * 2 + 0.6), CFrame = CFrame.new(c + Vector3.new(0, H + 1, 0)), Color = Color3.fromRGB(214, 212, 206), Material = Enum.Material.Plaster })
+	for ix = -3, 3 do
+		for iz = -2, 2 do
+			local panel = part(model, {
+				Name = "LightPanel",
+				Size = Vector3.new(6, 0.2, 2),
+				CFrame = CFrame.new(c + Vector3.new(ix * 17, H - 0.1, iz * 18 + 1)),
+				Color = Color3.fromRGB(246, 246, 236),
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+				CastShadow = false,
+			})
+			if (ix + iz) % 2 == 0 then
+				local light = Instance.new("SurfaceLight")
+				light.Face = Enum.NormalId.Bottom
+				light.Range = 20
+				light.Brightness = 0.9
+				light.Angle = 120
+				light.Color = Color3.fromRGB(255, 250, 236)
+				light.Parent = panel
+			end
+		end
+	end
+
+	-- the outer wall: floor-to-ceiling glass all round (it smashes), a corner column at each corner
+	local corners = { Vector3.new(-HX, 0, -HZ), Vector3.new(HX, 0, -HZ), Vector3.new(HX, 0, HZ), Vector3.new(-HX, 0, HZ) }
+	for i, a in corners do
+		local b = corners[i % 4 + 1]
+		local count = math.floor((b - a).Magnitude / 8 + 0.5)
+		glassWall(model, "Office", c + a, c + b, count, H, 0.62)
+		part(model, { Name = "Column", Size = Vector3.new(2, H, 2), CFrame = CFrame.new(c + a + Vector3.new(0, H / 2, 0)), Color = concrete, Material = Enum.Material.Concrete })
+	end
+
+	-- the lift core in the middle: three lift doors either side, the floor number
+	local CX, CZ = 14, 9
+	part(model, { Name = "Core", Size = Vector3.new(CX * 2, H, CZ * 2), CFrame = CFrame.new(c + Vector3.new(0, H / 2, 0)), Color = Color3.fromRGB(196, 190, 180), Material = Enum.Material.Plaster })
+	for _, side in { -1, 1 } do
+		for _, x in { -8, 0, 8 } do
+			local at = c + Vector3.new(x, 0, side * (CZ + 0.1))
+			part(model, { Name = "LiftFrame", Size = Vector3.new(5, 8, 0.2), CFrame = CFrame.new(at + Vector3.new(0, 4, 0)), Color = steel, Material = Enum.Material.Metal })
+			for _, dx in { -1, 1 } do
+				part(model, { Name = "LiftDoor", Size = Vector3.new(1.95, 7.4, 0.2), CFrame = CFrame.new(at + Vector3.new(dx * 1.02, 3.7, side * 0.1)), Color = Color3.fromRGB(176, 180, 186), Material = Enum.Material.Metal })
+			end
+			part(model, { Name = "LiftLight", Size = Vector3.new(1, 0.4, 0.1), CFrame = CFrame.new(at + Vector3.new(0, 8.6, side * 0.1)), Color = Color3.fromRGB(255, 190, 90), Material = Enum.Material.Neon, CanCollide = false })
+		end
+	end
+	sign(model, CFrame.lookAt(c + Vector3.new(0, 12.5, CZ + 0.4), c + Vector3.new(0, 12.5, CZ + 5)), "FLOOR 52", Color3.fromRGB(236, 196, 104))
+	sign(model, CFrame.lookAt(c + Vector3.new(0, 12.5, -CZ - 0.4), c + Vector3.new(0, 12.5, -CZ - 5)), "FLOOR 52", Color3.fromRGB(236, 196, 104))
+	for _, x in { -40, 40 } do
+		for _, z in { -8, 8 } do
+			part(model, { Name = "Column", Size = Vector3.new(2.4, H, 2.4), CFrame = CFrame.new(c + Vector3.new(x, H / 2, z)), Color = concrete, Material = Enum.Material.Concrete })
+		end
+	end
+
+	-- the west half: two blocks of cubicles, crates of supplies by the windows between them
+	cubicles(model, c + Vector3.new(-38, 0, -26))
+	cubicles(model, c + Vector3.new(-38, 0, 26))
+	crateStack("Office", CFrame.lookAt(c + Vector3.new(-55, 0, 2), c), 3)
+	-- a copier against the core
+	part(model, { Name = "Copier", Size = Vector3.new(3, 3.6, 4.4), CFrame = CFrame.new(c + Vector3.new(-CX - 1.6, 1.8, 0)), Color = Color3.fromRGB(206, 206, 202), Material = Enum.Material.SmoothPlastic })
+	part(model, { Name = "CopierPanel", Size = Vector3.new(0.1, 0.6, 1.4), CFrame = CFrame.new(c + Vector3.new(-CX - 3.15, 3.2, 1)), Color = Color3.fromRGB(110, 200, 140), Material = Enum.Material.Neon, CanCollide = false })
+
+	-- the meeting room (north east): glass walls that break too, a long table, chairs
+	local R0, R1 = Vector3.new(22, 0, -40), Vector3.new(52, 0, -16)
+	glassWall(model, "Office", c + Vector3.new(R0.X, 0, R1.Z), c + Vector3.new(R1.X, 0, R1.Z), 5, H, 0.72, 3) -- (the door)
+	glassWall(model, "Office", c + Vector3.new(R0.X, 0, R0.Z), c + Vector3.new(R0.X, 0, R1.Z), 4, H, 0.72)
+	glassWall(model, "Office", c + Vector3.new(R0.X, 0, R0.Z), c + Vector3.new(R1.X, 0, R0.Z), 5, H, 0.72)
+	glassWall(model, "Office", c + Vector3.new(R1.X, 0, R0.Z), c + Vector3.new(R1.X, 0, R1.Z), 4, H, 0.72)
+	local room = c + (R0 + R1) / 2
+	for _, dx in { -3, 3 } do
+		local t = room + Vector3.new(dx, 0, 0)
+		PropService.Spot("Office", "Table", CFrame.new(t))
+		for _, dz in { -3.4, 3.4 } do
+			PropService.Spot("Office", "Chair", CFrame.lookAt(t + Vector3.new(0, 0, dz), t))
+		end
+	end
+	for _, dx in { -8, 8 } do
+		PropService.Spot("Office", "Chair", CFrame.lookAt(room + Vector3.new(dx, 0, 0), room))
+	end
+	plant(model, room + Vector3.new(-12, 0, -9))
+	plant(model, room + Vector3.new(12, 0, -9))
+
+	-- the kitchen and lounge (south east): a counter, a fridge, a vending machine and a water
+	-- cooler by the core, lunch tables, a sofa against the windows
+	local white = Color3.fromRGB(232, 232, 228)
+	part(model, { Name = "Counter", Size = Vector3.new(20, 3.4, 3.6), CFrame = CFrame.new(c + Vector3.new(38, 1.7, 22)), Color = Color3.fromRGB(110, 86, 64), Material = Enum.Material.Wood })
+	part(model, { Name = "CounterTop", Size = Vector3.new(20.4, 0.3, 4), CFrame = CFrame.new(c + Vector3.new(38, 3.55, 22)), Color = white, Material = Enum.Material.Marble })
+	part(model, { Name = "CoffeeMachine", Size = Vector3.new(1.4, 1.8, 1.2), CFrame = CFrame.new(c + Vector3.new(32, 4.6, 22)), Color = Color3.fromRGB(40, 40, 44), Material = Enum.Material.Metal })
+	part(model, { Name = "Fridge", Size = Vector3.new(3.6, 8, 3.6), CFrame = CFrame.new(c + Vector3.new(50.2, 4, 22)), Color = white, Material = Enum.Material.Metal })
+	part(model, { Name = "VendingMachine", Size = Vector3.new(3, 8, 4), CFrame = CFrame.new(c + Vector3.new(CX + 1.6, 4, -4)), Color = Color3.fromRGB(170, 40, 40), Material = Enum.Material.Metal })
+	part(model, { Name = "VendingFront", Size = Vector3.new(0.1, 5, 2.6), CFrame = CFrame.new(c + Vector3.new(CX + 3.15, 4.6, -4)), Color = Color3.fromRGB(255, 220, 190), Material = Enum.Material.Neon, CanCollide = false })
+	part(model, { Name = "Cooler", Size = Vector3.new(1.6, 3.4, 1.6), CFrame = CFrame.new(c + Vector3.new(CX + 1.4, 1.7, 4)), Color = white, Material = Enum.Material.SmoothPlastic })
+	part(model, {
+		Name = "CoolerBottle",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(1.8, 1.4, 1.4),
+		CFrame = CFrame.new(c + Vector3.new(CX + 1.4, 4.3, 4)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(120, 180, 230),
+		Material = Enum.Material.Glass,
+		Transparency = 0.3,
+	})
+	for _, x in { 30, 46 } do
+		local t = c + Vector3.new(x, 0, 34)
+		PropService.Spot("Office", "Table", CFrame.new(t))
+		for _, dx in { -4.5, 4.5 } do
+			PropService.Spot("Office", "Chair", CFrame.lookAt(t + Vector3.new(dx, 0, 0), t))
+		end
+	end
+	local sofa = c + Vector3.new(38, 0, HZ - 4)
+	local cushion = Color3.fromRGB(150, 84, 64)
+	part(model, { Name = "Sofa", Size = Vector3.new(10, 1.6, 3.4), CFrame = CFrame.new(sofa + Vector3.new(0, 0.8, 0)), Color = cushion, Material = Enum.Material.Fabric })
+	part(model, { Name = "SofaBack", Size = Vector3.new(10, 2.2, 0.9), CFrame = CFrame.new(sofa + Vector3.new(0, 2.7, 1.25)), Color = cushion, Material = Enum.Material.Fabric })
+	for _, dx in { -5.45, 5.45 } do
+		part(model, { Name = "SofaArm", Size = Vector3.new(0.9, 2.4, 3.4), CFrame = CFrame.new(sofa + Vector3.new(dx, 1.2, 0)), Color = cushion, Material = Enum.Material.Fabric })
+	end
+	crateStack("Office", CFrame.lookAt(c + Vector3.new(57, 0, -6), c), 2)
+	for _, o in { Vector3.new(-HX + 3, 0, -HZ + 3), Vector3.new(HX - 3, 0, HZ - 3), Vector3.new(-HX + 3, 0, HZ - 3), Vector3.new(HX - 3, 0, -HZ + 3), Vector3.new(-CX - 2, 0, CZ + 2), Vector3.new(CX + 2, 0, -CZ - 2) } do
+		plant(model, c + o)
+	end
+
+	-- outside: the tower's glass running down to the street and on up past the ceiling, a band at
+	-- every floor
+	local inset = Vector3.new(HX * 2 - 1, 0, HZ * 2 - 1)
+	part(model, { Name = "Tower", Size = inset + Vector3.new(0, OFFICE_DROP - 2, 0), CFrame = CFrame.new(c + Vector3.new(0, -OFFICE_DROP / 2 - 1, 0)), Color = towerGlass, Material = Enum.Material.Glass, Reflectance = 0.25 })
+	part(model, { Name = "Tower", Size = inset + Vector3.new(0, 100, 0), CFrame = CFrame.new(c + Vector3.new(0, H + 2 + 50, 0)), Color = towerGlass, Material = Enum.Material.Glass, Reflectance = 0.25 })
+	part(model, { Name = "Crown", Size = inset - Vector3.new(12, 0, 12) + Vector3.new(0, 8, 0), CFrame = CFrame.new(c + Vector3.new(0, H + 106, 0)), Color = concrete, Material = Enum.Material.Concrete })
+	part(model, { Name = "Mast", Size = Vector3.new(1, 40, 1), CFrame = CFrame.new(c + Vector3.new(0, H + 130, 0)), Color = steel, Material = Enum.Material.Metal })
+	local band = Vector3.new(HX * 2 - 0.4, 1.2, HZ * 2 - 0.4)
+	for y = -OFFICE_DROP + 20, H + 100, 20 do
+		if y > -10 and y < H + 10 then
+			continue -- (this floor)
+		end
+		scenery(model, { Name = "FloorBand", Size = band, CFrame = CFrame.new(c + Vector3.new(0, y, 0)), Color = concrete, Material = Enum.Material.Concrete, CastShadow = false })
+	end
+	city(model, c + Vector3.new(0, -OFFICE_DROP, 0), Random.new(31), 84, { tall = 2.4, clear = { -40, 24 } })
+	model.Parent = root
+
+	local spawns = {}
+	for _, p in { Vector3.new(0, 0, -28), Vector3.new(-12, 0, -28), Vector3.new(12, 0, -28), Vector3.new(0, 0, 28), Vector3.new(-12, 0, 28), Vector3.new(12, 0, 28), Vector3.new(-40, 0, 0), Vector3.new(40, 0, 0) } do
+		local pos = c + p + Vector3.new(0, 3.5, 0)
+		table.insert(spawns, CFrame.lookAt(pos, c + Vector3.new(0, 3.5, 0)))
+	end
+	return { name = "Office", display = "Office Tower", spawns = spawns, center = c, model = model }
+end
+
+-- Foundry ----------------------------------------------------------------------------------
+-- A steel works: a tall hall of brick and corrugated metal. Two conveyor belts carry whatever
+-- lands on them (a body thrown on one, a crate) into the furnace's glowing mouths, where it catches
+-- fire (server/HazardService: fire burns you to death). Steam vents in the floor that blast you
+-- toward the belts, a sparking fuse box on the wall, an overhead crane with a load hanging off it,
+-- racks, crates and barrels. Factories and the city outside the high windows.
+local BELT_SPEED = 9 -- studs/s, toward the furnace
+
+local function buildFoundry(): MapInfo
+	local c = Vector3.new(2000, 0, -2000)
+	local model = Instance.new("Model")
+	model.Name = "Foundry"
+	local HX, HZ, H = 60, 42, 32
+	local steel = Color3.fromRGB(86, 90, 96)
+	local brick = Color3.fromRGB(122, 68, 52)
+	local yellow = Color3.fromRGB(236, 190, 40)
+	local up = CFrame.Angles(0, 0, math.rad(90))
+
+	part(model, { Name = "Floor", Size = Vector3.new(HX * 2, 2, HZ * 2), CFrame = CFrame.new(c + Vector3.new(0, -1, 0)), Color = Color3.fromRGB(104, 104, 108), Material = Enum.Material.Concrete })
+	-- the walls: brick to 6 studs, corrugated metal above, a band of high windows, the roof
+	for side = 0, 3 do
+		local a = side * math.pi / 2
+		local along = Vector3.new(math.cos(a), 0, math.sin(a))
+		local out = Vector3.new(-along.Z, 0, along.X)
+		local half = if math.abs(out.X) > 0.5 then HX else HZ
+		local len = (if math.abs(out.X) > 0.5 then HZ else HX) * 2 + 2
+		local base = c + out * (half + 0.5)
+		local face = CFrame.lookAt(base, base + out)
+		part(model, { Name = "WallBase", Size = Vector3.new(len, 6, 1.2), CFrame = face * CFrame.new(0, 3, 0), Color = brick, Material = Enum.Material.Brick })
+		part(model, { Name = "Wall", Size = Vector3.new(len, 16, 1), CFrame = face * CFrame.new(0, 14, 0), Color = Color3.fromRGB(120, 126, 132), Material = Enum.Material.CorrodedMetal })
+		part(model, { Name = "HighWindows", Size = Vector3.new(len, 5, 0.4), CFrame = face * CFrame.new(0, 24.5, 0), Color = Color3.fromRGB(150, 176, 190), Material = Enum.Material.Glass, Transparency = 0.45, CastShadow = false })
+		part(model, { Name = "Wall", Size = Vector3.new(len, H - 27, 1), CFrame = face * CFrame.new(0, 27 + (H - 27) / 2, 0), Color = Color3.fromRGB(120, 126, 132), Material = Enum.Material.CorrodedMetal })
+	end
+	part(model, { Name = "Roof", Size = Vector3.new(HX * 2 + 3, 1.5, HZ * 2 + 3), CFrame = CFrame.new(c + Vector3.new(0, H + 0.75, 0)), Color = Color3.fromRGB(70, 72, 78), Material = Enum.Material.Metal })
+	for i = -4, 4 do
+		part(model, { Name = "Truss", Size = Vector3.new(1, 2, HZ * 2), CFrame = CFrame.new(c + Vector3.new(i * 13, H - 1, 0)), Color = steel, Material = Enum.Material.Metal })
+	end
+	for _, z in { -24, 0, 24 } do
+		local strip = part(model, {
+			Name = "LightStrip",
+			Size = Vector3.new(HX * 2 - 10, 0.3, 1.2),
+			CFrame = CFrame.new(c + Vector3.new(0, H - 2.2, z)),
+			Color = Color3.fromRGB(255, 244, 220),
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+			CastShadow = false,
+		})
+		local light = Instance.new("SurfaceLight")
+		light.Face = Enum.NormalId.Bottom
+		light.Range = 34
+		light.Brightness = 1.2
+		light.Angle = 150
+		light.Color = Color3.fromRGB(255, 236, 210)
+		light.Parent = strip
+	end
+
+	-- the furnace along the north wall: two glowing mouths, one at the end of each belt (fire)
+	local fz = -HZ -- its back, against the wall
+	local DEPTH, TALL = 10, 20
+	local MOUTH_W, MOUTH_H, MOUTH_D = 9, 7, 7
+	local function block(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, name: string?)
+		part(model, {
+			Name = name or "Furnace",
+			Size = Vector3.new(x1 - x0, y1 - y0, z1 - z0),
+			CFrame = CFrame.new(c + Vector3.new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)),
+			Color = Color3.fromRGB(92, 54, 44),
+			Material = Enum.Material.Brick,
+		})
+	end
+	local front = fz + DEPTH
+	block(-32, -20 - MOUTH_W / 2, 0, TALL, fz, front)
+	block(-20 + MOUTH_W / 2, 20 - MOUTH_W / 2, 0, TALL, fz, front)
+	block(20 + MOUTH_W / 2, 32, 0, TALL, fz, front)
+	for _, x in { -20, 20 } do
+		block(x - MOUTH_W / 2, x + MOUTH_W / 2, MOUTH_H, TALL, fz, front) -- (over the mouth)
+		block(x - MOUTH_W / 2, x + MOUTH_W / 2, 0, MOUTH_H, fz, front - MOUTH_D) -- (its back)
+		local glow = part(model, {
+			Name = "Melt",
+			Size = Vector3.new(MOUTH_W, MOUTH_H, 0.4),
+			CFrame = CFrame.new(c + Vector3.new(x, MOUTH_H / 2, front - MOUTH_D + 0.2)),
+			Color = Color3.fromRGB(255, 110, 30),
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+		})
+		flames(glow, 7)
+		part(model, { Name = "MouthTrim", Size = Vector3.new(MOUTH_W + 1, 0.8, 0.6), CFrame = CFrame.new(c + Vector3.new(x, MOUTH_H + 0.4, front + 0.3)), Color = steel, Material = Enum.Material.Metal })
+		hazardZone(model, "Fire", CFrame.new(c + Vector3.new(x, MOUTH_H / 2, front - MOUTH_D / 2 + 0.5)), Vector3.new(MOUTH_W - 0.4, MOUTH_H, MOUTH_D + 1))
+	end
+	part(model, { Name = "FurnaceBand", Size = Vector3.new(64.4, 1, DEPTH + 0.4), CFrame = CFrame.new(c + Vector3.new(0, TALL - 3, fz + DEPTH / 2)), Color = steel, Material = Enum.Material.Metal })
+	local stack = part(model, { Name = "Chimney", Shape = Enum.PartType.Cylinder, Size = Vector3.new(50, 8, 8), CFrame = CFrame.new(c + Vector3.new(0, TALL + 25, fz + 5)) * up, Color = Color3.fromRGB(80, 50, 42), Material = Enum.Material.Brick })
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	smoke.Color = ColorSequence.new(Color3.fromRGB(70, 68, 66))
+	smoke.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4), NumberSequenceKeypoint.new(1, 1) })
+	smoke.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 4), NumberSequenceKeypoint.new(1, 14) })
+	smoke.Lifetime = NumberRange.new(4, 7)
+	smoke.Rate = 6
+	smoke.Speed = NumberRange.new(6, 10)
+	smoke.SpreadAngle = Vector2.new(10, 10)
+	smoke.EmissionDirection = Enum.NormalId.Right -- (the cylinder's axis: up)
+	smoke.Parent = stack
+	sign(model, CFrame.new(c + Vector3.new(0, 14, front + 0.4)), "THE FOUNDRY", Color3.fromRGB(255, 160, 80))
+
+	-- the belts: from the south end of the hall into the mouths, carrying whatever is on them
+	local south = 30
+	local len = south - (front - MOUTH_D + 0.6)
+	local mid = (south + front - MOUTH_D + 0.6) / 2
+	for _, x in { -20, 20 } do
+		part(model, { Name = "BeltFrame", Size = Vector3.new(9, 1.1, len), CFrame = CFrame.new(c + Vector3.new(x, 0.55, mid)), Color = steel, Material = Enum.Material.Metal })
+		local belt = part(model, { Name = "Belt", Size = Vector3.new(8, 0.3, len), CFrame = CFrame.new(c + Vector3.new(x, 1.25, mid)), Color = Color3.fromRGB(34, 34, 36), Material = Enum.Material.Rubber })
+		belt.AssemblyLinearVelocity = Vector3.new(0, 0, -BELT_SPEED)
+		part(model, { Name = "Roller", Shape = Enum.PartType.Cylinder, Size = Vector3.new(9.2, 1.5, 1.5), CFrame = CFrame.new(c + Vector3.new(x, 0.75, south + 0.4)), Color = steel, Material = Enum.Material.Metal })
+		for _, dx in { -5.1, 5.1 } do
+			scenery(model, {
+				Name = "SafetyLine",
+				Size = Vector3.new(0.6, 0.04, len - 2),
+				CFrame = CFrame.new(c + Vector3.new(x + dx, 0.02, mid + 1)),
+				Color = yellow,
+				Material = Enum.Material.SmoothPlastic,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	end
+
+	-- steam vents that blast you toward the belts; a fuse box on the east wall
+	steamVent(model, CFrame.lookAt(c + Vector3.new(-36, 0, -6), c + Vector3.new(-20, 0, -6)))
+	steamVent(model, CFrame.lookAt(c + Vector3.new(36, 0, -6), c + Vector3.new(20, 0, -6)))
+	fuseBox(model, c + Vector3.new(HX - 0.4, 4, 18), Vector3.new(-1, 0, 0))
+
+	-- the overhead crane, a steel beam hanging off it
+	part(model, { Name = "CraneBeam", Size = Vector3.new(HX * 2, 2, 2.4), CFrame = CFrame.new(c + Vector3.new(0, 26, 10)), Color = yellow, Material = Enum.Material.Metal })
+	part(model, { Name = "Trolley", Size = Vector3.new(4, 2, 4), CFrame = CFrame.new(c + Vector3.new(8, 24, 10)), Color = Color3.fromRGB(60, 60, 64), Material = Enum.Material.Metal })
+	part(model, { Name = "Cable", Size = Vector3.new(0.3, 8, 0.3), CFrame = CFrame.new(c + Vector3.new(8, 19, 10)), Color = Color3.fromRGB(30, 30, 32), Material = Enum.Material.Metal, CanCollide = false })
+	part(model, { Name = "Hook", Size = Vector3.new(1.6, 2, 1.2), CFrame = CFrame.new(c + Vector3.new(8, 14, 10)), Color = yellow, Material = Enum.Material.Metal })
+	part(model, { Name = "Load", Size = Vector3.new(14, 1.4, 1.4), CFrame = CFrame.new(c + Vector3.new(8, 12.3, 10)), Color = steel, Material = Enum.Material.Metal })
+
+	-- racks against the south wall, stacked steel by the west wall
+	for _, x in { -40, 0, 40 } do
+		local at = c + Vector3.new(x, 0, HZ - 2)
+		for _, dx in { -6.8, 6.8 } do
+			part(model, { Name = "RackPost", Size = Vector3.new(0.5, 12, 3), CFrame = CFrame.new(at + Vector3.new(dx, 6, 0)), Color = Color3.fromRGB(40, 90, 160), Material = Enum.Material.Metal })
+		end
+		for _, y in { 4, 8, 12 } do
+			part(model, { Name = "RackShelf", Size = Vector3.new(14, 0.4, 3), CFrame = CFrame.new(at + Vector3.new(0, y, 0)), Color = Color3.fromRGB(196, 130, 40), Material = Enum.Material.Metal })
+			for k = -1, 1 do
+				part(model, { Name = "Box", Size = Vector3.new(3, 2.4, 2.4), CFrame = CFrame.new(at + Vector3.new(k * 4.2, y + 1.4, 0)), Color = Color3.fromRGB(176, 140, 96), Material = Enum.Material.Cardboard })
+			end
+		end
+	end
+	for k = 0, 3 do
+		part(model, { Name = "Girder", Size = Vector3.new(1.2, 1.2, 16), CFrame = CFrame.new(c + Vector3.new(-HX + 3 + (k % 2) * 1.3, 0.6 + math.floor(k / 2) * 1.2, -4)), Color = steel, Material = Enum.Material.Metal })
+	end
+	city(model, c, Random.new(71), 70)
+	model.Parent = root
+
+	-- breakable props: crates and barrels everywhere, a workbench with stools
+	crateStack("Foundry", CFrame.lookAt(c + Vector3.new(-50, 0, 32), c), 3)
+	crateStack("Foundry", CFrame.lookAt(c + Vector3.new(50, 0, 32), c), 3)
+	crateStack("Foundry", CFrame.lookAt(c + Vector3.new(-6, 0, 30), c), 2)
+	for _, o in { Vector3.new(-48, 0, -30), Vector3.new(-45.4, 0, -31.4), Vector3.new(-48, 0, -33), Vector3.new(48, 0, -30), Vector3.new(45.4, 0, -31.4), Vector3.new(6, 0, 30), Vector3.new(8.6, 0, 31.4) } do
+		PropService.Spot("Foundry", "Barrel", CFrame.new(c + o))
+	end
+	local bench = c + Vector3.new(46, 0, 8)
+	PropService.Spot("Foundry", "Table", CFrame.new(bench))
+	for _, o in { Vector3.new(0, 0, 3.4), Vector3.new(0, 0, -3.4) } do
+		PropService.Spot("Foundry", "Chair", CFrame.lookAt(bench + o, bench))
+	end
+
+	local spawns = {}
+	for _, p in { Vector3.new(-8, 0, 12), Vector3.new(8, 0, 12), Vector3.new(-8, 0, -12), Vector3.new(8, 0, -12), Vector3.new(-42, 0, 14), Vector3.new(-42, 0, -14), Vector3.new(42, 0, 22), Vector3.new(42, 0, -14) } do
+		local pos = c + p + Vector3.new(0, 3.5, 0)
+		table.insert(spawns, CFrame.lookAt(pos, c + Vector3.new(0, 3.5, 0)))
+	end
+	return { name = "Foundry", display = "The Foundry", spawns = spawns, center = c, model = model }
+end
+
+-- Every breakable prop on the map back where it started, and every pane of glass whole (the
+-- start of a round).
 function MapBuilder.ResetProps(mapName: string)
 	PropService.Reset(mapName)
+	WindowService.Reset(mapName)
 end
 
 -- Training gym ----------------------------------------------------------------------------
@@ -1075,7 +1508,8 @@ function MapBuilder.Build()
 	root.Parent = Workspace
 	MapBuilder.Maps.Pit = buildPit()
 	MapBuilder.Maps.Rooftop = buildRooftop()
-	MapBuilder.Maps.Bar = buildBar()
+	MapBuilder.Maps.Office = buildOffice()
+	MapBuilder.Maps.Foundry = buildFoundry()
 	MapBuilder.Training = buildTraining()
 	MapBuilder.Tutorial = buildTutorial()
 	MapBuilder.Admin = buildAdmin()

@@ -11,6 +11,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Aura = require(Shared.Aura)
 local Body = require(Shared.Body)
 local Builds = require(Shared.Builds)
+local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -280,7 +281,7 @@ function CharacterService.Start()
 			for _, player in Players:GetPlayers() do
 				local model = player.Character
 				local root = model and model:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if ProfileService.Get(player) and (not model or not model.Parent or not root or root.Position.Y < -150) then
+				if ProfileService.Get(player) and (not model or not model.Parent or not root or root.Position.Y < Config.VoidY) then
 					CharacterService.Spawn(player)
 				end
 			end

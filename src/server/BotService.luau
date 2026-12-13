@@ -320,7 +320,7 @@ local function step(dt: number)
 		if not bot.model.Parent or not f.model.Parent then
 			continue
 		end
-		if not f.root.Parent or f.root.Position.Y < -150 then
+		if not f.root.Parent or f.root.Position.Y < Config.VoidY then
 			bot.model:Destroy()
 			continue
 		end

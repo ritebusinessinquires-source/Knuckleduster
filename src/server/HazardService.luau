@@ -2,16 +2,17 @@
 -- Map hazards. MapBuilder builds them and tags each one's danger zone (an invisible box) with
 -- KD_Hazard and the attribute KD_HazardKind; this hurts whatever fighter is in a zone:
 --
---   Fire  (the Courtyard's fire pit, the Bar's fireplace): touching it sets you on fire. You
+--   Fire  (the Courtyard's fire pit, the Foundry's furnace mouths, where its conveyor belts
+--         carry whatever is on them): touching it sets you on fire. You
 --         burn on after you leave it (Config.Hazards.Fire.burnTime from the last touch), losing
 --         a share of your health every half second: from full health, enough to kill you. The
 --         body burns where everyone can see it (flames on every part, smoke, a glow).
---   Shock (the Bar's fuse box): a jolt that throws you off it.
---   Vent  (the Rooftop's steam vent): hisses, then blasts whoever is over it up and toward the
---         roof's edge.
+--   Shock (the Foundry's fuse box): a jolt that throws you off it.
+--   Vent  (the Rooftop's steam vent, the Foundry's two): hisses, then blasts whoever is over it
+--         up and along (toward the roof's edge, onto the belts).
 --
--- The Rooftop's open edges need nothing here: a fall that far kills (Config.LethalFall, in the
--- fall damage). Whoever is holding you, or hit you in the last few seconds, gets the credit for
+-- The Rooftop's open edges and the Office's windows (server/WindowService) need nothing here: a
+-- fall that far kills (Config.LethalFall, in the fall damage). Whoever is holding you, or hit you in the last few seconds, gets the credit for
 -- throwing you in (CombatService.WorldCredit); for a burn that's settled when it catches, so
 -- burning to death later still counts for them.
 

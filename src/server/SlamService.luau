@@ -1,16 +1,18 @@
 --!strict
 -- Slams: a body flung into a wall or a solid item gets hurt, and props get broken.
 --
--- Walls (anything solid in the world that isn't a fighter or a prop: walls, railings, the bar
--- counter, a water tank): the server watches every fighter's body. When it was flying at
+-- Walls (anything solid in the world that isn't a fighter or a prop: walls, railings, a desk,
+-- the furnace, a water tank's legs): the server watches every fighter's body. When it was flying at
 -- Config.SlamMinSpeed or more and, within a quarter of a second, lost most of that speed against
 -- a surface that faces sideways or down, it takes damage for its mass and how fast it went into
 -- that surface (shared/Impact.SlamDamage: mass and speed, like any hit). A launched body slammed
 -- down onto the floor (held through a jump and dropped, swung down by the arms, a ragdoll coming
 -- down from a throw or a launch) is hurt the same way by how fast it came down
 -- (shared/Impact.FloorSlamDamage), with the same dust and debris: the fastest its torso came down
--- (whichever part of it). Whoever holds it, coming down on it, isn't slammed themselves
--- (CombatService.Cushioned). Only a body that was launched counts (down, held, or hit in the last
+-- (whichever part of it). In a slam, whichever of the two bodies ends up on top is cushioned by
+-- the other (CombatService.Cushioned), and the one underneath is slammed with the weight of both:
+-- the floor stops the body on top through it. That holds whoever did the slamming: a slammer who
+-- flips and lands under the body they carried takes the slam. Only a body that was launched counts (down, held, or hit in the last
 -- second), so walking or running into a wall never hurts (only something going
 -- Config.SlamAnySpeed does). The damage is credited to whoever holds the body (they swung it into
 -- the wall) or whoever last hit it.
@@ -19,6 +21,10 @@
 -- (fists, feet, a body thrown into it) takes off the prop's health: the fighter's mass at that
 -- speed (shared/Impact.PropDamage). A launched body running into a prop is hurt by the two masses
 -- together (shared/HitMath.Together): the prop gives way, the lighter it is the more.
+--
+-- Glass (server/WindowService): a launched body flying into a pane takes its slam damage off the
+-- pane instead; enough of it and the pane smashes ahead of the body, which goes on through (into
+-- the Office's long drop), else it cracks and the body slams into it like a wall.
 --
 -- Everything is measured on the server from the bodies' replicated motion, so nobody can avoid
 -- a slam by not reporting it.
@@ -36,6 +42,7 @@ local Remotes = require(Shared.Remotes)
 
 local CombatService = require(script.Parent.CombatService)
 local PropService = require(script.Parent.PropService)
+local WindowService = require(script.Parent.WindowService)
 
 local SlamService = {}
 
@@ -71,7 +78,7 @@ nearParams.FilterType = Enum.RaycastFilterType.Exclude
 nearParams.FilterDescendantsInstances = { PropService.Folder }
 
 -- Is this a surface a body visibly slams into? Invisible walls only count right behind
--- something you can see (the courtyard's railing, the top of the bar's walls).
+-- something you can see (the courtyard's railing, the gym's walls).
 local function visibleWall(r: RaycastResult): boolean
 	if r.Instance.Transparency < 1 then
 		return true
@@ -131,16 +138,31 @@ local function fastestDown(tr: Track): number
 	return best
 end
 
--- A launched body slammed down onto the floor: hurt by its mass and how fast it came down, dust
--- and debris.
-local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, now: number)
+-- The body in a slam with `f` coming down on top of it (it was coming down fast too), if any.
+local function comingDownOn(f: CombatService.Fighter, t: number): CombatService.Fighter?
+	local other = CombatService.SlamPartner(f, t)
+	local otr = other and tracks[other.model]
+	if other and otr and fastestDown(otr) >= Config.FloorSlamMinSpeed * 0.8 and CombatService.BodyUnder(other) == f then
+		return other
+	end
+	return nil
+end
+
+-- A body slammed down onto the floor (launched, or landed on by the body it was in a slam with):
+-- hurt by its mass, and the mass of whoever came down on top of it, and how fast it came down;
+-- dust and debris.
+local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, now: number, flung: boolean)
 	local down = fastestDown(tr)
 	-- (stopped: it lost most of that speed against the floor)
 	if down < Config.FloorSlamMinSpeed * 0.8 or t < tr.floorCool or now > down * 0.4 then
 		return
 	end
+	local onTop = comingDownOn(f, t)
+	if not (flung or onTop) then
+		return
+	end
 	if CombatService.Cushioned(f, t) then
-		return -- (the slammer came down on the body it slammed: that took the blow)
+		return -- (it came down on the body it was in a slam with: that took the blow)
 	end
 	for _, name in RAY_PARTS do
 		local p = f.model:FindFirstChild(name)
@@ -148,7 +170,8 @@ local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, now: nu
 			local r = Workspace:Raycast(p.Position, Vector3.new(0, -REACH, 0), rayParams)
 			if r and r.Normal.Y >= 0.6 then
 				tr.floorCool = t + 0.6
-				local damage = Impact.FloorSlamDamage(HitMath.Mass(f.model), down)
+				local mass = HitMath.Mass(f.model) + (if onTop then HitMath.Mass(onTop.model) else 0)
+				local damage = Impact.FloorSlamDamage(mass, down)
 				if damage > 0 and t - f.fallHurtAt > 0.5 then
 					-- (the fall it was is paid for here: its height won't count again)
 					f.peakY = f.root.Position.Y
@@ -177,8 +200,8 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 		return
 	end
 	local flung = launched(f, t)
-	if flung and t >= tr.floorCool then
-		floorSlam(f, tr, t, now)
+	if t >= tr.floorCool then
+		floorSlam(f, tr, t, now, flung)
 	end
 	local fast = peak(tr)
 	if not fast or not (flung or fast.Magnitude >= Config.SlamAnySpeed) then
@@ -210,7 +233,33 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 	table.clear(tr.v)
 	table.clear(tr.down)
 	table.clear(tr.t)
-	CombatService.WorldDamage(f, Impact.SlamDamage(HitMath.Mass(f.model), speed), "Wall Slam", hit.Position, from, "Slam")
+	local damage = Impact.SlamDamage(HitMath.Mass(f.model), speed)
+	local glass = WindowService.Is(hit.Instance)
+	if glass and WindowService.Hit(hit.Instance :: BasePart, damage, hit.Position, fast) then
+		-- it smashed the pane but bounced off it first on its own machine (lag): on it goes
+		CombatService.Fling(f, fast * 0.8)
+		return
+	end
+	CombatService.WorldDamage(f, damage, if glass then "Window Slam" else "Wall Slam", hit.Position, from, "Slam")
+end
+
+-- A pane of glass in the way of a flying body, a moment ahead (WindowService.Ahead): smashed now
+-- if the body would smash it, so it never bounces off on its own machine.
+local function windowsAhead(f: CombatService.Fighter, t: number)
+	local v = f.root.AssemblyLinearVelocity
+	local speed = v.Magnitude
+	if speed < Config.SlamMinSpeed or not (launched(f, t) or speed >= Config.SlamAnySpeed) then
+		return
+	end
+	local chest = f.model:FindFirstChild("UpperTorso")
+	local from = if chest and chest:IsA("BasePart") then chest.Position else f.root.Position
+	local pane, into, at = WindowService.Ahead(from, v, rayParams)
+	if pane and into >= Config.SlamMinSpeed then
+		local damage = Impact.SlamDamage(HitMath.Mass(f.model), into)
+		if damage >= WindowService.Left(pane) then
+			WindowService.Hit(pane, damage, at, v)
+		end
+	end
 end
 
 -- The point of `s` nearest `p`'s centre (where the two meet, near enough).
@@ -285,6 +334,7 @@ local function step()
 			tracks[model] = tr
 		end
 		propHits(f, tr, t)
+		windowsAhead(f, t)
 		wallSlam(f, tr, t)
 	end
 end

@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 52 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 53 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -267,12 +267,26 @@ Config.PropHealth = { Crate = 45, Barrel = 60, Chair = 30, Table = 70 }
 Config.PropMinSpeed = 16 -- studs/s (relative) before a hit hurts a prop
 Config.PropRespawn = 30 -- s before a broken prop comes back
 
+-- Glass (server/WindowService): the Office's windows. A launched body flying into a pane takes
+-- what it would take from a wall off the pane instead (its mass and speed into it); a pane that
+-- has taken WindowHealth smashes and the body goes on through (a throw at about 37 studs/s does it
+-- at once; a slower one cracks it and slams). Smashed panes come back after WindowRespawn
+-- seconds, and all of them whenever the map changes.
+Config.WindowHealth = 30
+Config.WindowRespawn = 25
+-- How far ahead of a flying body (seconds of flight) the server smashes a pane it will go
+-- through: the body's own machine must hear the pane is gone before it gets there.
+Config.WindowLookahead = 0.35
+
 -- Fall damage (from a height, on the feet or not; a launched body slamming down is a floor slam).
 -- A height rule, not a hit: the Rooftop's edges are ring-outs.
 Config.FallSafeHeight = 12
 Config.FallDamagePerStud = 2.2
 Config.MaxFallDamage = 70
 Config.LethalFall = 19 -- studs: a fall this far kills outright (thrown off the Rooftop onto the street)
+-- Below this height a body has fallen out of the world: it respawns (the Office's street is 200
+-- studs down, the Rooftop's 110).
+Config.VoidY = -400
 
 -- Map hazards (server/HazardService): fire sets you on fire; the fuse box shocks and throws you off
 -- (`push` studs/s); the steam vent sits `idle` s, warns for `warn` s, then is live for `up` s,

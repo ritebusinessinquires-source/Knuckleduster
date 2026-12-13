@@ -230,6 +230,54 @@ local function splinterBurst(pos: Vector3, color: Color3, size: number)
 	end
 end
 
+-- A pane of glass smashed (server/WindowService): shards burst out of it the way the body went
+-- through, spin and rain down (client-side only, like the chips).
+local SHARD_LIFE = 5
+local function shatterBurst(pane: CFrame, size: Vector3, velocity: Vector3, color: Color3)
+	local folder = chipFolder
+	if not folder then
+		local f = Instance.new("Folder")
+		f.Name = "KD_Chips"
+		f.Parent = Workspace
+		chipFolder = f
+		folder = f
+	end
+	local count = math.clamp(math.floor(size.X * size.Y / 4), 12, 34)
+	local push = if velocity.Magnitude > 1 then velocity else pane.LookVector * 20
+	for _ = 1, count do
+		local c = Instance.new("Part")
+		c.Name = "Shard"
+		local s = chipRng:NextNumber(0.5, 1.6)
+		c.Size = Vector3.new(s, s * chipRng:NextNumber(0.6, 1.6), 0.08)
+		c.Color = color:Lerp(Color3.new(1, 1, 1), chipRng:NextNumber(0, 0.35))
+		c.Material = Enum.Material.Glass
+		c.Transparency = 0.35
+		c.Reflectance = 0.2
+		c.CanQuery = false
+		c.CanTouch = false
+		c.CastShadow = false
+		c.CollisionGroup = "KD_Chip"
+		local at = pane * CFrame.new(chipRng:NextNumber(-0.5, 0.5) * size.X, chipRng:NextNumber(-0.5, 0.5) * size.Y, 0)
+		c.CFrame = at * CFrame.Angles(chipRng:NextNumber(-0.6, 0.6), chipRng:NextNumber(-0.6, 0.6), chipRng:NextNumber(0, 6.3))
+		c.AssemblyLinearVelocity = push * chipRng:NextNumber(0.25, 0.75) + chipRng:NextUnitVector() * 6
+		c.AssemblyAngularVelocity = chipRng:NextUnitVector() * 12
+		c.Parent = folder
+		table.insert(chips, c)
+		task.delay(SHARD_LIFE, function()
+			if c.Parent then
+				TweenService:Create(c, TweenInfo.new(1), { Transparency = 1 }):Play()
+				Debris:AddItem(c, 1.1)
+			end
+		end)
+	end
+	while #chips > CHIP_MAX do
+		local old = table.remove(chips, 1)
+		if old then
+			old:Destroy()
+		end
+	end
+end
+
 -- Body-silhouette injury icon (bottom-left): each part coloured by how hurt it is, the part you
 -- were hit on flashes.
 type Silhouette = { frame: Frame, parts: { [string]: Frame } }
@@ -730,7 +778,10 @@ function HUD.Start()
 		voteEndsAt = if type(s.voteEndsAt) == "number" then s.voteEndsAt else 0
 		UI.clear(voteRow, true)
 		local maps = if type(s.maps) == "table" then s.maps else {}
-		local width = math.floor((436 - 8 * (#maps - 1)) / math.max(1, #maps))
+		-- (four maps: the panel widens so every name fits on its button)
+		local inner = math.max(436, #maps * 128 + 8 * (#maps - 1))
+		votePanel.Size = UDim2.fromOffset(inner + 24, 104)
+		local width = math.floor((inner - 8 * (#maps - 1)) / math.max(1, #maps))
 		for i, name in maps do
 			local n = s.votes and s.votes[name] or 0
 			local label = s.displays and s.displays[name] or name
@@ -738,6 +789,7 @@ function HUD.Start()
 			local b = UI.button(`{label}{if here then " (now)" else ""}\n{n} vote{if n == 1 then "" else "s"}`, {
 				Size = UDim2.fromOffset(width, 56),
 				TextSize = 15,
+				TextWrapped = true,
 				LayoutOrder = i,
 				Parent = voteRow,
 			})
@@ -1033,6 +1085,20 @@ function HUD.Start()
 			Sfx.At("Break", pos, { vary = 0.08 })
 			local c = if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70)
 			splinterBurst(pos, c, if type(damage) == "number" then damage else 5)
+		elseif kind == "Shatter" then
+			-- a window smashed: (pos, the body's velocity, the glass colour, the pane, its size)
+			Sfx.At("Shatter", pos, { volume = 1.2, vary = 0.06 })
+			Sfx.At("Slam", pos, { volume = 0.6, pitch = 1.3, vary = 0.05 })
+			if typeof(detail) == "CFrame" and typeof(power) == "Vector3" and power.Magnitude < 60 then
+				local v = if typeof(damage) == "Vector3" and damage.Magnitude < 400 then damage else Vector3.zero
+				shatterBurst(detail, power, v, if typeof(color) == "Color3" then color else Color3.fromRGB(170, 205, 225))
+			end
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if root and root:IsA("BasePart") and (root.Position - pos).Magnitude < 6 then
+				HUD.Flash(0.25) -- (it was us going through)
+			end
+		elseif kind == "Crack" then
+			Sfx.At("GlassCrack", pos, { volume = math.clamp(0.6 + dmg / 30, 0.6, 1.3), vary = 0.08 })
 		end
 	end)
 

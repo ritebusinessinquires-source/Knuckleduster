@@ -22,6 +22,7 @@ local RoundService = require(script.Parent.RoundService)
 local AdminService = require(script.Parent.AdminService)
 local PropService = require(script.Parent.PropService)
 local SlamService = require(script.Parent.SlamService)
+local WindowService = require(script.Parent.WindowService)
 local HazardService = require(script.Parent.HazardService)
 
 MapBuilder.Build()
@@ -32,6 +33,7 @@ AdminService.Start() -- live physics tuning (before anyone spawns)
 MoveService.Start()
 CombatService.Start()
 PropService.Start() -- broken props come back
+WindowService.Start() -- the Office's glass (MapBuilder tagged it): smashed panes come back
 SlamService.Start() -- bodies slammed into walls and props
 HazardService.Start() -- fire (it sets you alight), shocks and the steam vent (MapBuilder tagged them)
 ShopService.Start()

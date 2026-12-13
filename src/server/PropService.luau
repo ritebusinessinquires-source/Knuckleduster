@@ -252,8 +252,10 @@ function PropService.Start()
 			local t = os.clock()
 			for _, spot in spots do
 				local m = spot.model
-				if m and (not m.Parent or not m.PrimaryPart) then
-					-- fell out of the world (or lost its parts): counts as broken
+				local primary = m and m.PrimaryPart
+				if m and (not m.Parent or not primary or primary.Position.Y < spot.at.Position.Y - 40) then
+					-- fell out of the world, or off the map (off the roof, out of a window), or lost
+					-- its parts: counts as broken
 					spotOf[m] = nil
 					m:Destroy()
 					spot.model = nil

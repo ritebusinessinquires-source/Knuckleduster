@@ -29,7 +29,7 @@ step("Body and Config", function()
 	Body = require(Shared.Body)
 	Config = require(Shared.Config)
 end)
-for _, n in { "MapBuilder", "ProfileService", "MoveService", "CombatService", "CharacterService", "ShopService", "BotService", "RoundService", "AdminService", "PropService", "SlamService", "HazardService" } do
+for _, n in { "MapBuilder", "ProfileService", "MoveService", "CombatService", "CharacterService", "ShopService", "BotService", "RoundService", "AdminService", "PropService", "WindowService", "SlamService", "HazardService" } do
 	step(`require {n}`, function()
 		M[n] = require(Server[n])
 	end)
@@ -47,7 +47,7 @@ step("Body.LoadSkins", function()
 		Body.LoadSkins()
 	end
 end)
-for _, n in { "AdminService", "MoveService", "CombatService", "PropService", "SlamService", "HazardService", "ShopService", "RoundService", "CharacterService" } do
+for _, n in { "AdminService", "MoveService", "CombatService", "PropService", "WindowService", "SlamService", "HazardService", "ShopService", "RoundService", "CharacterService" } do
 	step(`{n}.Start`, function()
 		M[n].Start()
 	end)
@@ -70,6 +70,61 @@ step("fighters spawned", function()
 	local n = #CollectionService:GetTagged("KD_Fighter")
 	print(`  {n} fighters (bots and dummies)`)
 	assert(n > 0, "no bot or dummy spawned")
+end)
+step("every map: spawns on the floor and in the clear, props not stuck in anything", function()
+	local fighters = CollectionService:GetTagged("KD_Fighter")
+	local down = RaycastParams.new()
+	down.FilterType = Enum.RaycastFilterType.Exclude
+	down.FilterDescendantsInstances = fighters
+	local box = OverlapParams.new()
+	box.FilterType = Enum.RaycastFilterType.Exclude
+	box.FilterDescendantsInstances = fighters
+	local problems = {}
+	local names = {}
+	for _, name in M.MapBuilder.Order do
+		local map = M.MapBuilder.Maps[name]
+		assert(map and map.name == name, `map {name} wasn't built`)
+		table.insert(names, `{name} ({map.display})`)
+		assert(#map.spawns >= 8, `{name} has only {#map.spawns} spawns`)
+		for i, sp in map.spawns do
+			local r = workspace:Raycast(sp.Position, Vector3.new(0, -8, 0), down)
+			if not r or r.Distance < 2.5 or r.Distance > 4.5 then
+				table.insert(problems, `{name} spawn {i}: no floor 3.5 studs under it ({r and r.Instance.Name or "nothing"})`)
+			end
+			for _, p in workspace:GetPartBoundsInBox(CFrame.new(sp.Position), Vector3.new(2, 5, 2), box) do
+				if p.CanCollide then
+					table.insert(problems, `{name} spawn {i} is inside {p:GetFullName()}`)
+				end
+			end
+		end
+	end
+	print(`  maps: {table.concat(names, ", ")}`)
+	local props = M.PropService.Folder
+	box.FilterDescendantsInstances = { props, table.unpack(fighters) }
+	local count = 0
+	for _, m in props:GetChildren() do
+		if m:IsA("Model") then
+			count += 1
+			local cf, size = m:GetBoundingBox()
+			for _, p in workspace:GetPartBoundsInBox(cf, size - Vector3.new(0.3, 0.3, 0.3), box) do
+				if p.CanCollide then
+					table.insert(problems, `{m:GetAttribute("KD_Map")} {m.Name} at {math.floor(cf.Position.X)},{math.floor(cf.Position.Z)} is stuck in {p.Name}`)
+				end
+			end
+		end
+	end
+	print(`  {count} props checked`)
+	assert(#problems == 0, table.concat(problems, "\n"))
+end)
+step("the Foundry's belts run toward the furnace", function()
+	local belts = 0
+	for _, p in M.MapBuilder.Get("Foundry").model:GetDescendants() do
+		if p:IsA("BasePart") and p.Name == "Belt" then
+			belts += 1
+			assert(p.AssemblyLinearVelocity.Z < -5, "a belt isn't moving")
+		end
+	end
+	assert(belts == 2, `{belts} belts`)
 end)
 step("a resized body", function()
 	local m = Body.Build({ name = "SmokeTest", colors = Body.Colors(Color3.new(1, 1, 1), Color3.new(1, 0, 0), Color3.new(0, 0, 1)), height = 1.12, width = 1.1 })
@@ -276,6 +331,91 @@ step("toppling onto the body you're slamming isn't a knockdown", function()
 	local credit = M.CombatService.WorldCredit(held, "Floor Slam")
 	assert(credit == holder, "a slam just after letting go isn't credited to the slammer")
 end)
+step("whoever ends up underneath takes the slam, whoever is on top is cushioned", function()
+	local pair = {}
+	for model, f in M.CombatService.All() do
+		if f.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not f.downed and not f.grab and not f.grabbedBy then
+			table.insert(pair, f)
+			if #pair == 2 then
+				break
+			end
+		end
+	end
+	assert(#pair == 2, "not two dummies to try it on")
+	local a, b = pair[1], pair[2]
+	for _, f in pair do
+		for _, d in f.model:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+			end
+		end
+	end
+	local at = a.root.CFrame
+	b.model:PivotTo(b.model:GetPivot() + (at.Position + at.LookVector * 2.2 - b.root.Position))
+	a.grabCooldownUntil = 0
+	a.stamina = Config.MaxStamina
+	local ok, why = M.CombatService.TryGrab(a, b, "Right")
+	assert(ok, `couldn't take hold: {why}`)
+	-- lift it: it hangs limp in a's hands (as up in a jump)
+	b.model:PivotTo(b.model:GetPivot() + Vector3.new(0, b.standHeight + Config.GripLiftOff + 2, 0))
+	task.wait(0.5)
+	assert(b.downed and b.hanging and a.grab and a.grab.target == b, "it isn't hanging in a's hands")
+	-- a clear patch of floor near them (no other bodies lying there: earlier steps leave some)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = CollectionService:GetTagged("KD_Fighter")
+	local spot: Vector3? = nil
+	for _, o in { Vector3.zero, Vector3.new(9, 0, 0), Vector3.new(-9, 0, 0), Vector3.new(0, 0, 9), Vector3.new(0, 0, -9), Vector3.new(14, 0, 14), Vector3.new(-14, 0, -14) } do
+		local r = workspace:Raycast(a.root.Position + o + Vector3.new(0, 4, 0), Vector3.new(0, -20, 0), params)
+		if r then
+			local crowded = false
+			for _, p in workspace:GetPartBoundsInBox(CFrame.new(r.Position + Vector3.new(0, 3, 0)), Vector3.new(9, 6, 9)) do
+				local m = p:FindFirstAncestorOfClass("Model")
+				if m and m:HasTag("KD_Fighter") and m ~= a.model and m ~= b.model then
+					crowded = true
+					break
+				end
+			end
+			if not crowded then
+				spot = r.Position
+				break
+			end
+		end
+	end
+	assert(spot, "no clear floor to try it on")
+	local floorSpot = spot :: Vector3
+	local floor = floorSpot.Y
+	-- lying flat on its back, its root `y` above the floor
+	local function lie(f: any, y: number)
+		local flat = CFrame.new(floorSpot.X, floor + y, floorSpot.Z) * CFrame.Angles(math.rad(90), 0, 0)
+		f.model:PivotTo(flat * f.root.CFrame:ToObjectSpace(f.model:GetPivot()))
+	end
+	local t = os.clock()
+	-- the slammer flipped and came down under the body it carried
+	lie(a, 0.6)
+	lie(b, 2.0)
+	local under = M.CombatService.BodyUnder(b)
+	print(`  slammer underneath: under the body is {under and under.model.Name}, slammer cushioned {M.CombatService.Cushioned(a, t)}, body cushioned {M.CombatService.Cushioned(b, t)}`)
+	local underA = M.CombatService.BodyUnder(a)
+	if not (under == a and underA == nil) then
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.FilterDescendantsInstances = { a.model }
+		local lt = a.model:FindFirstChild("LowerTorso") :: BasePart
+		local hit = workspace:Raycast(lt.Position, Vector3.new(0, -5, 0), rp)
+		print(`  under b is a: {under == a}, is b: {under == b}; under a: {underA and underA.model:GetFullName()}; a's ray hits {hit and hit.Instance:GetFullName()} at {hit and hit.Position}; floor {floor}, a lower torso {lt.Position}`)
+	end
+	assert(under == a and underA == nil, "BodyUnder doesn't see the stack")
+	assert(not M.CombatService.Cushioned(a, t), "the slammer underneath is cushioned")
+	assert(M.CombatService.Cushioned(b, t), "the body on top isn't cushioned")
+	-- the slam as meant: the body underneath, the slammer on top
+	lie(b, 0.6)
+	lie(a, 2.0)
+	print(`  slammer on top: slammer cushioned {M.CombatService.Cushioned(a, t)}, body cushioned {M.CombatService.Cushioned(b, t)}`)
+	assert(M.CombatService.Cushioned(a, t), "the slammer on top isn't cushioned")
+	assert(not M.CombatService.Cushioned(b, t), "the body underneath is cushioned")
+	M.CombatService.ReleaseGrab(a, false)
+end)
 step("damage is mass and speed (and a throw does none of its own)", function()
 	local HitMath = require(Shared.HitMath)
 	local pair = {}
@@ -333,6 +473,76 @@ step("damage is mass and speed (and a throw does none of its own)", function()
 	assert(v.health == health, "the shove itself did damage")
 	local credit, info = M.CombatService.WorldCredit(v, "Wall Slam")
 	assert(credit == a and info and info.name == "Shove + wall slam", `a slam after the shove isn't the shover's ({info and info.name})`)
+end)
+step("a body thrown into the Office's glass smashes it and goes through", function()
+	local WS = M.WindowService
+	local office = M.MapBuilder.Get("Office")
+	assert(office.name == "Office", "no Office")
+	local panes = {}
+	for _, p in CollectionService:GetTagged(WS.Tag) do
+		if p:IsDescendantOf(office.model) then
+			table.insert(panes, p)
+		end
+	end
+	print(`  {#panes} panes of glass`)
+	assert(#panes >= 60, "too few panes")
+	local c = office.center
+	local function paneAt(x: number, z: number): BasePart
+		for _, p in panes do
+			if math.abs(p.Position.X - x) < 1 and math.abs(p.Position.Z - z) < 1 then
+				return p
+			end
+		end
+		error(`no pane at {x}, {z}`)
+	end
+	local north = paneAt(c.X + 4, c.Z - 48)
+	local other = paneAt(c.X - 4, c.Z - 48)
+	assert(WS.Is(north) and WS.Is(other), "the panes start broken")
+	-- a slow hit cracks a pane, it doesn't break it
+	assert(not WS.Hit(other, 10, other.Position, Vector3.new(0, 0, -20)), "10 damage smashed a pane")
+	local cracks = 0
+	for _, d in other:GetChildren() do
+		if d.Name == "Crack" then
+			cracks += 1
+		end
+	end
+	assert(cracks > 0 and WS.Left(other) == Config.WindowHealth - 10, "no cracks, or the damage didn't stick")
+	-- a launched dummy flying at the north glass: the pane goes before it gets there
+	local f
+	for model, g in M.CombatService.All() do
+		if g.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not g.downed and not g.grab and not g.grabbedBy then
+			f = g
+			break
+		end
+	end
+	assert(f, "no dummy to throw")
+	for _, d in f.model:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+		end
+	end
+	local home = f.model:GetPivot()
+	local health = f.health
+	local at = CFrame.lookAt(Vector3.new(c.X + 4, 3.3, c.Z - 41), Vector3.new(c.X + 4, 3.3, c.Z - 60))
+	f.model:PivotTo(at * f.root.CFrame:ToObjectSpace(f.model:GetPivot()))
+	local world = RaycastParams.new() -- (as SlamService looks: the world, no bodies, no props)
+	world.CollisionGroup = Body.ProbeGroup
+	world.FilterType = Enum.RaycastFilterType.Exclude
+	world.FilterDescendantsInstances = { M.PropService.Folder }
+	local pane, into = WS.Ahead(f.root.Position, Vector3.new(0, 0, -50), world)
+	print(`  looking ahead: {pane and pane.Name or "nothing"} at {string.format("%.0f", into)} studs/s`)
+	assert(pane == north, "the look-ahead doesn't see the pane")
+	assert(WS.Ahead(f.root.Position, Vector3.new(0, 0, 50), world) == nil, "it sees glass behind it")
+	f.lastHit = os.clock()
+	f.root.AssemblyLinearVelocity = Vector3.new(0, 0, -50)
+	task.wait(0.3)
+	f.root.AssemblyLinearVelocity = Vector3.zero
+	f.lastHit = -math.huge
+	f.model:PivotTo(home)
+	assert(not WS.Is(north) and not north.CanCollide and north.Transparency == 1, "the pane is still there")
+	assert(f.health == health, "the glass hurt the body that went through it")
+	M.MapBuilder.ResetProps("Office")
+	assert(WS.Is(north) and north.CanCollide and WS.Left(other) == Config.WindowHealth and #other:GetChildren() == 0, "the round's reset didn't mend the glass")
 end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures
