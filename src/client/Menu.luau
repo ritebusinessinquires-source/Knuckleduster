@@ -1,6 +1,6 @@
 --!strict
--- Main menu: Styles, Move library (equip to slots, share codes), Shop, Codes and the
--- Community board of most-copied moves.
+-- Main menu: Classes, Moves (spins, equip, preview: client/MovesPanel), Build (roll your
+-- fighter's trade-off stats) and the Shop.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -9,12 +9,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
-local MoveMath = require(Shared.MoveMath)
+local Builds = require(Shared.Builds)
+local MovePool = require(Shared.MovePool)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
-local Icons = require(Shared.Icons)
 
-local IconRenderer = require(script.Parent.IconRenderer)
+local MovesPanel = require(script.Parent.MovesPanel)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -23,7 +23,6 @@ local Menu = {}
 local player = Players.LocalPlayer
 local T = UI.Theme
 
-Menu.OnEditMove = function(_move: any) end
 Menu.Toast = function(_text: string, _color: Color3?) end
 
 local gui: ScreenGui
@@ -32,8 +31,10 @@ local body: Frame
 local header: TextLabel
 local tabButtons: { [string]: TextButton } = {}
 local currentTab = "Styles"
-local TABS = { "Styles", "Moves", "Shop", "Codes", "Community" }
+local TABS = { "Styles", "Moves", "Build", "Shop" }
+local TAB_NAMES = { Styles = "Classes" }
 local renderers: { [string]: (Frame) -> () } = {}
+local render: () -> ()
 
 local function invoke(name: string, ...: any): { [string]: any }
 	local args = table.pack(...)
@@ -80,12 +81,14 @@ renderers.Styles = function(frame)
 			string.format("Walk %.1f · Get-up %.1fs · Kicks x%.2f · Grabs x%.2f · Reach %+.1f", s.walkSpeed, s.getUpTime, s.kickDamage, s.grabStrength, s.reach),
 			{ Position = UDim2.fromOffset(0, 64), TextSize = 12, TextColor3 = T.Sub, Parent = c }
 		)
-		local hotbar = {}
-		for i, key in Styles.SlotKeys do
-			local m = style.moves[style.bindings[`Slot{i}`]]
-			table.insert(hotbar, `{key} {m and m.name or "-"}`)
+		local basics = {}
+		for _, binding in { "Basic1", "Basic2", "Kick" } do
+			local m = style.moves[style.bindings[binding]]
+			if m then
+				table.insert(basics, m.name)
+			end
 		end
-		UI.label("Hotbar: " .. table.concat(hotbar, " · "), { Position = UDim2.fromOffset(0, 84), TextSize = 13, TextColor3 = T.Accent2, Parent = c })
+		UI.label("Basics: " .. table.concat(basics, " · "), { Position = UDim2.fromOffset(0, 84), TextSize = 13, TextColor3 = T.Accent2, Parent = c })
 		local btn = UI.button("", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(150, 34), Parent = c })
 		if equipped then
 			btn.Text = "Equipped"
@@ -108,165 +111,109 @@ renderers.Styles = function(frame)
 				end)
 			end
 		end
-		local copy = UI.button("Moves as templates", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 40), Size = UDim2.fromOffset(150, 28), TextSize = 12, Parent = c })
-		copy.Activated:Connect(function()
-			Menu.ShowPresetPicker(style)
-		end)
 	end
-end
-
-local BINDING_LABELS = {
-	Basic1 = "Double-click LMB",
-	Basic2 = "Double-click RMB",
-	Kick = "Z",
-	Stomp = "Z on a downed foe",
-	Slot1 = "R",
-	Slot2 = "T",
-	Slot3 = "C",
-	Slot4 = "X",
-}
-
-function Menu.ShowPresetPicker(style: any)
-	local overlay = UI.panel({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(400, 400), ZIndex = 5, Parent = window })
-	UI.pad(12).Parent = overlay
-	UI.label(`{style.name} moves`, { Font = T.Title, TextSize = 18, Parent = overlay })
-	UI.label("Copy one into your library, or edit a copy in the move editor.", { Position = UDim2.fromOffset(0, 22), TextColor3 = T.Sub, TextSize = 13, Parent = overlay })
-	local list = UI.scroll({ Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 1, -90), Parent = overlay })
-	UI.list(Enum.FillDirection.Vertical, 4).Parent = list
-	-- the class's keys first, then any move it has that isn't on a key
-	local rows: { { id: string, label: string } } = {}
-	local seen: { [string]: boolean } = {}
-	for _, binding in Styles.Bindings do
-		local id = style.bindings[binding]
-		if id and style.moves[id] and not seen[id] then
-			seen[id] = true
-			table.insert(rows, { id = id, label = BINDING_LABELS[binding] or binding })
-		end
-	end
-	local rest: { string } = {}
-	for id in style.moves do
-		if not seen[id] then
-			table.insert(rest, id)
-		end
-	end
-	table.sort(rest)
-	for _, id in rest do
-		table.insert(rows, { id = id, label = "no key" })
-	end
-	for i, r in rows do
-		local id = r.id
-		local move = style.moves[id]
-		local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 44), LayoutOrder = i, Parent = list })
-		local icon = IconRenderer.Create(Icons.For(move), { Size = UDim2.fromOffset(42, 42), Parent = row })
-		UI.corner(6).Parent = icon
-		UI.label(`{move.name}  ({r.label})`, { Position = UDim2.fromOffset(50, 0), Size = UDim2.new(1, -196, 1, 0), TextSize = 14, TextWrapped = true, Parent = row })
-		UI.button("Copy", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -72, 0, 8), Size = UDim2.fromOffset(62, 28), TextSize = 13, Parent = row }, function()
-			report(invoke("CopyPreset", id), `Copied {move.name}.`)
-		end)
-		UI.button("Edit", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 8), Size = UDim2.fromOffset(62, 28), TextSize = 13, Parent = row }, function()
-			-- (a copy: saving it adds it to the library; the class move stays as it is)
-			overlay:Destroy()
-			Menu.OnEditMove(move)
-		end)
-	end
-	UI.button("Close", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 0), Parent = overlay }, function()
-		overlay:Destroy()
-	end)
 end
 
 -- Moves -----------------------------------------------------------------------------------
 renderers.Moves = function(frame)
+	MovesPanel.Render(frame, {
+		invoke = invoke,
+		toast = function(text: string, color: Color3?)
+			Menu.Toast(text, color)
+		end,
+		openTab = function(tab: string)
+			Menu.Open(tab)
+		end,
+		overlayParent = window,
+	})
+end
+
+-- Build -----------------------------------------------------------------------------------
+renderers.Build = function(frame)
 	local p = State.Profile
 	if not p then
 		return
 	end
-	local count = 0
-	for _ in p.moves do
-		count += 1
-	end
-	local top = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40), Parent = frame })
-	UI.label(`Library {count}/{p.maxMoves}`, { Font = T.Title, TextSize = 18, Size = UDim2.new(0.5, 0, 1, 0), Parent = top })
-	local new = UI.button("+ New move", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 4), Size = UDim2.fromOffset(130, 32), Parent = top }, function()
-		Menu.OnEditMove(nil)
-	end)
-	UI.accent(new)
-	local list = UI.scroll({ Position = UDim2.fromOffset(0, 44), Size = UDim2.new(1, 0, 1, -44), Parent = frame })
-	UI.list(Enum.FillDirection.Vertical, 6).Parent = list
-	local ids = {}
-	for id in p.moves do
-		table.insert(ids, id)
-	end
-	table.sort(ids, function(a, b)
-		return p.moves[a].name < p.moves[b].name
-	end)
-	if #ids == 0 then
-		UI.label("No moves yet. Make one with + New move, copy a class move from Classes, or redeem a share code.", { TextWrapped = true, Size = UDim2.new(1, -8, 0, 44), TextColor3 = T.Sub, Parent = list })
-	end
-	for i, id in ids do
-		local m = p.moves[id]
-		local c = card(list, 74, i)
-		local stats = MoveMath.Analyze(m)
-		local icon = IconRenderer.Create(Icons.For(m), { Size = UDim2.fromOffset(54, 54), Parent = c })
-		UI.corner(6).Parent = icon
-		local body = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(62, 0), Size = UDim2.new(1, -62, 1, 0), Parent = c })
-		c = body
-		UI.label(m.name, { Font = T.Bold, TextSize = 16, Size = UDim2.new(0.5, 0, 0, 20), Parent = c })
-		local codeText = if m.code then `Code {m.code}` else "no code"
-		UI.label(
-			string.format("%s%s · %.2fs · power %d · %s", m.hand, if m.striker then "/" .. m.striker else "", stats.duration, math.floor(stats.budget), codeText),
-			{ Position = UDim2.fromOffset(0, 22), TextSize = 12, TextColor3 = T.Sub, Size = UDim2.new(0.6, 0, 0, 18), Parent = c }
-		)
-		local slotRow = UI.new("Frame", {
-			BackgroundTransparency = 1,
-			Position = UDim2.fromOffset(0, 42),
-			Size = UDim2.new(0.6, 0, 0, 24),
-			Parent = c,
-		}, { UI.list(Enum.FillDirection.Horizontal, 4) })
-		UI.label("Key", { Size = UDim2.fromOffset(32, 24), TextSize = 12, TextColor3 = T.Sub, Parent = slotRow })
-		for slot = 1, Config.CustomSlots do
-			local on = p.slots[slot] == id
-			local b = UI.button(Styles.SlotKeys[slot] or tostring(slot), { Size = UDim2.fromOffset(28, 24), TextSize = 13, Parent = slotRow }, function()
-				report(invoke("EquipSlot", slot, if p.slots[slot] == id then "" else id), nil)
-			end)
-			if on then
-				UI.accent(b)
-			end
+	local b = Builds.Sanitize(p.build)
+	local tierColor = MovePool.RarityColor[b.tier] or T.Text
+	local top = card(frame, 84, 0)
+	top.Size = UDim2.new(1, 0, 0, 84)
+	UI.label(b.name:upper(), { Font = T.Title, TextSize = 26, TextColor3 = tierColor, Size = UDim2.new(1, -180, 0, 30), Parent = top })
+	UI.label(`{b.tier} build`, { Font = T.Bold, TextSize = 14, TextColor3 = tierColor, Position = UDim2.fromOffset(0, 32), Size = UDim2.new(1, -180, 0, 18), Parent = top })
+	UI.label("Every build trades one thing for another. Rarer builds get extra points.", {
+		TextSize = 12,
+		TextColor3 = T.Sub,
+		Position = UDim2.fromOffset(0, 50),
+		Size = UDim2.new(1, -180, 0, 16),
+		Parent = top,
+	})
+	local free = (p.buildRolls or 0) <= 0
+	local roll = UI.button(if free then "ROLL (free)" else `ROLL · {Config.BuildRollPrice} Cash`, {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(170, 44),
+		Font = T.Title,
+		TextSize = 15,
+		Parent = top,
+	})
+	UI.accent(roll)
+	local rolling = false
+	roll.Activated:Connect(function()
+		if rolling then
+			return
 		end
-		local actions = UI.new("Frame", {
-			BackgroundTransparency = 1,
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, 0, 0, 8),
-			Size = UDim2.fromOffset(240, 36),
-			Parent = c,
-		}, { UI.list(Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Right) })
-		UI.button("Edit", { Size = UDim2.fromOffset(70, 32), Parent = actions }, function()
-			Menu.OnEditMove(m)
-		end)
-		UI.button("Duplicate", { Size = UDim2.fromOffset(84, 32), TextSize = 13, Parent = actions }, function()
-			local copy = table.clone(m)
-			copy.id = nil
-			copy.code = nil
-			copy.name = string.sub(m.name, 1, 19) .. " copy"
-			report(invoke("SaveMove", copy), "Duplicated.")
-		end)
-		local del = UI.button("Delete", { Size = UDim2.fromOffset(70, 32), TextSize = 13, Parent = actions })
-		local armed = false
-		del.Activated:Connect(function()
-			if not armed then
-				armed = true
-				del.Text = "Sure?"
-				del.BackgroundColor3 = T.Bad
-				task.delay(3, function()
-					armed = false
-					if del.Parent then
-						del.Text = "Delete"
-						del.BackgroundColor3 = T.Panel2
-					end
-				end)
-				return
-			end
-			report(invoke("DeleteMove", id), "Deleted.")
-		end)
+		rolling = true
+		roll.Text = "Rolling..."
+		local r = invoke("RollBuild")
+		rolling = false
+		if r.ok and r.build then
+			local nb = Builds.Sanitize(r.build)
+			Menu.Toast(`New build: {nb.name} ({nb.tier})`, MovePool.RarityColor[nb.tier] or T.Good)
+		else
+			report(r, nil)
+		end
+		render()
+	end)
+
+	local list = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 96), Size = UDim2.new(1, 0, 1, -96), Parent = frame })
+	UI.list(Enum.FillDirection.Vertical, 8).Parent = list
+	for i, stat in Builds.Stats do
+		local v = (b :: any)[stat.id] :: number
+		local row = card(list, 54, i)
+		row.Size = UDim2.new(1, 0, 0, 54)
+		UI.label(stat.name, { Font = T.Bold, TextSize = 16, Size = UDim2.fromOffset(110, 18), Parent = row })
+		UI.label(stat.desc, { TextSize = 12, TextColor3 = T.Sub, Position = UDim2.fromOffset(0, 18), Size = UDim2.fromOffset(260, 16), TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+		-- -Max..+Max bar, centred
+		local bar = UI.new("Frame", {
+			BackgroundColor3 = T.Bg,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -54, 0.5, 0),
+			Size = UDim2.new(1, -340, 0, 14),
+			Parent = row,
+		})
+		UI.corner(7).Parent = bar
+		UI.new("Frame", { BackgroundColor3 = T.Sub, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0), Size = UDim2.new(0, 2, 1, 0), BorderSizePixel = 0, Parent = bar })
+		local frac = math.abs(v) / Builds.Max * 0.5
+		if v ~= 0 then
+			local fill = UI.new("Frame", {
+				BackgroundColor3 = if v > 0 then T.Good else T.Bad,
+				BorderSizePixel = 0,
+				Position = if v > 0 then UDim2.fromScale(0.5, 0) else UDim2.fromScale(0.5 - frac, 0),
+				Size = UDim2.fromScale(frac, 1),
+				Parent = bar,
+			})
+			UI.corner(7).Parent = fill
+		end
+		UI.label(string.format("%+d", v), {
+			Font = T.Title,
+			TextSize = 18,
+			TextColor3 = if v > 0 then T.Good elseif v < 0 then T.Bad else T.Sub,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, 0, 0.5, 0),
+			Size = UDim2.fromOffset(44, 24),
+			Parent = row,
+		})
 	end
 end
 
@@ -313,17 +260,6 @@ renderers.Shop = function(frame)
 		end)
 	end
 
-	section("Move library")
-	row(
-		"+2 move slots",
-		`Free players get {Config.FreeMoveSlots}; you have {p.maxMoves}.`,
-		`{Config.CashMoveSlotPrice} Cash`,
-		true,
-		function()
-			report(invoke("BuyItem", "MoveSlots"), "Library expanded.")
-		end
-	)
-
 	section(`Side-grades ({Cosmetics.MaxUpgradePoints} points total, never raw power)`)
 	for id, up in Cosmetics.Upgrades do
 		local lvl = p.upgrades[id] or 0
@@ -337,6 +273,16 @@ renderers.Shop = function(frame)
 		end
 	end
 
+	section(`Move spins (you have {p.spins or 0})`)
+	for _, product in Config.SpinProducts do
+		local id = product.id
+		row(product.name, `{product.spins} spin{if product.spins == 1 then "" else "s"} for Menu > Moves`, if id == 0 then "Coming soon" else "Buy", id ~= 0, function()
+			if id ~= 0 then
+				MarketplaceService:PromptProductPurchase(player, id)
+			end
+		end)
+	end
+
 	section("Robux")
 	local ids = p.passIds or {}
 	local function pass(name: string, title: string, desc: string)
@@ -348,87 +294,24 @@ renderers.Shop = function(frame)
 			end
 		end)
 	end
-	pass("ExtraMoveSlots", "Extra move library", `Up to {Config.PassMoveSlots} saved moves`)
 	pass("VIP", "VIP", "Chat badge, private server discount")
-	UI.label("No pay-to-win: nothing for sale changes damage, balance or stamina.", { TextSize = 12, TextColor3 = T.Sub, LayoutOrder = 999, Parent = list })
-end
-
--- Codes -----------------------------------------------------------------------------------
-renderers.Codes = function(frame)
-	UI.label("Enter a move share code", { Font = T.Title, TextSize = 18, Parent = frame })
-	UI.label("Every saved move has a 6-character code. Entering one copies the move into your library.", {
-		Position = UDim2.fromOffset(0, 26),
-		TextColor3 = T.Sub,
-		TextSize = 14,
-		TextWrapped = true,
-		Size = UDim2.new(1, 0, 0, 40),
-		Parent = frame,
-	})
-	local box = UI.new("TextBox", {
-		Position = UDim2.fromOffset(0, 74),
-		Size = UDim2.fromOffset(220, 40),
-		BackgroundColor3 = T.Bg,
-		TextColor3 = T.Text,
-		PlaceholderText = "ABC123",
-		PlaceholderColor3 = T.Sub,
-		Font = T.Title,
-		TextSize = 22,
-		Text = "",
-		ClearTextOnFocus = false,
-		Parent = frame,
-	})
-	UI.corner(8).Parent = box
-	local status = UI.label("", { Position = UDim2.fromOffset(0, 124), TextSize = 14, Parent = frame })
-	local btn = UI.button("Redeem", { Position = UDim2.fromOffset(232, 74), Size = UDim2.fromOffset(120, 40), Parent = frame })
-	UI.accent(btn)
-	btn.Activated:Connect(function()
-		status.Text = "Looking up..."
-		status.TextColor3 = T.Sub
-		local r = invoke("RedeemCode", box.Text)
-		status.Text = if r.ok then `Added "{r.move and r.move.name or "move"}" to your library.` else (r.reason or "Failed.")
-		status.TextColor3 = if r.ok then T.Good else T.Bad
-	end)
-end
-
--- Community -------------------------------------------------------------------------------
-renderers.Community = function(frame)
-	UI.label("Most-copied community moves", { Font = T.Title, TextSize = 18, Parent = frame })
-	local list = UI.scroll({ Position = UDim2.fromOffset(0, 32), Size = UDim2.new(1, 0, 1, -32), Parent = frame })
-	UI.list(Enum.FillDirection.Vertical, 6).Parent = list
-	UI.label("Loading...", { TextColor3 = T.Sub, Parent = list })
-	task.spawn(function()
-		local ok, top = pcall(function()
-			return Remotes.Function("TopMoves"):InvokeServer()
-		end)
-		if not list.Parent then
-			return
-		end
-		UI.clear(list, true)
-		if not ok or type(top) ~= "table" or #top == 0 then
-			UI.label("No community moves yet. Share your codes!", { TextColor3 = T.Sub, Parent = list })
-			return
-		end
-		for i, e in top do
-			local c = card(list, 50, i)
-			UI.label(`{i}. {e.name}`, { Font = T.Bold, Size = UDim2.new(1, -120, 0, 18), Parent = c })
-			UI.label(`{e.hand} · code {e.code} · copied {e.uses}x`, { Position = UDim2.fromOffset(0, 18), TextSize = 12, TextColor3 = T.Sub, Parent = c })
-			UI.button("Copy", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(90, 30), Parent = c }, function()
-				report(invoke("RedeemCode", e.code), `Copied {e.name}.`)
-			end)
-		end
-	end)
+	UI.label("Spins only unlock moves (every move can also be won from fight points). Nothing for sale changes damage, balance or stamina.", { TextSize = 12, TextColor3 = T.Sub, LayoutOrder = 999, Parent = list })
 end
 
 -- Shell -----------------------------------------------------------------------------------
 
-local function render()
+local function headerText()
+	local p = State.Profile
+	if p then
+		header.Text = `Level {p.level} · {p.xp}/{p.xpNeeded} XP · {p.cash} Cash · {p.spins or 0} Move spins · KOs {p.stats.knockdowns}`
+	end
+end
+
+render = function()
 	if not window or not window.Visible then
 		return
 	end
-	local p = State.Profile
-	if p then
-		header.Text = `Level {p.level} · {p.xp}/{p.xpNeeded} XP · {p.cash} Cash · KOs {p.stats.knockdowns} · Wins {p.stats.wins}`
-	end
+	headerText()
 	for name, b in tabButtons do
 		b.BackgroundColor3 = if name == currentTab then T.Accent else T.Panel2
 		b.TextColor3 = if name == currentTab then T.Bg else T.Text
@@ -449,9 +332,7 @@ end
 
 function Menu.Close()
 	window.Visible = false
-	if not State.InEditor then
-		State.SetUIOpen(false)
-	end
+	State.SetUIOpen(false)
 end
 
 function Menu.Toggle()
@@ -493,7 +374,7 @@ function Menu.Start()
 		Parent = window,
 	}, { UI.list(Enum.FillDirection.Horizontal, 6) })
 	for i, name in TABS do
-		tabButtons[name] = UI.button(if name == "Styles" then "Classes" else name, { Size = UDim2.fromOffset(110, 32), LayoutOrder = i, Parent = tabs }, function()
+		tabButtons[name] = UI.button(TAB_NAMES[name] or name, { Size = UDim2.fromOffset(110, 32), LayoutOrder = i, Parent = tabs }, function()
 			currentTab = name
 			render()
 		end)
@@ -505,12 +386,16 @@ function Menu.Start()
 		ClipsDescendants = true,
 		Parent = window,
 	})
-	State.ProfileChanged:Connect(function()
-		if currentTab ~= "Codes" and currentTab ~= "Community" then
+	MovesPanel.Rerender = function()
+		if currentTab == "Moves" then
 			render()
-		elseif window.Visible and State.Profile then
-			local p = State.Profile
-			header.Text = `Level {p.level} · {p.xp}/{p.xpNeeded} XP · {p.cash} Cash · KOs {p.stats.knockdowns} · Wins {p.stats.wins}`
+		end
+	end
+	State.ProfileChanged:Connect(function()
+		if currentTab == "Moves" and MovesPanel.Busy() then
+			headerText() -- (no redraw mid-spin: it would show the prize early)
+		else
+			render()
 		end
 	end)
 end

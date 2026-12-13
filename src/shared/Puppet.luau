@@ -8,7 +8,6 @@
 -- the weaker drive a held body has, Grip.Held), punching and kicking as its player does, a moment
 -- late. Limp, it's a ragdoll in the holder's hands.
 
-local HttpService = game:GetService("HttpService")
 local Workspace = game:GetService("Workspace")
 
 local Balance = require(script.Parent.Balance)
@@ -17,7 +16,7 @@ local Cosmetics = require(script.Parent.Cosmetics)
 local FighterPoser = require(script.Parent.FighterPoser)
 local Grip = require(script.Parent.Grip)
 local Injury = require(script.Parent.Injury)
-local MoveCodec = require(script.Parent.MoveCodec)
+local MovePool = require(script.Parent.MovePool)
 local MoveRunner = require(script.Parent.MoveRunner)
 local Ragdoll = require(script.Parent.Ragdoll)
 local Rig = require(script.Parent.Rig)
@@ -46,20 +45,13 @@ local function styleOf(model: Model): Types.Style
 	return (type(id) == "string" and Styles.ById[id]) or Styles.ById[Styles.Default]
 end
 
--- The move a KD_Move key names: "p:<preset id>", "t:<taunt id>" or "j:<encoded move>".
+-- The move a KD_Move key names: "p:<class or pool move id>" or "t:<taunt id>".
 function Puppet.DecodeMove(key: string): Move?
 	local kind, rest = string.sub(key, 1, 2), string.sub(key, 3)
 	if kind == "p:" then
-		return Styles.FindMove(rest)
+		return MovePool.Find(rest)
 	elseif kind == "t:" then
 		return Cosmetics.Taunts[rest]
-	elseif kind == "j:" then
-		local ok, move = pcall(function()
-			return MoveCodec.Decode(HttpService:JSONDecode(rest))
-		end)
-		if ok and type(move) == "table" then
-			return move :: Move
-		end
 	end
 	return nil
 end

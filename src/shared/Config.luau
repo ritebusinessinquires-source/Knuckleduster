@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 42 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 43 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -263,7 +263,7 @@ Config.SlamCooldown = 0.5 -- s between one body's slams
 
 -- Breakable props (server/PropService): crates, barrels, chairs and tables on every map. Fists,
 -- feet and bodies slammed into them break them; they come back after PropRespawn seconds, and all
--- of them at the start of every round.
+-- of them whenever the map changes.
 Config.PropHealth = { Crate = 45, Barrel = 60, Chair = 30, Table = 70 }
 Config.PropMinSpeed = 16 -- studs/s (relative) before a hit hurts a prop
 Config.PropDamagePerSpeed = 1 -- prop damage per stud/s of the hit
@@ -279,9 +279,6 @@ Config.MaxFallDamage = 70
 -- Stamina costs -------------------------------------------------------------
 Config.MoveStaminaBase = 6
 Config.MoveStaminaPerBudget = 0.35
-Config.DodgeStamina = 18
-Config.DodgeSpeed = 52
-Config.DodgeCooldown = 0.6
 
 -- Jump flip (Space) ---------------------------------------------------------
 -- Straight up, in the plain default pose with the legs a little bent; WASD spins the body in the
@@ -372,13 +369,16 @@ Config.MaxContactSpeed = 130
 Config.ContactSpeedSlack = 30
 
 -- Physics guard ---------------------------------------------------------------
-Config.MaxCharacterSpeed = 45 -- horizontal studs/s outside dodge/lunge/knockback grace windows
+Config.MaxCharacterSpeed = 45 -- horizontal studs/s outside lunge/knockback grace windows
 Config.TeleportDistance = 60
 Config.PhysicsStrikeLimit = 4
 
--- Rounds --------------------------------------------------------------------
-Config.RoundLength = 300 -- 5 minute Arena FFA
-Config.IntermissionLength = 15
+-- Map cycle (server/RoundService) ----------------------------------------------
+-- The arena never stops: no rounds, scores or winners. Every MapCycle seconds a map vote pops up
+-- for VoteTime seconds while the fight carries on; when it closes the arena moves to the map with
+-- the most votes (ties: random; nobody moves if the current map wins).
+Config.MapCycle = 300
+Config.VoteTime = 20
 Config.MinPlayersForBots = 2 -- fill with bots when fewer real fighters are in the arena
 Config.ArenaBots = 2
 Config.MaxPlayers = 8
@@ -387,22 +387,44 @@ Config.MaxPlayers = 8
 Config.CashPerKnockdown = 5
 Config.XPPerKnockdown = 10
 Config.XPPerMinute = 6
-Config.PlacementCash = { 100, 60, 40 }
-Config.PlacementXP = { 60, 40, 25 }
-Config.ParticipationCash = 15
-Config.ParticipationXP = 10
+Config.FarmLimit = 4 -- downs of the same fighter per map cycle that still pay (cash, XP, points)
 
--- Library -------------------------------------------------------------------
-Config.FreeMoveSlots = 10
-Config.PassMoveSlots = 30
-Config.CashMoveSlotPrice = 400 -- per +2 slots
-Config.MaxCashMoveSlots = 10
-Config.CustomSlots = 4
+-- Points and Move spins (shared/Points.luau) ----------------------------------------
+-- Points for downing someone, kept per life: knocked out (down or out cold) / killed, plus a
+-- headshot bonus when the finishing hit was to the head. Every PointsPerSpin points in one life
+-- is a Move spin (three knockouts = one spin). Bots count; training dummies and the gym don't.
+Config.Points = { KnockOut = 20, Kill = 30, Headshot = 50 }
+Config.PointsPerSpin = 60
+Config.StartingSpins = 3 -- every player gets these once, to start their move collection
+-- relative odds of each rarity on a spin (only rarities with moves you don't own yet can come up)
+Config.RarityWeights = { Common = 55, Rare = 30, Epic = 12, Legendary = 3 }
+Config.SpinDupeCash = 100 -- a spin once you own every move pays this much Cash instead
+Config.HotbarSlots = 4 -- R T C X: equipped moves
+
+-- Builds (shared/Builds.luau): rolled trade-off stats. What one point of each does:
+Config.BuildRollPrice = 150 -- Cash per roll (the first roll is free)
+Config.BuildEffects = {
+	Damage = 0.07, -- Strength: +7% damage per point...
+	Muscle = 0.03, -- ...and +3% muscle strength
+	Speed = 0.06, -- Speed: +6% walking and running speed
+	WeightSlow = 0.025, -- Weight: 2.5% slower per point...
+	KnockTaken = 0.08, -- ...knocked back 8% less...
+	KnockDealt = 0.05, -- ...and knocks back 5% harder
+	Step = 0.12, -- Reach: steps in 12% further behind strikes...
+	Reach = 0.35, -- ...(and the server's reach check allows this many studs more)
+	Health = 0.08, -- Toughness: +8% health...
+	Daze = 0.05, -- ...and 5% less consciousness lost per hit
+}
 
 -- Monetization: set these once the passes/products exist on the Creator Dashboard.
 Config.GamePasses = {
-	ExtraMoveSlots = 0,
 	VIP = 0,
+}
+-- Developer products that sell Move spins (0 = not created yet: the shop shows "Coming soon").
+Config.SpinProducts = {
+	{ id = 0, spins = 1, name = "1 Move spin" },
+	{ id = 0, spins = 5, name = "5 Move spins" },
+	{ id = 0, spins = 12, name = "12 Move spins" },
 }
 
 -- Levels: xp needed to go from level n to n+1

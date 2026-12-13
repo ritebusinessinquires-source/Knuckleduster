@@ -73,6 +73,11 @@ local CFrame = { identity = setmetatable({}, CF) }
 function CFrame.new() return setmetatable({}, CF) end
 function CFrame.Angles() return setmetatable({}, CF) end
 
+-- just enough Color3 for modules that keep colour constants
+local Color3 = {}
+function Color3.new(r, g, b) return { R = r or 0, G = g or 0, B = b or 0 } end
+function Color3.fromRGB(r, g, b) return Color3.new((r or 0) / 255, (g or 0) / 255, (b or 0) / 255) end
+
 local root = ...
 local cache = {}
 local function makeScript(dir, name)
@@ -92,7 +97,7 @@ end
 local function req(s)
 	local path = s.__dir .. ".luau"
 	if cache[path] ~= nil then return cache[path] end
-	local env = setmetatable({ script = makeScript(s.__dir, s.__name), require = req, Vector3 = Vector3, Vector2 = Vector2, CFrame = CFrame, typeof = typeof_ }, { __index = _G })
+	local env = setmetatable({ script = makeScript(s.__dir, s.__name), require = req, Vector3 = Vector3, Vector2 = Vector2, CFrame = CFrame, Color3 = Color3, typeof = typeof_ }, { __index = _G })
 	local f = loadmodule(path, env)
 	local r = f()
 	cache[path] = r

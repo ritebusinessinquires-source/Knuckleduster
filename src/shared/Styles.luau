@@ -1,6 +1,7 @@
 --!strict
--- The four launch styles. Every preset move is plain Move data in exactly the format the
--- in-game editor saves, and is checked by the same validator (see tests/).
+-- The four launch styles. Every preset move is plain Move data, checked by the validator (see
+-- tests/). Each class's signature moves are also in the spin pool (shared/MovePool), which
+-- builds its own moves with the helpers in Styles.Make.
 
 local Types = require(script.Parent.Types)
 local Config = require(script.Parent.Config)
@@ -37,7 +38,7 @@ local function both(sh: Vector3, el: Vector3): Pose
 	}
 end
 
-type Frame = { t: number, sh: Vector3?, el: Vector3?, hip: Vector3?, knee: Vector3?, both: boolean?, active: boolean?, ease: Types.Ease?, strength: number? }
+type Frame = { t: number, sh: Vector3?, el: Vector3?, hip: Vector3?, knee: Vector3?, both: boolean?, bothLegs: boolean?, active: boolean?, ease: Types.Ease?, strength: number? }
 
 local function build(id: string, name: string, hand: Types.Hand, frames: { Frame }, extra: { [string]: any }?): Move
 	local kfs: { Keyframe } = {}
@@ -53,6 +54,10 @@ local function build(id: string, name: string, hand: Types.Hand, frames: { Frame
 		if f.hip and f.knee then
 			pose.RightHip = f.hip
 			pose.RightKnee = f.knee
+			if f.bothLegs then
+				pose.LeftHip = mirror(f.hip)
+				pose.LeftKnee = f.knee
+			end
 		end
 		table.insert(kfs, { t = f.t, pose = pose, active = f.active, ease = f.ease, strength = f.strength })
 	end
@@ -503,7 +508,20 @@ Styles.LegRest = { RightHip = LEG_REST[1], RightKnee = LEG_REST[2], LeftHip = mi
 -- elbows soft. Moves animate only the joints they key (a move's own keys can raise the arm).
 Styles.HandsDown = both(V(8, 0, 5), V(16))
 
--- Any preset move by id ("Boxer.Jab")
+-- The move-building helpers, for the spinnable move pool (shared/MovePool.luau)
+Styles.Make = {
+	V = V,
+	build = build,
+	straight = straight,
+	hook = hook,
+	uppercut = uppercut,
+	kick = kick,
+	both = both,
+	stance = brawlerStance,
+	legRest = LEG_REST,
+}
+
+-- Any class move by id ("Boxer.Jab"). (MovePool.Find also knows the pool's own moves.)
 function Styles.FindMove(id: string): Move?
 	local styleId = string.match(id, "^(%w+)%.")
 	local s = styleId and Styles.ById[styleId]

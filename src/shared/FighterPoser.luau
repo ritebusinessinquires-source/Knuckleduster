@@ -10,6 +10,7 @@
 
 local Config = require(script.Parent.Config)
 local JointLimits = require(script.Parent.JointLimits)
+local MovePool = require(script.Parent.MovePool)
 local MoveRunner = require(script.Parent.MoveRunner)
 local Styles = require(script.Parent.Styles)
 local Types = require(script.Parent.Types)
@@ -37,7 +38,7 @@ export type State = {
 	body: BodyInfo, -- the rig's measurements (Rig.Driver)
 	turnLead: number, -- degrees the upper body leads a turn (local player only)
 	turnSpeed: number, -- degrees/s the body is turning (feet shuffle)
-	hipYaw: number, -- degrees the hips turn into a punch, on top of the facing (the controllers add it to the balance's yaw)
+	hipYaw: number, -- degrees the hips turn into a punch (and a move's spin), on top of the facing (the controllers add it to the balance's yaw)
 	getUpDrop: number, -- get-up: how far the pelvis sits below standing (fraction of lieDrop)
 	getUpPitch: number, -- get-up: the body's pitch (degrees; -90 face down, 90 face up)
 	moveLegs: { [string]: boolean }?, -- "Left"/"Right" legs the current move animates
@@ -708,6 +709,10 @@ function FighterPoser.Compute(state: State, dt: number): (Pose, number, boolean)
 				pose[joint] = FighterPoser.SwingArm(joint, v, -turned)
 			end
 		end
+	end
+	-- a spinning move turns the whole body (the head and arms turn with it)
+	if move and move.spin and not state.downed then
+		state.hipYaw += MovePool.SpinYaw(move, state.moveTime, MoveRunner.FirstActive(move), MoveRunner.LastActiveEnd(move), MoveRunner.Duration(move))
 	end
 
 	-- the get-up on top (blending into this standing pose at the end)

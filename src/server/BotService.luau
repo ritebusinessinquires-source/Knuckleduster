@@ -16,9 +16,11 @@ local FighterPoser = require(Shared.FighterPoser)
 local Grip = require(Shared.Grip)
 local Impact = require(Shared.Impact)
 local Injury = require(Shared.Injury)
+local MovePool = require(Shared.MovePool)
 local MoveRunner = require(Shared.MoveRunner)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
+local Types = require(Shared.Types)
 
 local CombatService = require(script.Parent.CombatService)
 
@@ -87,6 +89,16 @@ local function spawnBotInner(kind: "Dummy" | "Spar" | "Arena", at: CFrame, style
 		return nil
 	end
 	CombatService.SetStyle(f, style)
+	if kind ~= "Dummy" then
+		-- four random moves from the spin pool on the bot's hotbar
+		local pool = table.clone(MovePool.List)
+		local loadout = {}
+		for _ = 1, 4 do
+			local move = table.remove(pool, math.random(1, #pool)) :: Types.Move
+			table.insert(loadout, move.id)
+		end
+		f.loadout = loadout
+	end
 	local driver = Rig.Driver(model, 2, true) -- the server simulates bots: it drives their muscles
 	if not driver then
 		model:Destroy()
@@ -390,8 +402,9 @@ local function step(dt: number)
 			if lunge and lunge ~= 0 and bot.lungedFor ~= cur and state.moveTime >= first then
 				bot.lungedFor = cur
 				if b then
+					-- (bots stay on the floor: a leaping move's hop is left out)
 					local look = CFrame.Angles(0, math.rad(bot.yaw), 0).LookVector
-					Balance.Dash(b, look * lunge, 0.22)
+					Balance.Dash(b, look * lunge, cur.move.dashTime or 0.22)
 				end
 			end
 		else
@@ -441,9 +454,10 @@ local function step(dt: number)
 				mode = "stand",
 				restrain = restrain * Injury.Drive(f.injury),
 				move = bot.moveDir * speed,
-				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch)
+				yaw = bot.yaw + state.hipYaw, -- (+ the hips turning into a punch, and a move's spin)
 				strength = awake * (if tired < 1 then 0.85 else 1) * (0.6 + 0.4 * loose),
 				freeLegs = state.moveLegs,
+				crouch = if state.move then state.move.low else nil, -- (slides and sweeps go down low)
 			}, pose)
 		end
 		if physical then

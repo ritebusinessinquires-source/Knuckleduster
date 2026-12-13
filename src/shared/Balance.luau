@@ -415,7 +415,7 @@ function Balance.GetUpYaw(model: Model, face: number): number
 	return math.deg(math.atan2(-look.X, -look.Z))
 end
 
--- A burst of speed the body drives itself at for a moment (dodges, lunges): it can't stumble
+-- A burst of speed the body drives itself at for a moment (lunges, charges, slides): it can't stumble
 -- out of it.
 function Balance.Dash(c: Controller, velocity: Vector3, duration: number)
 	c.dash = { v = flat(velocity), untilT = os.clock() + duration }

@@ -606,7 +606,7 @@ do
 	local thrown = Impact.SlamDamage(Config.ThrowSpeed)
 	assert(thrown >= Config.KnockdownHit and thrown < Config.MaxHealth / 2, "a throw into a wall knocks you down, not out of the fight")
 	assert(Impact.SlamDamage(1000) == Config.MaxSlamDamage, "slams are capped")
-	assert(Config.SlamMinSpeed > Config.DodgeSpeed * 0.5 and Config.SlamMinSpeed > 16 * Config.RunSpeedMult, "running into a wall isn't a slam (and a launched check covers dodges)")
+	assert(Config.SlamMinSpeed > 16 * Config.RunSpeedMult, "running into a wall isn't a slam (and a launched check covers charges)")
 	assert(Impact.PropDamage(Config.PropMinSpeed - 1, true) == 0, "a nudge doesn't hurt a prop")
 	local punch = Impact.PropDamage(40, false)
 	assert(punch < Config.PropHealth.Table and punch * 2 >= Config.PropHealth.Crate, "a crate takes a couple of good punches, a table more")
@@ -949,79 +949,230 @@ do
 	end
 end
 
--- copying a class move into the editor: the draft holds every joint (the stance where the move
--- keys nothing), and saving it unchanged gives back a move that keys the same joints and plays
--- the same, whichever class's stance the editor filled it with
+-- the spin pool: 50 distinct moves, each with an icon, a rarity and a description; each plays
+-- (active frames, except Hop Back and Slip which only move you); spins never give a move you own
 do
-	local MoveDraft = shim.require("MoveDraft")
+	local MovePool = shim.require("MovePool")
 	local MoveRunner = shim.require("MoveRunner")
-	local Styles2 = shim.require("Styles")
-	local bad, n = 0, 0
-	for _, owner in Styles2.List do
-		local stance = {}
-		for _, j in JointLimits.Joints do
-			stance[j] = owner.stance[j] or Styles2.LegRest[j] or Vector3.zero
+	local bad = 0
+	local seen = {}
+	local byRarity = {}
+	for _, move in MovePool.List do
+		local id = move.id
+		if seen[id] then
+			print(`pool: {id} twice`)
+			bad += 1
 		end
-		for _, style in Styles2.List do
-			for id, move in style.moves do
-				n += 1
-				local filled = MoveDraft.Fill(move, stance)
-				local keep = MoveDraft.Used(filled, stance, move.hand)
-				local kfs = {}
-				for i, k in move.keyframes do
-					local pose = {}
-					for j, v in filled[i] do
-						if keep[j] then
-							pose[j] = v
-						end
-					end
-					table.insert(kfs, { t = k.t, pose = pose, active = k.active, strength = k.strength, ease = k.ease })
-				end
-				local copy = table.clone(move)
-				copy.keyframes = kfs
-				local want, got = {}, {}
-				for _, j in MoveRunner.Joints(move) do
-					want[j] = true
-				end
-				for _, j in MoveRunner.Joints(copy) do
-					got[j] = true
-				end
-				for j in got do
-					if not want[j] and not MoveDraft.StrikeJoints(move.hand)[j] then
-						print(`{id} copied under {owner.id} stance: keys {j}, which the class move doesn't`)
-						bad += 1
-					end
-				end
-				for j in want do
-					if not got[j] then
-						print(`{id} copied under {owner.id} stance: lost {j}`)
-						bad += 1
-					end
-				end
-				local dur = MoveRunner.Duration(move)
-				for i = 0, 40 do
-					local t = dur * i / 40
-					local a = MoveRunner.Sample(move, t)
-					local b = MoveRunner.Sample(copy, t)
-					for j, v in a do
-						if not b[j] or (b[j] - v).Magnitude > 1e-6 then
-							print(`{id} copied under {owner.id} stance: {j} plays differently at {t}`)
-							bad += 1
-							break
-						end
-					end
-				end
-				local ok, why = MoveValidator.Validate(copy)
-				if not ok then
-					print(`{id} copy no longer valid: {why}`)
-					bad += 1
-				end
-			end
+		seen[id] = true
+		if not (move.icon and Icons.ById[move.icon]) then
+			print(`pool: {id} has no valid icon ({tostring(move.icon)})`)
+			bad += 1
+		end
+		local rarity = MovePool.Rarity[id]
+		if not (rarity and MovePool.RarityColor[rarity] and MovePool.Weights[rarity]) then
+			print(`pool: {id} has no rarity`)
+			bad += 1
+		else
+			byRarity[rarity] = (byRarity[rarity] or 0) + 1
+		end
+		if type(MovePool.Desc[id]) ~= "string" or #MovePool.Desc[id] < 8 then
+			print(`pool: {id} has no description`)
+			bad += 1
+		end
+		if MovePool.Find(id) ~= move then
+			print(`pool: Find({id}) doesn't give it back`)
+			bad += 1
+		end
+		local stats = MoveMath.Analyze(move)
+		if id ~= "Move.HopBack" and id ~= "Boxer.Slip" and not MoveRunner.FirstActive(move) then
+			print(`pool: {id} never goes live`)
+			bad += 1
+		end
+		if not (stats.duration > 0.2 and stats.duration < 2) then
+			print(`pool: {id} lasts {stats.duration} s`)
+			bad += 1
+		end
+		if move.trip and move.trip ~= "Legs" and move.trip ~= "Any" then
+			print(`pool: {id} trips {move.trip}?`)
+			bad += 1
+		end
+	end
+	if #MovePool.List ~= 50 then
+		print(`pool: {#MovePool.List} moves, want 50`)
+		bad += 1
+	end
+	for _, r in MovePool.Rarities do
+		if not byRarity[r] then
+			print(`pool: no {r} moves`)
+			bad += 1
+		end
+	end
+	-- spins: only unowned moves, rarer ones less often; nothing left: nil
+	local owned = {}
+	local seq = 0
+	local function rand()
+		seq = (seq * 16807 + 12345) % 2147483647
+		return seq / 2147483647
+	end
+	for _ = 1, #MovePool.List do
+		local id = MovePool.Pick(owned, rand)
+		if not id or owned[id] then
+			print(`pool: spin gave {tostring(id)} (owned or nothing)`)
+			bad += 1
+			break
+		end
+		owned[id] = true
+	end
+	if MovePool.Pick(owned, rand) ~= nil then
+		print("pool: a spin with everything owned should give nothing")
+		bad += 1
+	end
+	local counts = {}
+	for _ = 1, 4000 do
+		local id = MovePool.Pick({}, rand)
+		local r = id and MovePool.Rarity[id]
+		if r then
+			counts[r] = (counts[r] or 0) + 1
+		end
+	end
+	if not ((counts.Common or 0) > (counts.Rare or 0) and (counts.Rare or 0) > (counts.Epic or 0) and (counts.Epic or 0) > (counts.Legendary or 0)) then
+		print(`pool: spin odds out of order (C {counts.Common} R {counts.Rare} E {counts.Epic} L {counts.Legendary})`)
+		bad += 1
+	end
+	-- spins in the moves: a full turn ends facing front, a part turn swings back
+	for _, id in { "Move.TornadoKick", "Move.SpinningBackfist", "Move.SideKick" } do
+		local move = MovePool.ById[id]
+		local dur = MoveRunner.Duration(move)
+		local first, last = MoveRunner.FirstActive(move), MoveRunner.LastActiveEnd(move)
+		local endYaw = MovePool.SpinYaw(move, dur - 1e-3, first, last, dur)
+		local full = math.abs(move.spin) >= 360
+		local want = if full then move.spin else 0
+		if math.abs(endYaw - want) > 2 then
+			print(`pool: {id} ends turned {endYaw}, want {want}`)
+			bad += 1
+		end
+		local mid = MovePool.SpinYaw(move, last or dur * 0.6, first, last, dur)
+		if math.abs(mid) < math.abs(move.spin) * 0.9 then
+			print(`pool: {id} only turned {mid} by the end of its strike`)
+			bad += 1
 		end
 	end
 	failures += bad
 	if bad == 0 then
-		print(`class move copies ok ({n} copies)`)
+		print(`spin pool ok ({#MovePool.List} moves; C {byRarity.Common} R {byRarity.Rare} E {byRarity.Epic} L {byRarity.Legendary}; 4000 spins C {counts.Common} R {counts.Rare} E {counts.Epic} L {counts.Legendary})`)
+	end
+end
+
+-- builds: every roll within bounds, a common roll evens out, rarer tiers add their bonus;
+-- anything saved gets cleaned up
+do
+	local Builds = shim.require("Builds")
+	local bad = 0
+	local seq = 7
+	local function rand()
+		seq = (seq * 48271) % 2147483647
+		return seq / 2147483647
+	end
+	local bonus = {}
+	for _, tier in Builds.Tiers do
+		bonus[tier.name] = tier.bonus
+	end
+	local tiers = {}
+	for _ = 1, 2000 do
+		local b = Builds.Roll(rand)
+		local sum = 0
+		for _, stat in Builds.Stats do
+			local v = b[stat.id]
+			if type(v) ~= "number" or v ~= math.floor(v) or math.abs(v) > Builds.Max then
+				print(`build: {stat.id} = {tostring(v)}`)
+				bad += 1
+			end
+			sum += v
+		end
+		if bonus[b.tier] == nil then
+			print(`build: tier {tostring(b.tier)}`)
+			bad += 1
+		elseif sum > bonus[b.tier] or sum < bonus[b.tier] - 3 then
+			-- (the bonus can be clipped by the cap, never exceeded)
+			print(`build: {b.tier} build sums to {sum}`)
+			bad += 1
+		end
+		if b.tier == "Common" and sum ~= 0 then
+			print(`build: a common build should even out (sum {sum})`)
+			bad += 1
+		end
+		tiers[b.tier] = (tiers[b.tier] or 0) + 1
+		local fx = Builds.Effects(b)
+		for k, v in fx do
+			local ok = if k == "reach" then math.abs(v) <= 1.5 else (v > 0.29 and v < 2.5)
+			if not ok then
+				print(`build: effect {k} = {v}`)
+				bad += 1
+			end
+		end
+	end
+	local clean = Builds.Sanitize({ Strength = 99, Speed = -99, Weight = "x", Reach = 1.4, tier = "Mythic" })
+	if clean.Strength ~= Builds.Max or clean.Speed ~= -Builds.Max or clean.Weight ~= 0 or clean.Reach ~= 1 or clean.tier ~= "Common" then
+		print("build: Sanitize didn't clamp a bad save")
+		bad += 1
+	end
+	local plain = Builds.Effects(Builds.Plain())
+	for k, v in plain do
+		if math.abs(v - (if k == "reach" then 0 else 1)) > 1e-9 then
+			print(`build: a plain build changes {k} ({v})`)
+			bad += 1
+		end
+	end
+	local strong = Builds.Effects(Builds.Sanitize({ Strength = 3, Speed = -3 }))
+	if not (strong.damage > 1 and strong.speed < 1) then
+		print("build: strength should hit harder, slow should be slower")
+		bad += 1
+	end
+	failures += bad
+	if bad == 0 then
+		print(`builds ok (2000 rolls: C {tiers.Common} R {tiers.Rare} E {tiers.Epic} L {tiers.Legendary})`)
+	end
+end
+
+-- points: +20 knock out, +30 kill, +50 headshot; every Config.PointsPerSpin in one life is a
+-- spin (three knockouts = one)
+do
+	local Points = shim.require("Points")
+	local bad = 0
+	local life = 0
+	local spins = 0
+	for i = 1, 3 do
+		local a = Points.Award("KnockOut", false, life)
+		life = a.life
+		spins += a.spins
+		if a.title ~= "KNOCKED OUT" or a.points ~= Config.Points.KnockOut then
+			print(`points: knockout {i} gave {a.title} {a.points}`)
+			bad += 1
+		end
+		if (i < 3 and a.spins ~= 0) or (i == 3 and a.spins ~= 1) then
+			print(`points: knockout {i} gave {a.spins} spins`)
+			bad += 1
+		end
+	end
+	local kill = Points.Award("Kill", true, 0)
+	if kill.title ~= "KILLED" or kill.points ~= Config.Points.Kill + Config.Points.Headshot or #kill.lines ~= 2 then
+		print(`points: a headshot kill gave {kill.title} {kill.points} ({#kill.lines} lines)`)
+		bad += 1
+	end
+	local big = Points.Award("KnockOut", false, Config.PointsPerSpin - 1)
+	local huge = Points.Award("Kill", true, 2 * Config.PointsPerSpin + 5) -- (80 points: over one line)
+	local double = Points.Award("Kill", true, Config.PointsPerSpin - 1) -- (80 points: over two)
+	if big.spins ~= 1 or huge.spins ~= 1 or double.spins ~= 2 then
+		print(`points: crossing spin lines gave {big.spins} / {huge.spins} / {double.spins} spins`)
+		bad += 1
+	end
+	if Config.PointsPerSpin ~= 3 * Config.Points.KnockOut then
+		print("points: three knockouts should make a spin")
+		bad += 1
+	end
+	failures += bad
+	if bad == 0 then
+		print(`points ok (3 knockouts = {spins} spin; headshot kill = {kill.points})`)
 	end
 end
 

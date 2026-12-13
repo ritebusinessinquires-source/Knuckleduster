@@ -1,6 +1,7 @@
 --!strict
--- First-join class picker. Shows each class with its E / R / T / C hotbar (pose icons) and
--- asks the server to grant the chosen one. Other classes stay unlockable in Menu > Classes.
+-- First-join class picker. Shows each class with its basic strikes (pose icons) and asks the
+-- server to grant the chosen one. Other classes stay unlockable in Menu > Classes. The R / T /
+-- C / X moves don't come with a class: they are won from Move spins (Menu > Moves).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,6 +34,13 @@ local function close()
 	end
 end
 
+local BASICS = {
+	{ binding = "Basic1", key = "LMB x2" },
+	{ binding = "Basic2", key = "RMB x2" },
+	{ binding = "Kick", key = "Z" },
+	{ binding = "Stomp", key = "Z down" },
+}
+
 local function card(parent: Instance, style: Types.Style, order: number)
 	local c = UI.panel({ Size = UDim2.new(0.25, -12, 1, 0), LayoutOrder = order, Parent = parent })
 	UI.pad(10).Parent = c
@@ -41,8 +49,9 @@ local function card(parent: Instance, style: Types.Style, order: number)
 	UI.label(style.identity, { TextColor3 = T.Sub, TextSize = 14, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 36), LayoutOrder = 2, Parent = c })
 	local grid = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 260), LayoutOrder = 3, Parent = c })
 	UI.new("UIGridLayout", { CellSize = UDim2.new(0.5, -4, 0.5, -4), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
-	for i, key in Styles.SlotKeys do
-		local move = style.moves[style.bindings[`Slot{i}`]]
+	for i, b in BASICS do
+		local key = b.key
+		local move = style.moves[style.bindings[b.binding]]
 		local cell = UI.new("Frame", { BackgroundTransparency = 1, LayoutOrder = i, Parent = grid })
 		local vp = IconRenderer.Create(Icons.For(move), { Size = UDim2.new(1, 0, 1, -18), Parent = cell })
 		UI.corner(8).Parent = vp
@@ -53,19 +62,15 @@ local function card(parent: Instance, style: Types.Style, order: number)
 			BackgroundColor3 = T.Accent2,
 			BackgroundTransparency = 0,
 			TextXAlignment = Enum.TextXAlignment.Center,
-			Size = UDim2.fromOffset(24, 24),
+			Size = UDim2.fromOffset(52, 22),
 			Position = UDim2.fromOffset(4, 4),
 			ZIndex = 3,
 			Parent = cell,
 		})
 		UI.label(move and move.name or "-", { TextSize = 13, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 1, -16), Parent = cell })
 	end
-	local basics = {}
-	for _, b in { "Basic1", "Basic2", "Kick" } do
-		local m = style.moves[style.bindings[b]]
-		table.insert(basics, m and m.name or "-")
-	end
-	UI.label(`Double-click LMB / RMB: {basics[1]} / {basics[2]} · Q: {basics[3]}`, { TextColor3 = T.Sub, TextSize = 13, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = 4, Parent = c })
+	local s = style.stats
+	UI.label(string.format("Walk %.1f · Get-up %.1fs · Kicks x%.2f · Grabs x%.2f", s.walkSpeed, s.getUpTime, s.kickDamage, s.grabStrength), { TextColor3 = T.Sub, TextSize = 13, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = 4, Parent = c })
 	local pick = UI.button(`Pick {style.name}`, { Size = UDim2.new(1, 0, 0, 40), TextSize = 18, LayoutOrder = 5, Parent = c })
 	UI.accent(pick)
 	pick.Activated:Connect(function()
@@ -79,7 +84,7 @@ local function card(parent: Instance, style: Types.Style, order: number)
 		busy = false
 		if ok and type(res) == "table" and res.ok then
 			close()
-			ClassPicker.Toast(`You are a {style.name}! R T C X use your moves.`, T.Good)
+			ClassPicker.Toast(`You are a {style.name}! Spin for R T C X moves in Menu > Moves (your first spins are free).`, T.Good)
 		else
 			ClassPicker.Toast(if ok and type(res) == "table" and res.reason then res.reason else "Couldn't pick that class, try again.", T.Bad)
 		end

@@ -8,7 +8,9 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
+local MovePool = require(Shared.MovePool)
 local Styles = require(Shared.Styles)
 
 local ProfileService = {}
@@ -25,9 +27,13 @@ export type Data = {
 	styles: { [string]: boolean },
 	style: string,
 	classChosen: boolean, -- picked a starting class on first join
-	moves: { [string]: any }, -- id -> encoded move
-	slots: { string }, -- move ids, "" = empty
-	cashSlots: number,
+	slots: { string }, -- R T C X: equipped pool move ids, "" = empty
+	ownedMoves: { [string]: boolean }, -- pool moves won from spins (shared/MovePool)
+	spins: number, -- Move spins waiting to be used
+	spinGift: boolean, -- the starting spins were given
+	build: { [string]: any }, -- rolled stats (shared/Builds)
+	buildRolls: number, -- rolls so far (the first is free)
+	purchases: { string }, -- the latest developer-product receipts granted (no double grants)
 	upgrades: { [string]: number },
 	cosmetics: { owned: { [string]: boolean }, equipped: { [string]: string } },
 	stats: { knockdowns: number, wins: number, rounds: number },
@@ -42,9 +48,13 @@ local function defaults(): Data
 		styles = {}, -- the starting class is granted by ShopService.ChooseClass
 		style = Styles.Default,
 		classChosen = false,
-		moves = {},
 		slots = { "", "", "", "" },
-		cashSlots = 0,
+		ownedMoves = {},
+		spins = 0,
+		spinGift = false,
+		build = Builds.Plain(),
+		buildRolls = 0,
+		purchases = {},
 		upgrades = { QuickUp = 0, IronGrip = 0 },
 		cosmetics = { owned = { ["Taunt.Bow"] = true }, equipped = { Taunt = "Taunt.Bow" } },
 		stats = { knockdowns = 0, wins = 0, rounds = 0 },
@@ -62,10 +72,22 @@ local function migrate(data: any): Data
 			data[k] = v
 		end
 	end
-	for i = 1, Config.CustomSlots do
-		if type(data.slots[i]) ~= "string" then
+	-- the hotbar holds owned pool moves only (custom moves from the old editor drop off)
+	for i = 1, Config.HotbarSlots do
+		local id = data.slots[i]
+		if type(id) ~= "string" or (id ~= "" and not (MovePool.ById[id] and data.ownedMoves[id] == true)) then
 			data.slots[i] = ""
 		end
+	end
+	for id in data.ownedMoves do
+		if not MovePool.ById[id] then
+			data.ownedMoves[id] = nil
+		end
+	end
+	data.build = Builds.Sanitize(data.build)
+	if not data.spinGift then
+		data.spins += Config.StartingSpins
+		data.spinGift = true
 	end
 	if type(data.cosmetics.owned) ~= "table" then
 		data.cosmetics.owned = {}
@@ -235,6 +257,20 @@ function ProfileService.Update(player: Player, fn: (Data) -> ())
 	for _, cb in changedCallbacks do
 		task.spawn(cb, player, s.data)
 	end
+end
+
+-- Saves a profile now (developer-product receipts are only granted once saved). True if it's
+-- safely stored (or the profile isn't saved at all: Studio without DataStores).
+function ProfileService.Save(player: Player): boolean
+	local s = sessions[player]
+	if not s or s.released then
+		return false
+	end
+	if not s.persistent or not store then
+		return true
+	end
+	saveProfile(player, s, false)
+	return not s.dirty
 end
 
 function ProfileService.AddRewards(player: Player, cash: number, xp: number)

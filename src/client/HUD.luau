@@ -1,10 +1,12 @@
 --!strict
--- In-fight HUD (Half Punch look): gold-framed button bar, round timer and scores, a controls
--- panel (H), kill feed with "Copy move", map vote, round results, the knockdown / get-up prompt,
--- a body-silhouette injury icon (each part coloured by how hurt it is: shared/Injury.luau; no
--- bars beside it), slot bar and hit effects (red chips
--- that stay on the floor, a white flash on knockdowns). Health is never shown, and hits pop up no
--- numbers: it stays in the background (a killing blow kills you wherever it lands).
+-- In-fight HUD (Half Punch look): gold-framed button bar, a controls panel (H), kill feed, the
+-- map vote that pops up for the last seconds of every map cycle (play never stops: no round
+-- timer, no scores, no winners), points popups for every enemy you down ("KNOCKED OUT name
+-- +20 Knock out", "+1 Move spin"), the spins a life earned when it ends, the knockdown / get-up
+-- prompt, a body-silhouette injury icon (each part coloured by how hurt it is:
+-- shared/Injury.luau), the R T C X hotbar and effects. Punches and impacts make no particles; only
+-- slams into walls or floors (and falls) throw up dust and debris, and breaking props splinter.
+-- Health is never shown, and hits pop up no numbers (a killing blow kills you wherever it lands).
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -18,6 +20,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local Icons = require(Shared.Icons)
 local Injury = require(Shared.Injury)
+local MovePool = require(Shared.MovePool)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
 
@@ -32,7 +35,7 @@ local player = Players.LocalPlayer
 local T = UI.Theme
 
 HUD.OnMenu = function() end
-HUD.OnEditor = function() end
+HUD.OnMoves = function() end
 HUD.OnAdmin = function() end -- opens the admin menu (client/AdminPanel)
 
 local gui: ScreenGui
@@ -345,8 +348,8 @@ function HUD.Start()
 	topButton("Menu [M]", 110, 1).Activated:Connect(function()
 		HUD.OnMenu()
 	end)
-	topButton("Move Editor", 140, 2).Activated:Connect(function()
-		HUD.OnEditor()
+	topButton("Moves", 110, 2).Activated:Connect(function()
+		HUD.OnMoves()
 	end)
 	local trainBtn = topButton("Training", 140, 3)
 	topButton("Controls [H]", 140, 4).Activated:Connect(function()
@@ -371,44 +374,7 @@ function HUD.Start()
 	player:GetAttributeChangedSignal("KD_Admin"):Connect(refreshAdmin)
 	refreshAdmin()
 
-	-- top centre: round
-	local roundPanel = UI.panel({
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 52),
-		Size = UDim2.fromOffset(330, 62),
-		BackgroundTransparency = 0.25,
-		Parent = gui,
-	})
-	goldFrame(roundPanel, 1)
-	roundPanel.BackgroundTransparency = 0.25
-	local roundTitle = UI.label("", {
-		Size = UDim2.new(1, 0, 0, 26),
-		Position = UDim2.fromOffset(0, 6),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = T.Title,
-		TextSize = 20,
-		Parent = roundPanel,
-	})
-	local roundSub = UI.label("", {
-		Size = UDim2.new(1, 0, 0, 20),
-		Position = UDim2.fromOffset(0, 34),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		TextColor3 = T.Sub,
-		TextSize = 14,
-		Parent = roundPanel,
-	})
-
-	-- right: scoreboard + kill feed
-	local scores = UI.panel({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -14, 0, 12),
-		Size = UDim2.fromOffset(210, 30),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		Parent = gui,
-	})
-	UI.pad(8).Parent = scores
-	UI.list(Enum.FillDirection.Vertical, 2).Parent = scores
-
+	-- top left: kill feed
 	local feed = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(14, 12),
@@ -439,11 +405,10 @@ function HUD.Start()
 		"Double-click LMB / RMB — jab",
 		"LMB + RMB — both fists together (block: arms in front of your head)",
 		"Alt + mouse — straight punch",
-		"R T C X — class moves · Z kick",
+		"R T C X — your moves (spin for them in Moves) · Z kick",
 		"Q / E — grab with left / right hand (again: let go)",
 		"Holding someone: hold that hand's mouse button to move them",
 		"Both hands can lift · lifted or tipped over, they go limp (and light) · attack to throw · you can jump and flip with them",
-		"V dodge",
 		"Space jump — hold WASD to flip (it speeds up)",
 		"In the air: Z jump kick · click to punch",
 		"Shift run · hold Ctrl crouch · middle mouse / L lock-on · B taunt",
@@ -455,9 +420,9 @@ function HUD.Start()
 	local PAD_HELP = {
 		"Left stick move / Right stick look",
 		"RT / LT — right / left hand jab",
-		"X Y ◀ ▶ — class moves · B kick",
+		"X Y ◀ ▶ — your moves · B kick",
 		"R1 grab / let go · A jump",
-		"L1 + A dodge · B in the air: jump kick",
+		"B in the air: jump kick",
 		"L3 run · R3 lock-on",
 		"On the ground: hold a direction to get up",
 		"Knocked out or dead: R1 respawns you now",
@@ -601,14 +566,19 @@ function HUD.Start()
 		slotUis[i] = { icon = icon, name = name, cd = cd, cdText = cdText, custom = custom, moveId = nil }
 	end
 	local function refreshHotbar()
-		local p = State.Profile
 		for i, ui in slotUis do
 			local move = FighterController.Resolve(`Slot{i}`)
 			ui.moveId = move and move.id
-			ui.name.Text = if move then move.name else "-"
-			IconRenderer.Set(ui.icon, Icons.For(move))
-			local id = p and p.slots[i]
-			ui.custom.Visible = id ~= nil and id ~= "" and move ~= nil and move.id == id
+			ui.name.Text = if move then move.name else "spin in Moves"
+			ui.name.TextColor3 = if move then T.Text else T.Sub
+			ui.icon.Visible = move ~= nil
+			if move then
+				IconRenderer.Set(ui.icon, Icons.For(move))
+			end
+			-- (the dot: the move's rarity)
+			local rarity = move and MovePool.Rarity[move.id :: string]
+			ui.custom.Visible = rarity ~= nil
+			ui.custom.BackgroundColor3 = rarity and MovePool.RarityColor[rarity] or T.Blue
 		end
 	end
 	local nextHotbar = 0
@@ -641,42 +611,31 @@ function HUD.Start()
 		end
 	end)
 
-	-- vote / results panel
+	-- map vote: pops up for the last seconds of each map cycle (Config.VoteTime); play goes on
 	local votePanel = UI.panel({
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 122),
-		Size = UDim2.fromOffset(420, 120),
+		Position = UDim2.new(0.5, 0, 0, 52),
+		Size = UDim2.fromOffset(460, 104),
 		Visible = false,
 		Parent = gui,
 	})
-	UI.label("VOTE FOR THE NEXT MAP", { Position = UDim2.fromOffset(0, 8), TextXAlignment = Enum.TextXAlignment.Center, Font = T.Title, TextSize = 16, Parent = votePanel })
+	goldFrame(votePanel, 1)
+	local voteTitle = UI.label("PICK THE NEXT MAP", {
+		Position = UDim2.fromOffset(0, 6),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = MEDIEVAL,
+		TextSize = 20,
+		TextColor3 = GOLD,
+		Parent = votePanel,
+	})
 	local voteRow = UI.new("Frame", {
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(12, 40),
-		Size = UDim2.new(1, -24, 0, 66),
+		Position = UDim2.fromOffset(12, 34),
+		Size = UDim2.new(1, -24, 0, 60),
 		Parent = votePanel,
 	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) })
-	local voteButtons: { [string]: TextButton } = {}
 	local myVote: string? = nil
-	local VOTE_LABEL = { Pit = "Courtyard", Rooftop = "Rooftop", Bar = "Bar" }
-	for _, name in { "Pit", "Rooftop", "Bar" } do
-		local b = UI.button(VOTE_LABEL[name], { Size = UDim2.fromOffset(124, 60), TextSize = 16, Parent = voteRow })
-		b.Activated:Connect(function()
-			myVote = name
-			Remotes.Event("VoteMap"):FireServer(name)
-		end)
-		voteButtons[name] = b
-	end
-	local resultsPanel = UI.panel({
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 250),
-		Size = UDim2.fromOffset(420, 40),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		Visible = false,
-		Parent = gui,
-	})
-	UI.pad(10).Parent = resultsPanel
-	UI.list(Enum.FillDirection.Vertical, 3).Parent = resultsPanel
+	local voteEndsAt = 0
 
 	-- live updates ---------------------------------------------------------------------
 	local function refreshProfile()
@@ -689,67 +648,158 @@ function HUD.Start()
 	State.ProfileChanged:Connect(refreshProfile)
 	refreshProfile()
 
-	local lastResults = nil
 	State.RoundChanged:Connect(function(s)
-		if s.phase == "Round" then
-			roundTitle.Text = `{string.upper(s.mapDisplay)} · {UI.fmtTime(s.timeLeft)}`
-			local mine = 0
-			for _, e in s.scores do
-				if e.userId == player.UserId then
-					mine = e.knockdowns
-				end
-			end
-			roundSub.Text = if player:GetAttribute("InTraining") then "You are in Training" else `Arena FFA · your knockdowns: {mine}`
+		if not s.voting then
 			votePanel.Visible = false
 			myVote = nil
-		else
-			roundTitle.Text = `INTERMISSION · {s.timeLeft}`
-			roundSub.Text = "Vote for the next map"
-			votePanel.Visible = true
-			for name, b in voteButtons do
-				local n = s.votes and s.votes[name] or 0
-				b.Text = `{VOTE_LABEL[name]}\n{n} vote{if n == 1 then "" else "s"}`
-				b.BackgroundColor3 = if myVote == name then T.Accent else T.Panel2
-				b.TextColor3 = if myVote == name then T.Bg else T.Text
-			end
+			return
 		end
-		-- scoreboard
-		UI.clear(scores, true)
-		UI.label("KNOCKDOWNS", { Font = T.Title, TextSize = 13, TextColor3 = T.Accent, Parent = scores })
-		for i, e in s.scores do
-			local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18), LayoutOrder = i, Parent = scores })
-			UI.label(`{i}. {e.name}`, {
-				TextSize = 14,
-				Size = UDim2.new(1, -30, 1, 0),
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				TextColor3 = if e.userId == player.UserId then T.Accent2 else T.Text,
-				Parent = row,
+		votePanel.Visible = true
+		voteEndsAt = if type(s.voteEndsAt) == "number" then s.voteEndsAt else 0
+		UI.clear(voteRow, true)
+		local maps = if type(s.maps) == "table" then s.maps else {}
+		local width = math.floor((436 - 8 * (#maps - 1)) / math.max(1, #maps))
+		for i, name in maps do
+			local n = s.votes and s.votes[name] or 0
+			local label = s.displays and s.displays[name] or name
+			local here = name == s.map
+			local b = UI.button(`{label}{if here then " (now)" else ""}\n{n} vote{if n == 1 then "" else "s"}`, {
+				Size = UDim2.fromOffset(width, 56),
+				TextSize = 15,
+				LayoutOrder = i,
+				Parent = voteRow,
 			})
-			UI.label(tostring(e.knockdowns), { TextSize = 14, Font = T.Bold, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Right, Parent = row })
-		end
-		if #s.scores == 0 then
-			UI.label("No fighters yet", { TextSize = 13, TextColor3 = T.Sub, LayoutOrder = 1, Parent = scores })
-		end
-		-- results
-		if s.roundId ~= lastResults then
-			lastResults = s.roundId
-			UI.clear(resultsPanel, true)
-			if s.results and s.phase == "Intermission" then
-				resultsPanel.Visible = true
-				UI.label("ROUND RESULTS", { Font = T.Title, TextSize = 16, TextColor3 = T.Accent, Parent = resultsPanel })
-				for i, r in s.results do
-					if i > 8 then
-						break
+			if myVote == name then
+				UI.accent(b)
+			end
+			b.Activated:Connect(function()
+				myVote = name
+				Remotes.Event("VoteMap"):FireServer(name)
+				for _, other in voteRow:GetChildren() do
+					if other:IsA("TextButton") then
+						other.BackgroundColor3 = T.Panel2
+						other.TextColor3 = T.Text
 					end
-					UI.label(`{r.place}. {r.name} — {r.knockdowns} KD · +{r.cash} Cash · +{r.xp} XP`, { TextSize = 14, Parent = resultsPanel, LayoutOrder = i })
 				end
-				task.delay(8, function()
-					resultsPanel.Visible = false
-				end)
-			else
-				resultsPanel.Visible = false
+				UI.accent(b)
+			end)
+		end
+	end)
+	RunService.Heartbeat:Connect(function()
+		if votePanel.Visible then
+			local left = math.max(0, voteEndsAt - Workspace:GetServerTimeNow())
+			voteTitle.Text = `PICK THE NEXT MAP · {math.ceil(left)}`
+		end
+	end)
+
+	-- points popups: every enemy you down ("KNOCKED OUT name", "+20 Knock out", "+1 Move spin")
+	local popups = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.26, 0),
+		Size = UDim2.fromOffset(520, 220),
+		Parent = gui,
+	}, { UI.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Center) })
+	local SPIN_COLOR = Color3.fromRGB(120, 200, 255)
+	local function popLine(parent: Instance, text: string, size: number, color: Color3, order: number, font: Enum.Font): TextLabel
+		return UI.label(text, {
+			Size = UDim2.new(1, 0, 0, size + 4),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Font = font,
+			TextSize = size,
+			TextColor3 = color,
+			TextStrokeTransparency = 0.15,
+			TextStrokeColor3 = Color3.fromRGB(20, 8, 4),
+			LayoutOrder = order,
+			Parent = parent,
+		})
+	end
+	local popupOrder = 0
+	Remotes.Event("Points").OnClientEvent:Connect(function(e)
+		if type(e) ~= "table" then
+			return
+		end
+		popupOrder += 1
+		local box = UI.new("Frame", {
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, 10),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = popupOrder,
+			Parent = popups,
+		}, { UI.list(Enum.FillDirection.Vertical, 0, Enum.HorizontalAlignment.Center) })
+		local scale = UI.new("UIScale", { Scale = 1.6, Parent = box })
+		local labels: { TextLabel } = {}
+		local title = tostring(e.title or "KNOCKED OUT")
+		local victim = tostring(e.victim or "")
+		local titleColor = if title == "KILLED" then T.Bad else GOLD
+		table.insert(labels, popLine(box, `{title}  {victim}`, 30, titleColor, 0, MEDIEVAL))
+		local lines = if type(e.lines) == "table" then e.lines else {}
+		for i, line in lines do
+			if type(line) == "table" then
+				table.insert(labels, popLine(box, `+{line.points or 0} {line.text or ""}`, 20, Color3.fromRGB(255, 240, 210), i, T.Title))
 			end
 		end
+		local spins = if type(e.spins) == "number" then e.spins else 0
+		if spins > 0 then
+			table.insert(labels, popLine(box, `+{spins} Move spin{if spins == 1 then "" else "s"}`, 22, SPIN_COLOR, 99, T.Title))
+		end
+		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		task.delay(2.6, function()
+			for _, l in labels do
+				TweenService:Create(l, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			end
+			task.wait(0.5)
+			box:Destroy()
+		end)
+		local boxes = {}
+		for _, c in popups:GetChildren() do
+			if c:IsA("Frame") then
+				table.insert(boxes, c)
+			end
+		end
+		if #boxes > 3 then
+			table.sort(boxes, function(a, b)
+				return a.LayoutOrder < b.LayoutOrder
+			end)
+			boxes[1]:Destroy()
+		end
+	end)
+
+	-- the life that just ended: spins it earned and its points (under YOU DIED / UNCONSCIOUS)
+	local lifeSpins = UI.label("", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.42, 38),
+		Size = UDim2.fromOffset(600, 34),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = T.Title,
+		TextSize = 28,
+		TextColor3 = SPIN_COLOR,
+		TextStrokeTransparency = 0.2,
+		Visible = false,
+		Parent = gui,
+	})
+	local lifePoints = UI.label("", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.42, 72),
+		Size = UDim2.fromOffset(600, 22),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = T.Bold,
+		TextSize = 17,
+		TextColor3 = T.Text,
+		TextStrokeTransparency = 0.3,
+		Visible = false,
+		Parent = gui,
+	})
+	local lifeAt = -math.huge -- (when the last life's summary came: it shows while we are out)
+	Remotes.Event("LifeOver").OnClientEvent:Connect(function(e)
+		if type(e) ~= "table" then
+			return
+		end
+		local spins = if type(e.spins) == "number" then e.spins else 0
+		local points = if type(e.points) == "number" then e.points else 0
+		lifeSpins.Text = if spins > 0 then `+{spins} MOVE SPIN{if spins == 1 then "" else "S"}` else ""
+		lifePoints.Text = `This life: {points} points · every {Config.PointsPerSpin} earns a Move spin`
+		lifeAt = os.clock()
 	end)
 
 	Remotes.Event("KillFeed").OnClientEvent:Connect(function(e)
@@ -761,32 +811,12 @@ function HUD.Start()
 			text = `{text}  ·  UNCONSCIOUS`
 		end
 		UI.label(text, {
-			Size = UDim2.new(1, -78, 1, 0),
+			Size = UDim2.new(1, -20, 1, 0),
 			Position = UDim2.fromOffset(10, 0),
 			TextSize = 13,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = row,
 		})
-		if e.code or e.presetId then
-			local copy = UI.button("Copy", { Size = UDim2.fromOffset(60, 22), Position = UDim2.new(1, -66, 0, 4), TextSize = 12, Parent = row })
-			UI.accent(copy)
-			copy.Activated:Connect(function()
-				copy.Text = "..."
-				local ok, r = pcall(function()
-					if e.code then
-						return Remotes.Function("RedeemCode"):InvokeServer(e.code)
-					end
-					return Remotes.Function("CopyPreset"):InvokeServer(e.presetId)
-				end)
-				if ok and r and r.ok then
-					copy.Text = "Copied"
-					HUD.Toast(`Copied "{e.move}" to your library.`, T.Good)
-				else
-					copy.Text = "Copy"
-					HUD.Toast(if ok and r then r.reason else "Copy failed.", T.Bad)
-				end
-			end)
-		end
 		task.delay(10, function()
 			row:Destroy()
 		end)
@@ -814,15 +844,10 @@ function HUD.Start()
 		if typeof(pos) ~= "Vector3" then
 			return
 		end
+		-- (punches, impacts and knockdowns throw up nothing: only slams and falls do)
 		if kind == "Hit" then
-			local c = if typeof(color) == "Color3" then color else T.Accent2
-			local dmg = if type(damage) == "number" then damage else 5
-			burst(pos, c, math.clamp(dmg / 25, 0.3, 1.2))
-			chipBurst(pos, math.clamp(math.floor(dmg / 4), 2, 9), 10 + dmg * 0.4)
 			flashSilhouette(pos)
 		elseif kind == "Knockdown" or kind == "DummyDown" then
-			burst(pos, Color3.fromRGB(230, 210, 170), 1.4)
-			chipBurst(pos, 12, 18)
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 			local dist = if root and root:IsA("BasePart") then (root.Position - pos).Magnitude else math.huge
 			if kind == "Knockdown" and dist < 25 and dist > 2.5 then
@@ -831,7 +856,7 @@ function HUD.Start()
 		elseif kind == "Fall" then
 			burst(pos, Color3.fromRGB(200, 180, 150), 1)
 		elseif kind == "Slam" then
-			-- slammed into a wall or a prop: a puff of dust off it and hit debris
+			-- slammed into a wall, a prop or the floor: a puff of dust off it and hit debris
 			local dmg = if type(damage) == "number" then damage else 10
 			burst(pos, Color3.fromRGB(214, 198, 170), math.clamp(dmg / 18, 0.6, 1.8))
 			chipBurst(pos, math.clamp(math.floor(dmg / 3), 3, 12), 12 + dmg * 0.3)
@@ -839,11 +864,8 @@ function HUD.Start()
 			if root and root:IsA("BasePart") and (root.Position - pos).Magnitude < 4 then
 				HUD.Flash(0.25) -- (it was us)
 			end
-		elseif kind == "PropHit" then
-			burst(pos, if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70), 0.5)
 		elseif kind == "Break" then
 			local c = if typeof(color) == "Color3" then color else Color3.fromRGB(150, 110, 70)
-			burst(pos, c, 1.6)
 			splinterBurst(pos, c, if type(damage) == "number" then damage else 5)
 		end
 	end)
@@ -879,6 +901,9 @@ function HUD.Start()
 		end
 		local out = char:GetAttribute("Out")
 		outTitle.Visible = out ~= nil
+		local showLife = out ~= nil and os.clock() - lifeAt < 30
+		lifeSpins.Visible = showLife and lifeSpins.Text ~= ""
+		lifePoints.Visible = showLife
 		if out ~= nil then
 			outTitle.Text = if out == "Dead" then "YOU DIED" else "UNCONSCIOUS"
 			local at = char:GetAttribute("RespawnAt")

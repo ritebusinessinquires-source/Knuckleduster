@@ -1,12 +1,14 @@
 --!strict
--- Progression and shop: styles, cosmetics, extra move slots and side-grade upgrades bought
--- with Cash; Robux game passes for extra library slots and VIP. Nothing sold changes damage,
--- balance or stamina. Also pushes the client-facing profile view.
+-- Progression and shop: styles, cosmetics and side-grade upgrades bought with Cash, build rolls
+-- (Cash), Move spins as developer products (Robux) and the VIP pass. Also pushes the
+-- client-facing profile view.
 
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
 local Remotes = require(Shared.Remotes)
@@ -23,10 +25,6 @@ local function view(player: Player): { [string]: any }?
 	if not d then
 		return nil
 	end
-	local moves = {}
-	for id, m in MoveService.Library(player) do
-		moves[id] = m
-	end
 	return {
 		cash = d.cash,
 		xp = d.xp,
@@ -36,15 +34,15 @@ local function view(player: Player): { [string]: any }?
 		style = d.style,
 		classChosen = d.classChosen,
 		slots = d.slots,
-		cashSlots = d.cashSlots,
-		maxMoves = MoveService.MaxMoves(player),
+		ownedMoves = d.ownedMoves,
+		spins = d.spins,
+		build = d.build,
+		buildRolls = d.buildRolls,
 		upgrades = d.upgrades,
 		cosmetics = d.cosmetics,
 		stats = d.stats,
-		moves = moves,
 		passes = {
 			VIP = MoveService.OwnsPass(player, "VIP"),
-			ExtraMoveSlots = MoveService.OwnsPass(player, "ExtraMoveSlots"),
 		},
 		passIds = Config.GamePasses,
 	}
@@ -91,13 +89,6 @@ function ShopService.Buy(player: Player, kind: any, id: any): { [string]: any }
 		end
 		return result(spend(player, style.price, function(data)
 			data.styles[style.id] = true
-		end))
-	elseif kind == "MoveSlots" then
-		if d.cashSlots >= Config.MaxCashMoveSlots / 2 then
-			return result(false, "You have bought every Cash slot pack.")
-		end
-		return result(spend(player, Config.CashMoveSlotPrice, function(data)
-			data.cashSlots += 1
 		end))
 	elseif kind == "Upgrade" then
 		if type(id) ~= "string" or not Cosmetics.Upgrades[id] then
@@ -166,9 +157,76 @@ function ShopService.ChooseClass(player: Player, id: any): { [string]: any }
 		data.styles[id] = true
 		data.style = id
 		data.classChosen = true
-		data.slots = { "", "", "", "" }
 	end)
 	return result(true)
+end
+
+-- Rolls a new build (shared/Builds): the first roll is free, then Config.BuildRollPrice Cash.
+local rng = Random.new()
+function ShopService.RollBuild(player: Player): { [string]: any }
+	if not RateLimiter.Allow(player, "RollBuild", 1, 2) then
+		return result(false, "Slow down a little.")
+	end
+	local d = ProfileService.Get(player)
+	if not d then
+		return result(false, "Profile not loaded.")
+	end
+	local price = if d.buildRolls <= 0 then 0 else Config.BuildRollPrice
+	local build = Builds.Roll(function()
+		return rng:NextNumber()
+	end)
+	local ok, why = spend(player, price, function(data)
+		data.build = build
+		data.buildRolls += 1
+	end)
+	local r = result(ok, why)
+	if ok then
+		r.build = build
+	end
+	return r
+end
+
+-- Move spins sold as developer products (Config.SpinProducts). A receipt is granted once: its id
+-- is remembered in the profile, and the profile is saved before Roblox is told it went through.
+local function spinProduct(productId: number): { [string]: any }?
+	for _, p in Config.SpinProducts do
+		if p.id ~= 0 and p.id == productId then
+			return p
+		end
+	end
+	return nil
+end
+
+local function processReceipt(info: { [string]: any }): Enum.ProductPurchaseDecision
+	local player = Players:GetPlayerByUserId(info.PlayerId)
+	local product = spinProduct(info.ProductId)
+	local d = player and ProfileService.Get(player)
+	if not player or not product or not d then
+		return Enum.ProductPurchaseDecision.NotProcessedYet -- (Roblox tries again later, e.g. next join)
+	end
+	local receipt = tostring(info.PurchaseId)
+	if table.find(d.purchases, receipt) then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	ProfileService.Update(player, function(data)
+		data.spins += product.spins
+		table.insert(data.purchases, receipt)
+		while #data.purchases > 50 do
+			table.remove(data.purchases, 1)
+		end
+	end)
+	if not ProfileService.Save(player) then
+		-- not stored yet: take it back and let Roblox retry, so it's never granted twice or lost
+		ProfileService.Update(player, function(data)
+			data.spins = math.max(0, data.spins - product.spins)
+			local i = table.find(data.purchases, receipt)
+			if i then
+				table.remove(data.purchases, i)
+			end
+		end)
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
 function ShopService.EquipCosmetic(player: Player, kind: any, id: any): { [string]: any }
@@ -240,6 +298,10 @@ function ShopService.Start()
 		end
 		return ShopService.ChooseClass(player, id)
 	end
+	Remotes.Function("RollBuild").OnServerInvoke = function(player)
+		return ShopService.RollBuild(player)
+	end
+	MarketplaceService.ProcessReceipt = processReceipt
 	Remotes.Function("EquipCosmetic").OnServerInvoke = function(player, kind, id)
 		if not RateLimiter.Allow(player, "Equip", 3, 5) then
 			return result(false, "Slow down a little.")

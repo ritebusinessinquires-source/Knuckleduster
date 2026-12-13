@@ -4,7 +4,6 @@
 -- physics sanity checks. Clients simulate their own fighters; nothing they send changes
 -- consciousness or score without passing the checks in this file.
 
-local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -13,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Balance = require(Shared.Balance)
 local Body = require(Shared.Body)
+local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local HitMath = require(Shared.HitMath)
 local Impact = require(Shared.Impact)
@@ -20,7 +20,7 @@ local Injury = require(Shared.Injury)
 local Cosmetics = require(Shared.Cosmetics)
 local FighterPoser = require(Shared.FighterPoser)
 local MoveMath = require(Shared.MoveMath)
-local MoveCodec = require(Shared.MoveCodec)
+local MovePool = require(Shared.MovePool)
 local MoveRunner = require(Shared.MoveRunner)
 local Grip = require(Shared.Grip)
 local Ragdoll = require(Shared.Ragdoll)
@@ -64,6 +64,12 @@ export type Fighter = {
 	styleId: string,
 	consciousness: number,
 	health: number, -- only goes down until the fighter respawns
+	maxHealth: number, -- Config.MaxHealth x the build's toughness
+	fx: Builds.Effects, -- what the fighter's rolled build does (shared/Builds)
+	loadout: { string }?, -- bots: the pool moves on their Slot1..4
+	lifePoints: number, -- points this life (shared/Points; RoundService awards them)
+	lifeSpins: number, -- Move spins those points won this life
+	lastHitPart: string?, -- the part the latest hit landed on (a headshot finishes on the head)
 	out: string?, -- "KO" (knocked out) or "Dead": no getting up, a respawn instead
 	outStart: number,
 	respawnAt: number,
@@ -90,7 +96,6 @@ export type Fighter = {
 	grabbedBy: any?,
 	grabCooldownUntil: number,
 	breakPresses: number,
-	dodgeCooldownUntil: number,
 	jumpCooldownUntil: number,
 	jumpAirUntil: number, -- a jump's expected landing plus its grace (moves started before then are jump kicks)
 	allowFastUntil: number,
@@ -118,32 +123,27 @@ local fighters: { [Model]: Fighter } = {}
 local byPlayer: { [Player]: Fighter } = {}
 local statsCache: { [Move]: MoveMath.Stats } = setmetatable({}, { __mode = "k" }) :: any
 local knockdownCallbacks: { (Fighter?, Fighter, MoveInfo?) -> () } = {}
+local downCallbacks: { (Fighter?, Fighter, string, string?) -> () } = {}
 
 local EffectRemote: RemoteEvent
 local KnockbackRemote: RemoteEvent
 local MoveStartRemote: RemoteEvent
 local HitConfirmRemote: RemoteEvent
 local KillFeedRemote: RemoteEvent
+local LifeOverRemote: RemoteEvent
 
 local function now(): number
 	return os.clock()
 end
 
 -- Tells every machine which move a fighter is doing (the simulating machine drives the muscles
--- with it; the others set the pelvis). Presets and taunts go by id; custom moves as JSON.
+-- with it; the others set the pelvis). Moves go by id: "p:" class and pool moves, "t:" taunts.
 local function publishMove(f: Fighter, move: Move?, start: number?)
 	if not move or not start then
 		f.model:SetAttribute("KD_MoveT", 0)
 		return
 	end
-	local key
-	if Styles.FindMove(move.id) == move then
-		key = "p:" .. move.id
-	elseif Cosmetics.Taunts[move.id] == move then
-		key = "t:" .. move.id
-	else
-		key = "j:" .. HttpService:JSONEncode(MoveCodec.Encode(move))
-	end
+	local key = if Cosmetics.Taunts[move.id] == move then "t:" .. move.id else "p:" .. move.id
 	if f.model:GetAttribute("KD_Move") ~= key then
 		f.model:SetAttribute("KD_Move", key)
 	end
@@ -210,7 +210,7 @@ local function syncAttributes(f: Fighter, force: boolean?)
 end
 
 local function moveInfo(move: Move): MoveInfo
-	local preset = Styles.FindMove(move.id)
+	local preset = MovePool.Find(move.id)
 	return {
 		name = move.name,
 		code = move.code,
@@ -280,6 +280,12 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		styleId = opts.styleId or Styles.Default,
 		consciousness = Config.MaxConsciousness,
 		health = Config.MaxHealth,
+		maxHealth = Config.MaxHealth,
+		fx = Builds.Effects(Builds.Plain()),
+		loadout = nil,
+		lifePoints = 0,
+		lifeSpins = 0,
+		lastHitPart = nil,
 		out = nil,
 		outStart = 0,
 		respawnAt = 0,
@@ -306,7 +312,6 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		grabbedBy = nil,
 		grabCooldownUntil = 0,
 		breakPresses = 0,
-		dodgeCooldownUntil = 0,
 		jumpCooldownUntil = 0,
 		jumpAirUntil = 0,
 		allowFastUntil = t + 2,
@@ -381,6 +386,34 @@ function CombatService.OnKnockdown(fn: (Fighter?, Fighter, MoveInfo?) -> ())
 	table.insert(knockdownCallbacks, fn)
 end
 
+-- Someone was downed with the credit to `attacker` (nil: nobody): `kind` "KnockOut" (knocked
+-- down or out cold) or "Kill" (dead, standing or on the floor); `part` the finishing hit's part.
+function CombatService.OnDown(fn: (Fighter?, Fighter, string, string?) -> ())
+	table.insert(downCallbacks, fn)
+end
+
+local function fireDown(attacker: Fighter?, victim: Fighter, kind: string)
+	for _, cb in downCallbacks do
+		task.spawn(cb, attacker, victim, kind, victim.lastHitPart)
+	end
+end
+
+-- The fighter's rolled build (shared/Builds): damage, knockback and health here; walking speed,
+-- muscle strength and the step behind strikes on the machine that simulates the body (from the
+-- KD_Speed / KD_Muscle / KD_Step attributes).
+function CombatService.SetBuild(f: Fighter, build: Builds.Build)
+	local fx = Builds.Effects(build)
+	f.fx = fx
+	local max = Config.MaxHealth * fx.health
+	if max > 0 and f.maxHealth > 0 and not f.out then
+		f.health = math.clamp(f.health * max / f.maxHealth, 0, max) -- (the same share of it)
+	end
+	f.maxHealth = max
+	setAttr(f, "KD_Speed", fx.speed)
+	setAttr(f, "KD_Muscle", fx.muscle)
+	setAttr(f, "KD_Step", fx.step)
+end
+
 function CombatService.SetStyle(f: Fighter, styleId: string)
 	if Styles.ById[styleId] then
 		f.styleId = styleId
@@ -406,7 +439,7 @@ function CombatService.Reset(f: Fighter)
 		CombatService.ReleaseGrab(f.grabbedBy, false)
 	end
 	f.consciousness = Config.MaxConsciousness
-	f.health = Config.MaxHealth
+	f.health = f.maxHealth
 	f.injury = Injury.New()
 	f.impactHits = {}
 	f.out = nil
@@ -454,15 +487,15 @@ function CombatService.ResolveMove(f: Fighter, binding: string): Move?
 		end
 		local slot = string.match(binding, "^Slot(%d)$")
 		if slot then
-			-- a custom move equipped on this hotbar key overrides the class move
-			local id = d.slots[tonumber(slot) :: number]
-			local custom = if id and id ~= "" then MoveService.GetMove(player, id) else nil
-			if custom then
-				return custom
-			end
+			-- the hotbar holds the moves the player won from spins (empty slot: nothing)
+			return MoveService.Equipped(player, tonumber(slot) :: number)
 		end
-		if binding == "Test" then
-			return if f.inTraining then MoveService.GetTestMove(player) else nil
+	else
+		local slot = string.match(binding, "^Slot(%d)$")
+		local loadout = f.loadout
+		if slot and loadout then
+			local id = loadout[tonumber(slot) :: number]
+			return id and MovePool.ById[id] or nil
 		end
 	end
 	local style = styleOf(f)
@@ -501,7 +534,14 @@ function CombatService.StartMove(f: Fighter, binding: string, latency: number?):
 	f.cooldowns[move.id] = start + stats.duration + move.cooldown
 	publishMove(f, move, start)
 	if move.lunge and move.lunge ~= 0 then
-		f.allowFastUntil = t + stats.duration + 0.5
+		f.allowFastUntil = t + stats.duration + (move.dashTime or 0.22) + 0.5
+	end
+	if move.hop and move.hop > 0 then
+		-- a leaping move: it leaves the floor (and may come down mid-move), so like a jump it gets
+		-- time to land before a tipped body counts as fallen
+		local air = 2 * move.hop / math.max(1, Workspace.Gravity)
+		f.allowFastUntil = math.max(f.allowFastUntil, t + stats.duration + air + 0.5)
+		f.jumpAirUntil = math.max(f.jumpAirUntil, t + stats.duration + air + Config.JumpLandGrace)
 	end
 	if t < f.jumpAirUntil then
 		-- a jump kick (or punch): it throws the body forward and may come down mid-move, so it
@@ -645,6 +685,10 @@ local function goOut(f: Fighter, kind: string)
 		f.outStart = t
 		f.respawnAt = t + Config.RespawnTime
 		setAttr(f, "RespawnAt", Workspace:GetServerTimeNow() + Config.RespawnTime)
+		-- the life is over: tell the player what it earned (points start again at the respawn)
+		if f.player and not f.inTraining then
+			LifeOverRemote:FireClient(f.player, { points = f.lifePoints, spins = f.lifeSpins })
+		end
 	end
 	if f.out ~= "Dead" then
 		f.out = kind
@@ -685,6 +729,8 @@ local function respawn(f: Fighter)
 		end
 		if f.model.Parent and f.out then
 			CombatService.Reset(f) -- (nothing else did it: come to where it lies)
+			f.lifePoints = 0 -- (a new life all the same)
+			f.lifeSpins = 0
 		end
 	end)
 end
@@ -739,6 +785,7 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 	for _, cb in knockdownCallbacks do
 		task.spawn(cb, attacker, victim, info)
 	end
+	fireDown(attacker, victim, if victim.out == "Dead" then "Kill" else "KnockOut")
 end
 
 -- Kill feed line for a fighter going out on the floor ("KO" / "Dead").
@@ -766,11 +813,16 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	end
 	Injury.Add(victim.injury, partName, damage)
 	victim.health = math.max(0, victim.health - damage)
+	victim.lastHitPart = partName
+	if push then
+		push *= victim.fx.knockTaken -- (a heavy build is knocked back less)
+	end
 	if victim.downed then
 		if victim.health <= 0 and victim.out ~= "Dead" then
 			-- killed on the floor (down, knocked out or halfway up)
 			goOut(victim, "Dead")
 			feedOut(victim, attacker, info, "Dead")
+			fireDown(attacker, victim, "Kill")
 		end
 		if victim.out then
 			if push then
@@ -791,7 +843,7 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 		syncAttributes(victim)
 		return
 	end
-	victim.consciousness = math.max(0, victim.consciousness - damage * consciousnessHit(partName))
+	victim.consciousness = math.max(0, victim.consciousness - damage * consciousnessHit(partName) * victim.fx.daze)
 	victim.lastHit = t
 	if damage >= Config.KnockoutHit then
 		victim.bigHitAt = t -- if this puts the body on the floor, it's a knockout (see upkeep)
@@ -894,6 +946,7 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		mult *= styleOf(attacker).stats.kickDamage
 	end
 	local damage = HitMath.Damage(speed, mult) -- faster punches hurt more (shared/HitMath)
+	damage *= (move.power or 1) * attacker.fx.damage
 	if (move.hand == "Left" or move.hand == "Right") and armHeld(attacker, move.hand) then
 		damage *= Config.GripArmDamage -- (thrown with an arm someone holds)
 	end
@@ -912,8 +965,16 @@ function CombatService.ApplyHit(attacker: Fighter, victim: Fighter, part: BasePa
 		local cf = attacker.root.CFrame
 		swing = (cf.RightVector * knock.X + Vector3.yAxis * knock.Y + cf.LookVector * knock.Z).Unit * 50
 	end
-	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
-	CombatService.ApplyDamage(victim, damage, attacker, moveInfo(move), push, part.Name)
+	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * (move.shove or 1) * attacker.fx.knockDealt
+	local info = moveInfo(move)
+	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
+	-- a trip: slides and sweeps take the legs out (a leg hit, or any hit for "Any")
+	local trip = move.trip
+	if trip and not victim.downed and not victim.out and (trip == "Any" or string.find(part.Name, "Leg") ~= nil) then
+		CombatService.Knockdown(victim, attacker, info, false)
+		local up = Vector3.new(0, Config.KnockdownLift, 0)
+		knockback(victim, push * Config.KnockdownFling + up, 1, part.Name)
+	end
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
 		HitConfirmRemote:FireClient(attacker.player, victim.model, damage, part.Name, part.Position, speed, push.Magnitude)
@@ -924,7 +985,7 @@ end
 -- A hit from a mouse-held hand (no move running). Damage follows the swing speed, as for moves.
 function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: BasePart, speed: number, hand: string, swing: Vector3?): number
 	local mult = (Config.PartMultipliers[part.Name] or 0.8) * Config.HandDamageScale
-	local damage = HitMath.Damage(speed, mult)
+	local damage = HitMath.Damage(speed, mult) * attacker.fx.damage
 	if armHeld(attacker, hand) then
 		damage *= Config.GripArmDamage -- (swung with an arm someone holds)
 	end
@@ -932,7 +993,7 @@ function CombatService.ApplyHandHit(attacker: Fighter, victim: Fighter, part: Ba
 	attacker.stamina = math.max(0, attacker.stamina - Config.HandStamina)
 	attacker.lastStaminaUse = now()
 	local info: MoveInfo = { name = `{hand} Hand`, author = 0 }
-	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
+	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
@@ -970,7 +1031,7 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 		return nil
 	end
 	attacker.impactHits[victim.model] = t + Config.ImpactCooldown - 0.05
-	local damage = HitMath.Damage(speed, (Config.PartMultipliers[part.Name] or 0.8) * scale)
+	local damage = HitMath.Damage(speed, (Config.PartMultipliers[part.Name] or 0.8) * scale) * attacker.fx.damage
 	damage *= Injury.StrikeWith(attacker.injury, striker.Name) -- (a hurt arm or leg hits softer)
 	if damage < 0.5 then
 		return nil
@@ -980,7 +1041,7 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 		cur.hits[victim.model] = true -- (it was the move's hit on them, whatever part landed it)
 	end
 	local info: MoveInfo = { name = Impact.Name(striker.Name, t < attacker.jumpAirUntil), author = 0 }
-	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage)
+	local push = hitDirection(attacker, victim, swing) * HitMath.Knockback(damage) * attacker.fx.knockDealt
 	CombatService.ApplyDamage(victim, damage, attacker, info, push, part.Name)
 	EffectRemote:FireAllClients("Hit", part.Position, damage, hitColor(attacker))
 	if attacker.player then
@@ -1035,7 +1096,7 @@ local function validateHandClaim(attacker: Fighter, victimModel: any, partName: 
 	if not part or not part:IsA("BasePart") or Config.PartMultipliers[partName] == nil then
 		return nil, nil
 	end
-	local reach = Config.BaseReach + styleOf(attacker).stats.reach + lagSlack(attacker, victim, 0.15)
+	local reach = Config.BaseReach + styleOf(attacker).stats.reach + attacker.fx.reach + lagSlack(attacker, victim, 0.15)
 	if (part.Position - attacker.root.Position).Magnitude > reach then
 		return nil, nil
 	end
@@ -1106,7 +1167,7 @@ local function validateClaim(attacker: Fighter, victimModel: any, partName: any,
 	end
 	local stats = cur.stats
 	local style = styleOf(attacker)
-	local reach = Config.BaseReach + stats.reach + style.stats.reach + math.max(cur.move.lunge or 0, 0) * 0.5
+	local reach = Config.BaseReach + stats.reach + style.stats.reach + attacker.fx.reach + math.max(cur.move.lunge or 0, 0) * 0.5 * attacker.fx.step
 	reach += lagSlack(attacker, victim, 0.15)
 	if (part.Position - attacker.root.Position).Magnitude > reach then
 		return nil, nil, "reach"
@@ -1379,21 +1440,6 @@ function CombatService.ReleaseGrab(f: Fighter, thrown: boolean, hand: string?)
 			end
 		end)
 	end
-end
-
--- Dodge -----------------------------------------------------------------------------------
-
-function CombatService.Dodge(f: Fighter): boolean
-	local t = now()
-	if f.downed or f.grabbedBy or f.grab or t < f.dodgeCooldownUntil or f.stamina < Config.DodgeStamina then
-		return false
-	end
-	f.stamina -= Config.DodgeStamina
-	f.lastStaminaUse = t
-	f.dodgeCooldownUntil = t + Config.DodgeCooldown
-	f.allowFastUntil = t + 0.8
-	syncAttributes(f)
-	return true
 end
 
 -- Jump flip (Space): the client throws its own body up and spins it. The server only checks the
@@ -1855,6 +1901,7 @@ function CombatService.Start()
 	MoveStartRemote = Remotes.Event("MoveStart")
 	HitConfirmRemote = Remotes.Event("HitConfirm")
 	KillFeedRemote = Remotes.Event("KillFeed")
+	LifeOverRemote = Remotes.Event("LifeOver")
 
 	-- tuning the health (F2) applies at once, not only after a respawn: everyone keeps the same
 	-- share of what they had (full stays full)
@@ -1867,7 +1914,9 @@ function CombatService.Start()
 		if new > 0 and maxHealth > 0 and new ~= maxHealth then
 			for _, f in fighters do
 				if not f.out then
-					f.health = math.clamp(f.health * new / maxHealth, 0, new)
+					local max = new * f.fx.health
+					f.health = math.clamp(f.health * max / math.max(1e-3, f.maxHealth), 0, max)
+					f.maxHealth = max
 				end
 			end
 		end
@@ -2075,16 +2124,6 @@ function CombatService.Start()
 		local f = byPlayer[player]
 		if f and f.grab then
 			CombatService.ReleaseGrab(f, true)
-		end
-	end)
-
-	Remotes.Event("Dodge").OnServerEvent:Connect(function(player)
-		if not RateLimiter.Allow(player, "Dodge", 3, 3) then
-			return
-		end
-		local f = byPlayer[player]
-		if f then
-			CombatService.Dodge(f)
 		end
 	end)
 

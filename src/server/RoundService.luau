@@ -1,39 +1,40 @@
 --!strict
--- Arena FFA rounds: 5-minute rounds, most knockdowns wins, map vote between rounds, drop-in
--- at any time, rewards for knockdowns and placement. Training is a separate area players can
--- enter and leave whenever they like.
+-- The arena never stops: no rounds, scores or winners. Every Config.MapCycle seconds a map vote
+-- opens for Config.VoteTime seconds while the fighting carries on; when it closes the arena moves
+-- to the most-voted map (nobody moves if the current map wins). Downing someone pays Cash and XP
+-- (not for bots) and points toward Move spins (shared/Points.luau). Training is a separate area
+-- players can enter and leave whenever they like.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
+local Points = require(Shared.Points)
 local Remotes = require(Shared.Remotes)
 
 local BotService = require(script.Parent.BotService)
 local CharacterService = require(script.Parent.CharacterService)
 local CombatService = require(script.Parent.CombatService)
 local MapBuilder = require(script.Parent.MapBuilder)
+local MoveService = require(script.Parent.MoveService)
 local ProfileService = require(script.Parent.ProfileService)
 local RateLimiter = require(script.Parent.RateLimiter)
 
 local RoundService = {}
 
-type Score = { name: string, userId: number, knockdowns: number, joined: number }
-
 local state = {
-	phase = "Intermission" :: "Intermission" | "Round",
 	map = "Pit",
-	endsAt = 0,
-	scores = {} :: { [number]: Score },
+	cycleEnds = 0, -- os.clock() when the vote closes
+	voting = false,
 	votes = {} :: { [Player]: string },
-	results = nil :: { any }?,
-	roundId = 0,
 	farm = {} :: { [string]: number },
 }
 
 local RoundStateRemote: RemoteEvent
 local NotifyRemote: RemoteEvent
+local PointsRemote: RemoteEvent
 
 local function inArena(player: Player): boolean
 	return player:GetAttribute("InTraining") ~= true
@@ -54,29 +55,6 @@ CharacterService.SpawnProvider = function(player: Player): CFrame
 	return randomSpawn(MapBuilder.Get(state.map).spawns)
 end
 
-local function scoreFor(player: Player): Score
-	local s = state.scores[player.UserId]
-	if not s then
-		s = { name = player.DisplayName, userId = player.UserId, knockdowns = 0, joined = os.clock() }
-		state.scores[player.UserId] = s
-	end
-	return s
-end
-
-local function standings(): { Score }
-	local list = {}
-	for _, s in state.scores do
-		table.insert(list, s)
-	end
-	table.sort(list, function(a, b)
-		if a.knockdowns == b.knockdowns then
-			return a.joined < b.joined
-		end
-		return a.knockdowns > b.knockdowns
-	end)
-	return list
-end
-
 local function voteCounts(): { [string]: number }
 	local counts = {}
 	for _, name in MapBuilder.Order do
@@ -90,25 +68,25 @@ local function voteCounts(): { [string]: number }
 	return counts
 end
 
-local function broadcast()
-	local top = {}
-	for i, s in standings() do
-		if i > 8 then
-			break
-		end
-		table.insert(top, { name = s.name, userId = s.userId, knockdowns = s.knockdowns })
+local function snapshot(): { [string]: any }
+	local displays = {}
+	for _, name in MapBuilder.Order do
+		displays[name] = MapBuilder.Get(name).display
 	end
-	RoundStateRemote:FireAllClients({
-		phase = state.phase,
+	return {
 		map = state.map,
 		mapDisplay = MapBuilder.Get(state.map).display,
-		timeLeft = math.max(0, math.ceil(state.endsAt - os.clock())),
-		scores = top,
-		votes = if state.phase == "Intermission" then voteCounts() else nil,
+		voting = state.voting,
+		-- (server time, so every client counts down to the same moment)
+		voteEndsAt = Workspace:GetServerTimeNow() + math.max(0, state.cycleEnds - os.clock()),
+		votes = if state.voting then voteCounts() else nil,
 		maps = MapBuilder.Order,
-		results = state.results,
-		roundId = state.roundId,
-	})
+		displays = displays,
+	}
+end
+
+local function broadcast()
+	RoundStateRemote:FireAllClients(snapshot())
 end
 
 local function arenaPlayers(): { Player }
@@ -127,8 +105,29 @@ local function refreshBots()
 	BotService.SetArenaBots(want, MapBuilder.Get(state.map).spawns)
 end
 
-local function startRound()
-	-- pick the most voted map (ties broken randomly)
+-- Everyone in the arena goes to `map` (fresh, on its spawns).
+local function moveArena(map: string)
+	state.map = map
+	MapBuilder.ResetProps(map)
+	BotService.SetArenaBots(0, {})
+	local spawns = MapBuilder.Get(map).spawns
+	for i, player in arenaPlayers() do
+		CharacterService.Place(player, spawns[((i - 1) % #spawns) + 1])
+		local f = player.Character and CombatService.Get(player.Character)
+		if f then
+			CombatService.Reset(f)
+		end
+	end
+	refreshBots()
+end
+
+local function openVote()
+	state.voting = true
+	state.votes = {}
+	broadcast()
+end
+
+local function closeVote()
 	local counts = voteCounts()
 	local best, bestVotes = {}, -1
 	for _, name in MapBuilder.Order do
@@ -139,90 +138,58 @@ local function startRound()
 			table.insert(best, name)
 		end
 	end
-	state.map = best[math.random(1, #best)]
+	-- (no votes at all: stay put)
+	local pick = if bestVotes <= 0 then state.map else best[math.random(1, #best)]
+	state.voting = false
 	state.votes = {}
-	state.scores = {}
-	state.results = nil
 	state.farm = {}
-	state.roundId += 1
-	state.phase = "Round"
-	state.endsAt = os.clock() + Config.RoundLength
-	MapBuilder.ResetProps(state.map)
-	BotService.SetArenaBots(0, {})
-	local spawns = table.clone(MapBuilder.Get(state.map).spawns)
-	for i, player in arenaPlayers() do
-		scoreFor(player)
-		local cf = spawns[((i - 1) % #spawns) + 1]
-		CharacterService.Place(player, cf)
-		local f = player.Character and CombatService.Get(player.Character)
-		if f then
-			CombatService.Reset(f)
-		end
+	state.cycleEnds = os.clock() + Config.MapCycle
+	if pick ~= state.map then
+		moveArena(pick)
+		NotifyRemote:FireAllClients(`Next map: {MapBuilder.Get(pick).display}`)
 	end
-	refreshBots()
-	NotifyRemote:FireAllClients(`Round start: {MapBuilder.Get(state.map).display}! Most knockdowns in 5 minutes wins.`)
+	broadcast()
 end
 
-local function endRound()
-	local list = standings()
-	local results = {}
-	for i, s in list do
-		local player = Players:GetPlayerByUserId(s.userId)
-		local cash = Config.PlacementCash[i] or Config.ParticipationCash
-		local xp = Config.PlacementXP[i] or Config.ParticipationXP
-		if s.knockdowns == 0 and i <= 3 then
-			-- placing without a single knockdown only earns participation
-			cash, xp = Config.ParticipationCash, Config.ParticipationXP
-		end
-		if player then
-			ProfileService.AddRewards(player, cash, xp)
-			ProfileService.Update(player, function(d)
-				d.stats.rounds += 1
-				if i == 1 and s.knockdowns > 0 then
-					d.stats.wins += 1
-				end
-			end)
-		end
-		table.insert(results, { place = i, name = s.name, knockdowns = s.knockdowns, cash = cash, xp = xp })
-	end
-	state.results = results
-	state.phase = "Intermission"
-	state.endsAt = os.clock() + Config.IntermissionLength
-	state.votes = {}
-	local winner = list[1]
-	if winner and winner.knockdowns > 0 then
-		NotifyRemote:FireAllClients(`{winner.name} wins the round with {winner.knockdowns} knockdowns!`)
-	else
-		NotifyRemote:FireAllClients("Round over. Vote for the next map!")
-	end
-end
-
-local function onKnockdown(attacker: CombatService.Fighter?, victim: CombatService.Fighter, _info)
+-- Someone was downed (knocked down or out, or killed on the floor) and `attacker` gets the credit.
+-- Cash and XP for players (not for downing bots), points for any fighter but training dummies;
+-- the same fighter stops paying after Config.FarmLimit downs in one map cycle.
+local function onDown(attacker: CombatService.Fighter?, victim: CombatService.Fighter, kind: string, partName: string?)
 	if victim.player then
 		ProfileService.Update(victim.player, function() end)
 	end
-	if not attacker or not attacker.player or attacker == victim then
+	if not attacker or not attacker.player or attacker == victim or victim.isDummy then
+		return
+	end
+	if attacker.inTraining or victim.inTraining then
 		return
 	end
 	local player = attacker.player :: Player
-	-- no farming: bots and the gym pay nothing, and repeat knockdowns on one victim stop paying
-	local rewarded = not victim.isBot and not attacker.inTraining and not victim.inTraining
-	if rewarded then
-		local key = `{player.UserId}:{victim.model.Name}`
-		local n = (state.farm[key] or 0) + 1
-		state.farm[key] = n
-		rewarded = n <= 4
+	local key = `{player.UserId}:{victim.model.Name}`
+	local n = (state.farm[key] or 0) + 1
+	state.farm[key] = n
+	if n > Config.FarmLimit then
+		return
 	end
-	if rewarded then
+	if not victim.isBot then
 		ProfileService.AddRewards(player, Config.CashPerKnockdown, Config.XPPerKnockdown)
 		ProfileService.Update(player, function(d)
 			d.stats.knockdowns += 1
 		end)
 	end
-	if state.phase == "Round" and inArena(player) and not victim.inTraining then
-		local s = scoreFor(player)
-		s.knockdowns += 1
+	local award = Points.Award(kind, partName == "Head", attacker.lifePoints)
+	attacker.lifePoints = award.life
+	if award.spins > 0 then
+		attacker.lifeSpins += award.spins
+		MoveService.GrantSpins(player, award.spins)
 	end
+	PointsRemote:FireClient(player, {
+		title = award.title,
+		victim = if victim.player then victim.player.DisplayName else victim.model.Name,
+		lines = award.lines,
+		points = award.points,
+		spins = award.spins,
+	})
 end
 
 type Area = "Arena" | "Training" | "Admin"
@@ -235,7 +202,7 @@ local function areaOf(player: Player): Area
 end
 
 -- Moves a player between the arena, the training gym and the admin room (admins only). The gym
--- and the admin room both count as training: out of rounds, rewards and arena bots.
+-- and the admin room both count as training: no rewards, no points, no arena bots.
 local function setArea(player: Player, area: Area)
 	if areaOf(player) == area then
 		return
@@ -262,9 +229,6 @@ local function setArea(player: Player, area: Area)
 		CharacterService.Place(player, randomSpawn((MapBuilder.Training :: MapBuilder.MapInfo).spawns))
 	else
 		CharacterService.Place(player, randomSpawn(MapBuilder.Get(state.map).spawns))
-		if state.phase == "Round" then
-			scoreFor(player)
-		end
 	end
 	refreshBots()
 end
@@ -277,10 +241,11 @@ RoundService.SetArea = setArea
 function RoundService.Start()
 	RoundStateRemote = Remotes.Event("RoundState")
 	NotifyRemote = Remotes.Event("Notify")
-	CombatService.OnKnockdown(onKnockdown)
+	PointsRemote = Remotes.Event("Points")
+	CombatService.OnDown(onDown)
 
 	Remotes.Event("VoteMap").OnServerEvent:Connect(function(player, map)
-		if type(map) ~= "string" or not MapBuilder.Maps[map] or state.phase ~= "Intermission" then
+		if type(map) ~= "string" or not MapBuilder.Maps[map] or not state.voting then
 			return
 		end
 		if RateLimiter.Allow(player, "Vote", 2, 3) then
@@ -307,40 +272,39 @@ function RoundService.Start()
 			BotService.ResetDummies(MapBuilder.AdminDummySpots)
 		end
 	end)
-	Players.PlayerAdded:Connect(function(player)
-		if state.phase == "Round" then
-			scoreFor(player)
-		end
-	end)
 	Players.PlayerRemoving:Connect(function(player)
-		state.votes[player] = nil
+		if state.votes[player] then
+			state.votes[player] = nil
+			task.defer(broadcast)
+		end
 		task.defer(refreshBots)
 	end)
-	ProfileService.OnLoaded(function()
-		task.delay(1, refreshBots)
+	ProfileService.OnLoaded(function(player)
+		task.delay(1, function()
+			refreshBots()
+			if player.Parent then
+				RoundStateRemote:FireClient(player, snapshot())
+			end
+		end)
 	end)
 
-	state.phase = "Intermission"
-	state.endsAt = os.clock() + Config.IntermissionLength
+	state.cycleEnds = os.clock() + Config.MapCycle
 	task.spawn(function()
 		local minuteTick = os.clock()
 		while true do
 			task.wait(1)
 			local t = os.clock()
-			if t >= state.endsAt then
-				if state.phase == "Intermission" then
-					startRound()
-				else
-					endRound()
-				end
+			if not state.voting and t >= state.cycleEnds - Config.VoteTime then
+				openVote()
+			elseif state.voting and t >= state.cycleEnds then
+				closeVote()
 			end
-			if state.phase == "Round" and t - minuteTick >= 60 then
+			if t - minuteTick >= 60 then
 				minuteTick = t
 				for _, p in arenaPlayers() do
 					ProfileService.AddRewards(p, 0, Config.XPPerMinute)
 				end
 			end
-			broadcast()
 		end
 	end)
 end

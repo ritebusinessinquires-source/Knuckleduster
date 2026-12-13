@@ -163,9 +163,6 @@ function CameraController.Start()
 	end)
 
 	RunService:BindToRenderStep("KD_Camera", Enum.RenderPriority.Camera.Value + 1, function(dt)
-		if State.InEditor then
-			return
-		end
 		camera.CameraType = Enum.CameraType.Scriptable
 		local mouseLocked = not State.UIOpen and not State.MouseFree and not UserInputService.TouchEnabled
 		UserInputService.MouseBehavior = if mouseLocked then Enum.MouseBehavior.LockCenter else Enum.MouseBehavior.Default

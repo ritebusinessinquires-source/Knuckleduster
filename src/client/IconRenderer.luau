@@ -179,6 +179,12 @@ function IconRenderer.Set(vp: ViewportFrame, iconId: string?)
 	;(cam :: Camera).CFrame = CFrame.lookAt(camPos, center)
 end
 
+-- For animated previews (client/MovesPanel): a fresh posable dummy (nil until the server's
+-- template has replicated), a see-through target and the pose it stands in.
+IconRenderer.FreshRig = freshRig
+IconRenderer.MakeSilhouette = makeSilhouette
+IconRenderer.SilhouettePose = SILHOUETTE_POSE
+
 -- A ready-to-parent icon frame.
 function IconRenderer.Create(iconId: string?, props: { [string]: any }?): ViewportFrame
 	local vp = Instance.new("ViewportFrame")

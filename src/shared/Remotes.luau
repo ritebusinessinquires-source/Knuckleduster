@@ -13,14 +13,13 @@ local EVENTS = {
 	"Grab", -- C->S hand ("Left"/"Right"), target model (nil = let go with that hand)
 	"GrabBreak", -- C->S mash press
 	"Throw", -- C->S
-	"Dodge", -- C->S direction
 	"Jump", -- C->S jump flip (the client simulates it; the server charges stamina and allows the fall)
 	"Fell", -- C->S the client's own body just fell over (or landed badly): knock it down now
 	"Knockdown", -- S->C victim: duration
 	"GetUp", -- S->C victim
 	"Knockback", -- S->C victim: velocity, loosen, struck part name
 	"Effect", -- S->all: kind, position, extra
-	"RoundState", -- S->all: state table
+	"RoundState", -- S->all: map cycle state (current map; the vote while it's open)
 	"KillFeed", -- S->all: entry
 	"ProfileUpdated", -- S->C: profile view
 	"VoteMap", -- C->S map name
@@ -34,21 +33,19 @@ local EVENTS = {
 	"Tune", -- C->S admins: tuning knob id, value (nil = back to default; id "*reset" = everything)
 	"AdminRoom", -- C->S admins: boolean (go to / leave the admin test room)
 	"AdminAction", -- C->S admins: "ResetDummies"
+	"Points", -- S->C attacker: you downed someone (title, victim, point lines, spins won)
+	"LifeOver", -- S->C you went out: points and Move spins this life
 }
 
 local FUNCTIONS = {
 	"GetProfile",
-	"SaveMove",
-	"DeleteMove",
 	"EquipSlot",
 	"EquipStyle",
 	"BuyItem",
-	"RedeemCode",
-	"CopyPreset",
-	"TestMove",
-	"TopMoves",
 	"EquipCosmetic",
 	"ChooseClass",
+	"SpinMove",
+	"RollBuild",
 }
 
 local folder: Folder

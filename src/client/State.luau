@@ -9,8 +9,7 @@ local State = {}
 
 State.Profile = nil :: { [string]: any }?
 State.Round = nil :: { [string]: any }?
-State.UIOpen = false -- a menu or the editor has the mouse
-State.InEditor = false
+State.UIOpen = false -- a menu has the mouse
 State.MouseFree = false -- a side panel (admin tuning) has the mouse; the keys still play
 
 local profileChanged = Instance.new("BindableEvent")

@@ -47,6 +47,16 @@ export type Move = {
 	-- which way a clean hit throws the target whatever the fist was doing as it landed, in the
 	-- attacker's frame (X right, Y up, Z forward): an uppercut launches (built-in moves only)
 	knock: Vector3?,
+	-- (the spinnable pool moves, shared/MovePool.luau; all optional)
+	low: number?, -- 0..1: the body drops into a crouch for the move (slides, sweeps, body shots)
+	dashTime: number?, -- seconds the lunge drives the body (default 0.22): slides and charges run on
+	hop: number?, -- studs/s upward at the first live frame: leaping moves leave the floor
+	spin: number?, -- degrees the body turns through the wind-up (+ = left); a full 360 ends facing the same way, less turns back after the hit
+	trip: ("Legs" | "Any")?, -- a hit on a leg ("Legs") or anywhere ("Any") sweeps the victim off their feet
+	power: number?, -- damage multiplier (sweeps and slides hit soft: the trip is the point)
+	shove: number?, -- knockback multiplier
+	rarity: string?, -- "Common" / "Rare" / "Epic" / "Legendary"
+	desc: string?, -- one line for the Moves screen
 }
 
 export type StanceStats = {

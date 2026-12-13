@@ -1,6 +1,6 @@
 --!strict
 -- Pose icons: a cartoony training dummy frozen mid-move, optionally striking a black see-through
--- silhouette. Every class move has one and custom moves can pick any of them in the editor.
+-- silhouette. Every class and pool move has one (move cards, the hotbar, the spin reel).
 -- Poses use the same joint conventions as moves (see JointLimits): written for the right side,
 -- `L(...)` mirrors onto the left.
 
@@ -82,6 +82,11 @@ Icons.List = {
 	{ id = "Knee", name = "Knee", pose = P({ rs = V(80, 0, -30), re = V(90), ls = L(V(80, 0, -30)), le = L(V(90)), rh = V(110, 0, 5), rk = V(-140) }), target = "Stand", hit = true, striker = "RightLowerLeg", dist = 2.1, lean = 8 },
 	{ id = "Stomp", name = "Stomp", pose = P({ rh = V(40, 0, 5), rk = V(-30) }), target = "Down", hit = true, striker = "RightLowerLeg", dist = 2.4, lean = 12, raise = 0.4 },
 	{ id = "Dropkick", name = "Dropkick", pose = P({ rh = V(90, 0, 5), rk = V(-5), lh = M(V(90, 0, 5)), lk = V(-5), rs = V(40, 0, 60), re = V(20), ls = L(V(40, 0, 60)), le = L(V(20)) }), target = "Stand", hit = true, striker = "RightLowerLeg", dist = 3.6, lean = -65, raise = 1.2 },
+	{ id = "SideKick", name = "Side Kick", pose = P({ rh = V(10, 0, 88), rk = V(-5), ls = L(V(40, 0, -30)), le = L(V(90)) }), target = "Stand", hit = true, striker = "RightLowerLeg", dist = 3.6, yaw = 90, tilt = -25 },
+	-- low and movement
+	{ id = "Slide", name = "Slide", pose = P({ rh = V(80, 0, 5), rk = V(-5), lh = M(V(10, 0, 5)), lk = V(-110), rs = V(-20, 0, 40), re = V(20), ls = L(V(60, 0, 10)), le = L(V(40)) }), target = "Stand", hit = true, striker = "RightLowerLeg", dist = 2.8, lean = -55, raise = -1.6 },
+	{ id = "Sweep", name = "Leg Sweep", pose = P({ rh = V(10, 0, 80), rk = V(-5), lh = M(V(60, 0, 5)), lk = V(-120), rs = V(30, 0, 50), re = V(30), ls = L(V(80, 0, -10)), le = L(V(60)) }), target = "Stand", hit = true, striker = "RightLowerLeg", dist = 2.8, yaw = 60, raise = -1.4, lean = 15 },
+	{ id = "Spear", name = "Spear", pose = P({ rs = V(70, 0, 10), re = V(40), ls = L(V(70, 0, 10)), le = L(V(40)), rh = V(60, 0, 5), rk = V(-70), lh = M(V(-30, 0, 5)), lk = V(-20) }), target = "Stand", hit = true, striker = "UpperTorso", dist = 2.2, lean = 55, raise = -0.8 },
 	-- body
 	{ id = "Headbutt", name = "Headbutt", pose = P({ rs = V(60, 0, -20), re = V(100), ls = L(V(60, 0, -20)), le = L(V(100)) }), target = "Stand", hit = true, striker = "Head", dist = 2.3, lean = 35 },
 	{ id = "ShoulderCharge", name = "Shoulder Charge", pose = P({ rs = V(20, 0, 10), re = V(70), rh = V(30, 0, 5), rk = V(-30), lh = M(V(-25, 0, 5)) }), target = "Stand", hit = true, striker = "RightUpperArm", dist = 2.6, yaw = 70, lean = 25 },

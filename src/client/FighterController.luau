@@ -4,7 +4,9 @@
 -- running (Balance.luau steps the legs and keeps the body up; nothing else does), hit reporting
 -- (claims only; the server decides damage), knockback, consciousness (dazed = weak and wobbly),
 -- Half Punch-style knockdowns (the body goes limp; hold a direction to push up and rise),
--- grabs, dodges and jump flips (Space: straight up in the default pose, WASD spins the body).
+-- grabs and jump flips (Space: straight up in the default pose, WASD spins the body). Pool
+-- moves can charge (a long dash), hop into the air, drop low (slides and sweeps) or spin; the
+-- build's stats (shared/Builds, attributes from the server) scale walking, muscle and lunges.
 
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
@@ -24,6 +26,7 @@ local Grip = require(Shared.Grip)
 local Impact = require(Shared.Impact)
 local Injury = require(Shared.Injury)
 local MoveMath = require(Shared.MoveMath)
+local MovePool = require(Shared.MovePool)
 local Puppet = require(Shared.Puppet)
 local Ragdoll = require(Shared.Ragdoll)
 local Remotes = require(Shared.Remotes)
@@ -46,7 +49,6 @@ local HitClaimRemote = Remotes.Event("HitClaim")
 local GrabRemote = Remotes.Event("Grab")
 local GrabBreakRemote = Remotes.Event("GrabBreak")
 local ThrowRemote = Remotes.Event("Throw")
-local DodgeRemote = Remotes.Event("Dodge")
 local JumpRemote = Remotes.Event("Jump")
 local HandRemote = Remotes.Event("Hand")
 local StandRemote = Remotes.Event("Stand")
@@ -68,7 +70,6 @@ local queued: { binding: string, at: number }? = nil
 local cooldowns: { [string]: number } = {}
 local looseUntil = 0
 local downed = false
-local lastDodge = 0
 local lastJump = 0
 local airborne = false -- jumped and not yet landed (Balance "air" mode)
 local fellAt = -math.huge -- when we last told the server our body fell over (it knocks us down)
@@ -90,7 +91,6 @@ local simmedSelf = true -- (we simulated our own body last frame: held, a holder
 local nextCatch: { [string]: number } = {} -- (a reaching hand asks the server at most every 0.25 s)
 local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: the grab is over)
 local nextLetGo: { [string]: number } = {}
-local testMove: Move? = nil
 local nextMaintain = 0
 -- Mouse-held hands (Half Sword-style position control): hold a button and the mouse moves that
 -- fist. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3); `swing` is how
@@ -190,7 +190,7 @@ end
 
 -- In the air: W/S flip forward / back, A/D cartwheel left / right (Balance's flip input).
 local function flipInput(): Vector2
-	if State.InEditor or State.UIOpen then
+	if State.UIOpen then
 		return Vector2.zero
 	end
 	local v = rawMoveInput()
@@ -200,10 +200,6 @@ end
 local function facingLook(): Vector3
 	local yaw = bodyYaw or 0
 	return CFrame.Angles(0, math.rad(yaw), 0).LookVector
-end
-
-function FighterController.SetTestMove(move: Move?)
-	testMove = move
 end
 
 -- Seconds left on a move's cooldown, and the full lockout it started with.
@@ -229,14 +225,12 @@ function FighterController.Resolve(binding: string): Move?
 	end
 	local slot = string.match(binding, "^Slot(%d)$")
 	if slot then
+		-- the hotbar holds the moves won from spins (an empty key does nothing)
 		local id = profile and profile.slots[tonumber(slot) :: number]
-		local custom = if id and id ~= "" then profile.moves[id] else nil
-		if custom then
-			return custom
+		if type(id) == "string" and profile.ownedMoves and profile.ownedMoves[id] then
+			return MovePool.ById[id]
 		end
-	end
-	if binding == "Test" then
-		return if player:GetAttribute("InTraining") then testMove else nil
+		return nil
 	end
 	local style = Styles.ById[(attr("Style") or Styles.Default) :: string]
 	local id = style and style.bindings[binding]
@@ -244,14 +238,14 @@ function FighterController.Resolve(binding: string): Move?
 end
 
 local function canAct(): boolean
-	return char ~= nil and not downed and not airborne and not State.InEditor
+	return char ~= nil and not downed and not airborne
 end
 
--- Moves also work in the air (jump kicks); grabbing, dodging and held fists don't (a hand that
+-- Moves also work in the air (jump kicks); grabbing and held fists don't (a hand that
 -- holds someone does: you can jump and spin with someone in your hands).
 -- Someone holding you doesn't stop you fighting back (it only pulls on you).
 local function canAttack(): boolean
-	return char ~= nil and not downed and not State.InEditor
+	return char ~= nil and not downed
 end
 
 -- Which of our hands hold someone (the server's word: our KD_Holding link).
@@ -314,7 +308,7 @@ function FighterController.Use(binding: string)
 	local move = FighterController.Resolve(binding)
 	if not move then
 		if string.match(binding, "^Slot") then
-			messageEvent:Fire("Nothing on that key. Equip a move in Menu > Moves.")
+			messageEvent:Fire("Nothing on that key. Spin for moves in Menu > Moves.")
 		end
 		return
 	end
@@ -580,26 +574,6 @@ function FighterController.Mash()
 	if attr("Grabbed") == true then
 		GrabBreakRemote:FireServer()
 	end
-end
-
-function FighterController.Dodge()
-	local b = bal
-	if not canAct() or not b or attr("Grabbed") == true or attr("Grabbing") == true then
-		return
-	end
-	local t = os.clock()
-	if t - lastDodge < Config.DodgeCooldown or ((attr("Stamina") or 0) :: number) < Config.DodgeStamina then
-		return
-	end
-	lastDodge = t
-	local dir = moveInput()
-	if dir.Magnitude < 0.1 then
-		dir = -facingLook()
-	end
-	dir = Vector3.new(dir.X, 0, dir.Z).Unit
-	-- the body drives itself sideways for a moment (and can't stumble out of it)
-	Balance.Dash(b, Vector3.new(dir.X * Config.DodgeSpeed, 4, dir.Z * Config.DodgeSpeed), 0.18)
-	DodgeRemote:FireServer()
 end
 
 -- Space: jump straight up. In the air the fighter holds the default pose with the legs a little
@@ -990,7 +964,7 @@ local function step(dt: number)
 	end
 	local consciousness = (c:GetAttribute("Consciousness") or Config.MaxConsciousness) :: number
 	showDaze(if poser.limp then Config.MaxConsciousness else consciousness)
-	local wish = if State.InEditor then Vector3.zero else moveInput()
+	local wish = moveInput()
 	if poser.downed then
 		airborne = false
 		poser.air = false
@@ -1064,7 +1038,20 @@ local function step(dt: number)
 				if (not lunge or lunge == 0) and FighterPoser.IsPunch(cur.move) then
 					lunge = Config.PunchStep -- step in behind the punch
 				end
-				if airborne and b then
+				if lunge then
+					lunge *= (attr("KD_Step") or 1) :: number -- (the build's reach)
+				end
+				local hop = cur.move.hop
+				if hop and hop > 0 and not airborne and b and b.mode == "stand" and b.grounded then
+					-- leaping moves leave the floor here: up, then thrown forward (air mode
+					-- until it lands, like a jump)
+					airborne = true
+					Balance.Jump(b, hop, bodyYaw or 0)
+					JumpRemote:FireServer()
+					if lunge and lunge ~= 0 then
+						Balance.AirPush(b, facingLook() * lunge, Config.AirMaxSpeed)
+					end
+				elseif airborne and b then
 					-- in the air nothing pushes off the floor: the move throws the whole body
 					-- forward instead (a kick always does: jump kicks fly)
 					local push = lunge or 0
@@ -1075,7 +1062,8 @@ local function step(dt: number)
 						Balance.AirPush(b, facingLook() * push, Config.AirMaxSpeed)
 					end
 				elseif lunge and lunge ~= 0 and b then
-					Balance.Dash(b, facingLook() * lunge, 0.22)
+					-- (charges, slides and tackles drive on for their dashTime)
+					Balance.Dash(b, facingLook() * lunge, cur.move.dashTime or 0.22)
 				end
 			end
 		end
@@ -1180,11 +1168,11 @@ local function step(dt: number)
 		-- in the air the facing stays where the jump left it (the spin is the player's)
 		poser.turnLead = 0
 		poser.turnSpeed = 0
-	elseif next(handsHeld) and not State.InEditor then
+	elseif next(handsHeld) then
 		bodyYaw = bodyYaw or CameraController.Yaw()
 		poser.turnLead = 0
 		poser.turnSpeed = 0
-	elseif not State.InEditor then
+	else
 		local camYaw = CameraController.Yaw()
 		local yaw = bodyYaw or camYaw
 		local diff = ((camYaw - yaw + 180) % 360) - 180
@@ -1208,9 +1196,12 @@ local function step(dt: number)
 		loose = Config.HitLooseFactor + (1 - Config.HitLooseFactor) * (1 - (looseUntil - t) / Config.HitLooseTime)
 	end
 	local awake = Balance.Strength(consciousness)
-	-- crouching (Ctrl, on the ground): eases down and back up
-	local wantCrouch = if crouchHeld and not airborne and not State.UIOpen then 1 else 0
-	crouchAmt += math.clamp(wantCrouch - crouchAmt, -dt / math.max(0.02, Config.CrouchTime), dt / math.max(0.02, Config.CrouchTime))
+	-- crouching (Ctrl, on the ground): eases down and back up; slides and sweeps drop low
+	-- for as long as they play, faster
+	local moveLow = if cur and cur.move.low and not airborne then cur.move.low else 0
+	local wantCrouch = math.max(if crouchHeld and not airborne and not State.UIOpen then 1 else 0, moveLow)
+	local crouchRate = dt / math.max(0.02, Config.CrouchTime) * (if moveLow > 0 then 3 else 1)
+	crouchAmt += math.clamp(wantCrouch - crouchAmt, -crouchRate, crouchRate)
 	-- walking speed: slower while swinging or crouched, faster while running (Shift)
 	local speed = style.stats.walkSpeed * B.WalkScale
 	if cur then
@@ -1223,6 +1214,7 @@ local function step(dt: number)
 		speed *= 0.5
 	end
 	speed *= (0.6 + 0.4 * awake) * Injury.WalkScale(injury)
+	speed *= (attr("KD_Speed") or 1) :: number -- (the build)
 	local balanced = 1
 	if b then
 		local inAir = airborne
@@ -1255,7 +1247,8 @@ local function step(dt: number)
 			end
 		end
 	end
-	d:SetStrength(math.max(0.05, strength * style.stats.jointStrength * tired * loose * awake * balanced))
+	local muscle = (attr("KD_Muscle") or 1) :: number -- (the build)
+	d:SetStrength(math.max(0.05, strength * style.stats.jointStrength * muscle * tired * loose * awake * balanced))
 	-- in the air the legs hang loose on their hinges and swing with the spin (a kick tenses them)
 	d:SetLegTone(if airborne and not (cur and cur.move.hand == "Kick") then Config.AirLegTone else 1)
 	d:SetPose(pose)

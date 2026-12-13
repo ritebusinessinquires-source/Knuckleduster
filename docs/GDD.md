@@ -1,10 +1,10 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 13, 2026 · v2.13 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 13, 2026 · v2.14 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
-A physics-driven bare-knuckle brawler on Roblox where every punch is simulated, and players fight with preset attack styles or moves they build themselves in a keyframe move editor.
+A physics-driven bare-knuckle brawler on Roblox where every punch is simulated. Players fight with a preset attack style plus four moves they win from **Move spins**: 50 preset moves, from hooks and spinning kicks to slide tackles that trip people up.
 
 | Item | Detail |
 |---|---|
@@ -13,31 +13,29 @@ A physics-driven bare-knuckle brawler on Roblox where every punch is simulated, 
 | Platform | Roblox on PC, mobile and console, all supported at launch |
 | Art style | Half Punch look: a stretched-out R6 block body on R15 joints wearing the player's own head, hats, colours and classic clothes; procedural motion standing, physics ragdoll when knocked down; castle-courtyard arena, gold-framed UI |
 | Team | Solo developer |
-| Audience | Roblox players 10+ who like Battlegrounds and fighting games, plus creative players who enjoy building and sharing |
-| Session | 3 to 10 minute drop-in rounds |
-| Inspirations | Half Sword (mouse-driven hands, weighted turning), Half Punch (look, ragdoll knockdowns, hold-a-direction get-up, courtyard arena, UI), Gladio Mori (custom move editor) |
+| Audience | Roblox players 10+ who like Battlegrounds and fighting games |
+| Session | Drop-in, never-ending fights; every 5 minutes a quick map vote |
+| Inspirations | Half Sword (mouse-driven hands, weighted turning), Half Punch (look, ragdoll knockdowns, hold-a-direction get-up, courtyard arena, UI) |
 | Universe / place | 10784154856 / 115902839804555 |
 
-**The hook:** other brawlers give you fixed swings; this one lets you author the swing. A move made in the editor fights on exactly the same physics as the built-in styles, so a clever creator can out-design the presets.
+**The hook:** every hit is physics, and every fight pays out. Down people to stack points in one life; every 60 points is a Move spin, and the move you win (a slide tackle, a tornado kick, a dropkick...) goes straight onto your keys and fights on the same physics as everything else. Roll your **build** for trade-offs (a heavy bruiser, a lanky speedster) and no two fighters play alike.
 
 ## Design pillars
 
 Every feature should serve at least one of these four; anything that serves none gets cut.
 
 - **Physics is the damage.** Knockdowns come from mass, speed and where you land the hit, not from health bars and canned animations.
-- **Moves are data.** Preset styles and player-made moves use one format and one runtime, so the editor is a first-class feature, not a side mode.
-- **Easy to throw, hard to master.** A new player lands a hit in their first 10 seconds; a veteran wins through spacing, timing and move design.
+- **Moves are data.** Class moves and the 50 spin moves use one format and one runtime (`MoveRunner`), so a new move is a table, not an animation.
+- **Easy to throw, hard to master.** A new player lands a hit in their first 10 seconds; a veteran wins through spacing, timing and the moves they pick.
 - **Funny on the way to good.** Flailing, stumbling and big knockdown wipeouts are part of the fun and the clips people share.
 
 ## Core gameplay loop
 
-1. **Queue or drop in** to an arena round (joining mid-round spawns you straight into the current map).
-2. **Fight** with your class: click for basics, **R T C X** for the class's four signature moves (or custom moves you put on those keys), **Q / E** to grab with your left / right hand.
-3. **Earn** Cash and XP from knockdowns, wins and round placement.
-4. **Improve** by unlocking a new style, buying side-grades, or opening the move editor to tune or build a move.
-5. **Test** the move on the training dummy (key 5 in the gym), then take it back into a round.
-
-The outer loop is creative: share move codes, copy a good move someone used on you (kill-feed **Copy** button), and climb the Community board of most-copied moves.
+1. **Drop in** to the arena: the fighting never stops (no rounds, no winners). Every 5 minutes a prompt lets everyone pick the next map for 20 seconds; if a different map wins, everybody moves there.
+2. **Fight** with your class: click for basics, Z to kick, **R T C X** for the four moves you equipped, **Q / E** to grab with your left / right hand.
+3. **Score** every enemy you down: "KNOCKED OUT name +20 Knock out", "KILLED name +30 Kill", "+50 Headshot". Points count for one life; every 60 is a **Move spin** ("+1 Move spin" pops up the moment it's earned), and when you go down for good the screen tells you how many spins that life earned.
+4. **Spin** in Menu → Moves: the reel lands on a move you don't have yet, it plays in the preview and goes on your first free key. Build a set of four.
+5. **Roll your build** (Menu → Build) for a new set of trade-off stats, and earn Cash and XP for classes, cosmetics and side-grades.
 
 ## Combat system
 
@@ -64,11 +62,11 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
   - **Upright torque:** an `AlignOrientation` on the hips and one on the chest keep them level and turned to where the fighter faces, leaning into acceleration and swaying when dazed.
   - **Drive:** a horizontal force on the pelvis chases the walking speed (80% of the style's walk speed) and brakes after a push; standing still it pulls the hips back over the feet.
   - **Stepping legs:** each foot stays planted until the body's **capture point** (the centre of mass projected 0.14 s ahead with its velocity) leaves the line between the feet by 0.28 studs, or the foot drifts 0.6 studs from where it belongs; then it swings (0.16–0.27 s, re-aimed every frame, at most 2.2 studs from the other foot) to where the centre of mass will be. Walking alternates feet; standing keeps a staggered fighting stance. Two-bone IK turns each foot target into hip, knee and ankle muscle targets with the foot flat on the floor (found by a ray that sees only the world). Legs a move animates (kicks, stomps) are left to the move.
-  - **Falling over:** the support factor fades the lift, drive and upright torque (and the muscles, down to 35%) once the capture point is more than 0.8–1.4 studs outside the feet (less margin when dazed) or the chest tips past 38° (gone at 66°). The body then falls under its own weight. A fall (torso tipped past ~63° with the hips down by the floor) is a real knockdown, credited to whoever hit the fighter in the last 4 s ("Fell over" otherwise). **No delay (build 28):** the player's own client simulates its body, so it sees the fall first and reports it at once (the `Fell` remote; the HUD shows DOWN that moment and the server's knockdown follows a round trip later). The server accepts it if its own, slightly older copy of the body is tipping too (or the fighter is coming down from a jump, where that copy can still look upright mid-flip). The server also counts falls on its own (tipped, or pelvis below 42% of standing height, for 0.3 s) for bots and as a backstop. Coming down from a jump there is no grace any more: up in the air a tipped body isn't fallen, but the moment it is down by the floor tipped over (landed on your back) it is. For 1 s after standing up, for 0.4 s after a clean landing, and during a dodge or lunge, support can't drop below 90%.
+  - **Falling over:** the support factor fades the lift, drive and upright torque (and the muscles, down to 35%) once the capture point is more than 0.8–1.4 studs outside the feet (less margin when dazed) or the chest tips past 38° (gone at 66°). The body then falls under its own weight. A fall (torso tipped past ~63° with the hips down by the floor) is a real knockdown, credited to whoever hit the fighter in the last 4 s ("Fell over" otherwise). **No delay (build 28):** the player's own client simulates its body, so it sees the fall first and reports it at once (the `Fell` remote; the HUD shows DOWN that moment and the server's knockdown follows a round trip later). The server accepts it if its own, slightly older copy of the body is tipping too (or the fighter is coming down from a jump, where that copy can still look upright mid-flip). The server also counts falls on its own (tipped, or pelvis below 42% of standing height, for 0.3 s) for bots and as a backstop. Coming down from a jump there is no grace any more: up in the air a tipped body isn't fallen, but the moment it is down by the floor tipped over (landed on your back) it is. For 1 s after standing up, for 0.4 s after a clean landing, and during a lunge or charge, support can't drop below 90%.
 - **Consciousness (replaces the balance meter).** Hits drain consciousness: the full damage on the head, 35% on the torso, 15% on the limbs. Below 100 the fighter's strength falls (25% left at none, `Balance.Strength`): the muscles weaken, the lift sags, the upright torque softens, the fall margin shrinks, steps get slower and the body sways; below 45 the screen blurs and the HUD says *dazed*. It comes back at 12/s after 2 s without a hit. At 0 the fighter is **knocked out**. A **big hit that floors you** also knocks you out: a hit of 18+ damage (`Config.KnockoutHit`) followed by a fall within 1.5 s. Knocked out, you don't get up: you **respawn** (see Health, knockouts and deaths). **Vignette** (`client/Vignette`): the screen's edges darken while dazed (up to 55%) or down (35%), and while knocked out or dead the picture closes in nearly to black, pulsing slowly like a heartbeat. Respawning, it goes fully black in a fifth of a second (`Config.RespawnFade`), stays black until the new body is there, then opens again in about half a second.
 - **Hit reactions:** a hit shoves the body (knockback on the root) and kicks the struck part itself (an impulse of 1.4 × the knockback, `Config.HitReact`), the chest (0.6×) and the head (0.5×): heads snap back, arms get knocked aside, the body rocks, and the muscles pull it all back.
 - **Collision:** every limb is a real collider in the `KD_Body` group, which touches the world, other fighters (`KD_Body`), limp bodies (`KD_Rag`) and hit queries (`KD_Hit`). **A fighter's own limbs collide with each other too**: arms can't pass through the head or the other arm, legs can't cross through each other, fists stop at the chest. Only jointed neighbours, forearms against the torso (they tuck into it in most guards) and pairs that already overlap at rest get `NoCollisionConstraint`s; the fist at the end of each forearm has its own invisible collider (`KD_Fist`), so a fist still can't go through your own chest. Hits are still found by queries in the `KD_Hit` group.
-- **Posable joints (editor):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans back from kicks (6° plus 14° at hip height, more for higher kicks: `Config.KickLean`, measured from how high the keyed hip lifts the leg, forward or sideways), and the head counter-balances.
+- **Posable joints (moves):** RightShoulder, RightElbow, LeftShoulder, LeftElbow, RightHip, RightKnee, LeftHip, LeftKnee. The Waist and Neck are procedural extras: the chest counter-rotates with the arms and leans back from kicks (6° plus 14° at hip height, more for higher kicks: `Config.KickLean`, measured from how high the keyed hip lifts the leg, forward or sideways), and the head counter-balances.
 - **Angle convention** (degrees, Euler XYZ): shoulder/hip **+X swings forward**, **+Z raises outward** (right side; left is mirrored), elbow **+X bends**, knee **−X bends**.
 - **Pose layers, in order:**
   1. arms: **hands down** at the sides (`Styles.HandsDown`, every fighter and bot), also while attacking: a move moves only the joints its keyframes animate (the other arm stays down; a move's own keys can raise the arm it uses), and a held fist goes only where the mouse puts it. There is no guard pose (build 37): to block, a player holds a fist (or both) up in the way;
@@ -78,7 +76,7 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
   5. the current move, with **weight behind punches** (`FighterPoser.PunchDrive`, every one-handed punch, preset or custom). Through the wind-up the body coils away (30% of the turn). Then, as the fist lands, the hips turn into the punch by 22° (through the balance's yaw), the chest twists another 26° and leans 9° forward, and the fighter steps in at 7 studs/s (moves with their own lunge use that instead). The body holds through the hit and unwinds by the end. The arm the move animates is swung back by the hips' and chest's turn (`FighterPoser.SwingArm`), so a straight punch still goes where the fighter faces, and the head stays on the target. The turn also adds fist speed, so punches hit harder;
   6. the get-up (while rising).
 - **The pelvis** is moved only by the balance's forces: the walk bob comes from the stepping legs, crouches lower the lift's target height, and the get-up raises the body by force along its keys' pelvis height and pitch.
-- **Knockdown (limp):** the muscles drop to 1.2% (well under gravity, with a slight bias so elbows and knees fold the natural way), the ball sockets' human-ish cone and twist limits switch on (shoulders 115°, hips 85°, knees 100°, neck 45°, waist 35°…) and the balance lets go (no lift, no upright torque). Limbs move to the `KD_Rag` collision group: they hit the floor, props and other bodies (bodies pile up) and standing fighters shove them; `NoCollisionConstraint`s stop touching neighbours (arms against the torso, the two legs) from jittering. The HumanoidRootPart moves to the `KD_Ghost` group (collides with nothing) and rides the pelvis, so the camera follows the body. The standing-only no-collision pairs switch off, so a limp body can land on itself. The knockdown hit flings the body (knockback × 1.6, plus 14 studs/s up, a backwards topple and some random spin), the screen flashes white and red chips scatter. Ground hits kick the struck limb.
+- **Knockdown (limp):** the muscles drop to 1.2% (well under gravity, with a slight bias so elbows and knees fold the natural way), the ball sockets' human-ish cone and twist limits switch on (shoulders 115°, hips 85°, knees 100°, neck 45°, waist 35°…) and the balance lets go (no lift, no upright torque). Limbs move to the `KD_Rag` collision group: they hit the floor, props and other bodies (bodies pile up) and standing fighters shove them; `NoCollisionConstraint`s stop touching neighbours (arms against the torso, the two legs) from jittering. The HumanoidRootPart moves to the `KD_Ghost` group (collides with nothing) and rides the pelvis, so the camera follows the body. The standing-only no-collision pairs switch off, so a limp body can land on itself. The knockdown hit flings the body (knockback × 1.6, plus 14 studs/s up, a backwards topple and some random spin) and the screen flashes white. **Effects (build 43):** punches, body impacts and knockdowns throw up no particles and no chips any more; only slams into walls, props or the floor (and hard falls) puff dust and scatter debris, and a breaking prop still splinters. Ground hits kick the struck limb.
   - The server sets the limp tone, limits and drops the balance itself (they replicate), so a body goes limp even if its client is slow to notice. The machine that simulates the fighter also does it at once there and applies the fling.
 - **Collapse (K):** go limp on purpose (Half Punch's "give up"). It is a real knockdown: if someone hit you in the last 6 s they get the credit.
 - **Getting up (Half Punch style):** the HUD says *DOWN* until the style's down time has passed, then *DOWN — hold a direction*. Hold any direction (WASD, stick, or the touch joystick) and it says *Getting up…* with a progress bar while the body rises over 1.7 s:
@@ -108,21 +106,19 @@ Every fighter is an **active ragdoll** at all times (Half Punch style). Each lim
 | Crouch (down low on bent knees, leaning in, half walking speed, no running) | Ctrl (hold) | — | — |
 | Lock-on (pulls the camera toward the nearest opponent in view) | Middle mouse or L (toggle) | Right stick click | — |
 | Get up when down | Hold any direction (W A S D) | Left stick | Thumbstick |
-| **Hotbar moves 1–4** | **R / T / C / X** (1–4 also work) | X / Y / D-pad left / D-pad right | Tap the hotbar icons |
+| **Your four moves** (won from Move spins; an empty key does nothing) | **R / T / C / X** (1–4 also work) | X / Y / D-pad left / D-pad right | Tap the hotbar icons |
 | Kick (becomes **Stomp** next to a downed fighter) | Z | B | Kick |
 | **Grab** with the left / right hand (press: the hand reaches out for 1.5 s and grabs what it touches; press again: let go; both hands lift). Attack while holding = throw (one hand: shove) | **Q / E** (nothing else uses them) | RB (both hands) | Grab (both hands) |
 | Respawn now when knocked out or dead | G | RB | Grab |
 | **Jump flip** (straight up; spin with W/S = flip forward / back, A/D = cartwheel left / right; let go to stop). Attack in the air for **jump kicks** | **Space**, then WASD in the air; Z, a click or R T C X up there | A, then the left stick; B or any attack | Jump |
-| Dodge / step | V (+ WASD direction) | LB + A | Dodge |
-| Test move (gym only) | 5 | D-pad down | — |
 | Taunt | B | D-pad up | — |
 | Break free when grabbed (standing, you can also just fight back) | Mash Q / E (down on the floor: any attack too) | Mash RB | Tap Grab |
 | Menu | M | Select | HUD button |
 | Controls panel (show / hide) | H | — | HUD button |
 | Collapse (go limp on purpose) | K | — | — |
-| Move editor | Menu → Moves or the HUD button (no hotkey) | HUD button | HUD button |
+| Moves (spin, equip, preview) | Menu → Moves or the HUD's Moves button | HUD button | HUD button |
 
-The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name and a cooldown sweep. A blue dot marks a custom move that replaced the class move on that key.
+The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name and a cooldown sweep, with a dot in the move's rarity colour. An empty key says *spin in Moves*. There is no dodge (build 43): movement comes from moves (Slide Tackle, Hop Back, Dash, Spear...).
 
 **Hand control (Half Sword style).** Holding a mouse button takes hold of that fist, and from then on the mouse moves the fist. This is position control: the mouse's travel since the press is where the fist goes (about 220 px for a full sweep), and the camera stays still. **The fist starts where it is (build 36):** pressing the button doesn't jump the fist up into a guard by the shoulder; it stays where it was (by your side if it hung there) and, as the mouse moves, it eases over to where the mouse puts it, fully there after 0.8 of a full sweep of mouse travel (`Config.HandAnchorTravel`, about 175 px). Swings therefore start from the hand's real place.
 - **Swings:** sweep across for a hook, up for an uppercut, a big arc for a haymaker. Toward the fist's own side the fist swings out round the shoulder, the arm opening steadily until a full sweep (offset 1) holds it straight out to the side at shoulder height; dragging past that, or past arm's length any other way, straightens the arm (over-extends).
@@ -148,12 +144,12 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
 - **Knockdowns score a point.** Get-up time comes from the style (1.5–2.2 s, −0.15 s per Quick Up point, minimum 0.8 s). On standing, consciousness = at least the get-up pool (60) and the fighter is invulnerable for 0.9 s (stops juggling).
 - **Ground hits** (kicks and stomps on downed players, every mode) drain 12 from the get-up pool (minimum 10) and push the get-up back 0.45 s, never past 6 s total.
 - **No ring-outs.** Falls deal `(drop − 12 studs) × 2.2` damage, max 70. A fall within 6 s of being hit credits the attacker ("Haymaker + fall").
-- **Slams (build 42).** A body flung into a wall or anything solid (railings, the bar counter, the AC unit, a water tank, a building) gets hurt: 6 damage at 30 studs/s into the surface, +0.8 per stud/s faster, at most 45 (`Config.SlamMinSpeed`, `SlamDamage`, `SlamDamagePerSpeed`, `MaxSlamDamage`); a throw (55 studs/s) into a wall does 26, enough to knock you down. The server measures it from the bodies' own motion (`server/SlamService`): a body that was flying at least that fast and lost most of that speed within a quarter of a second against a surface facing sideways or down (floors don't count: falls have their own damage). Only a launched body counts (down, held, or hit in the last second), so walking, running or dodging into a wall never hurts. It is credited to whoever is holding the body (they swung it into the wall: "Wall Slam") or to whoever hit it in the last 4 s ("Haymaker + wall slam"). A body slammed into a breakable prop takes half that (`PropSlamScale`; the prop gives way) and the prop takes the hit. Invisible walls only count right behind something you can see (the courtyard's railing).
-- **Breakable props (build 42).** Every map has crates, barrels, chairs and tables (`server/PropService`): light, welded wooden pieces that physics knocks about. Any part of a body hitting one at 16 studs/s or more takes that many points off its health (×1.5 for a whole body; crates 45, barrels 60, chairs 30, tables 70: `Config.PropHealth`), so a crate takes a couple of good punches and smashes when someone is thrown into it. At 0 it splinters (the clients throw wooden planks of its colour, `HUD`'s "Break" effect) and comes back 30 s later once nobody is standing there (`Config.PropRespawn`); every prop on a map comes back whole at the start of each round.
+- **Slams (build 42).** A body flung into a wall or anything solid (railings, the bar counter, the AC unit, a water tank, a building) gets hurt: 6 damage at 30 studs/s into the surface, +0.8 per stud/s faster, at most 45 (`Config.SlamMinSpeed`, `SlamDamage`, `SlamDamagePerSpeed`, `MaxSlamDamage`); a throw (55 studs/s) into a wall does 26, enough to knock you down. The server measures it from the bodies' own motion (`server/SlamService`): a body that was flying at least that fast and lost most of that speed within a quarter of a second against a surface facing sideways or down (floors don't hurt: falls have their own damage, but a launched body slammed down onto the floor throws up the same dust and debris, build 43). Only a launched body counts (down, held, or hit in the last second), so walking or running into a wall never hurts. It is credited to whoever is holding the body (they swung it into the wall: "Wall Slam") or to whoever hit it in the last 4 s ("Haymaker + wall slam"). A body slammed into a breakable prop takes half that (`PropSlamScale`; the prop gives way) and the prop takes the hit. Invisible walls only count right behind something you can see (the courtyard's railing).
+- **Breakable props (build 42).** Every map has crates, barrels, chairs and tables (`server/PropService`): light, welded wooden pieces that physics knocks about. Any part of a body hitting one at 16 studs/s or more takes that many points off its health (×1.5 for a whole body; crates 45, barrels 60, chairs 30, tables 70: `Config.PropHealth`), so a crate takes a couple of good punches and smashes when someone is thrown into it. At 0 it splinters (the clients throw wooden planks of its colour, `HUD`'s "Break" effect) and comes back 30 s later once nobody is standing there (`Config.PropRespawn`); every prop on a map comes back whole whenever the map changes.
 
 ### Blocking, grabs and stamina
 
-- **Blocking is physical (build 37).** There is no guard button, guard pose or damage reduction any more (F, the gamepad's LB alone and the touch Guard button are gone; LB + A still dodges). To block, you put your arms between their fist and your head: hold a fist up in front of your face (or both, with both buttons). Limbs are real colliders, so a fist that meets an arm stops there, and the hit is scored on the part nearest the fist (players' held fists and moves, bots' moves), the arm, not the head behind it: an arm takes about half the damage (part multiplier 0.5–0.55) and only 15% of it comes off consciousness, against the full damage on the head. Arms you block with get hurt (injuries). Bots cover up the same way: when someone near them is mid-swing they sometimes bring both fists up in front of the face (`FighterPoser.CoverTarget`) and walk slower while they do.
+- **Blocking is physical (build 37).** There is no guard button, guard pose or damage reduction any more (F, the gamepad's LB and the touch Guard button are gone). To block, you put your arms between their fist and your head: hold a fist up in front of your face (or both, with both buttons). Limbs are real colliders, so a fist that meets an arm stops there, and the hit is scored on the part nearest the fist (players' held fists and moves, bots' moves), the arm, not the head behind it: an arm takes about half the damage (part multiplier 0.5–0.55) and only 15% of it comes off consciousness, against the full damage on the head. Arms you block with get hurt (injuries). Bots cover up the same way: when someone near them is mid-swing they sometimes bring both fists up in front of the face (`FighterPoser.CoverTarget`) and walk slower while they do.
 - **Grabs (reworked in build 28)** are per hand and only hold on. **Q** grabs with the left hand and **E** with the right (gamepad RB and the touch Grab button: both); nothing else is on Q or E. Grabbing is a toggle (build 29): a press sends that hand reaching out in front for 1.5 s (`Config.GripReachTime`); the first body part it touches in that time (within 1.2 studs of the fist, any fighter, standing or down) is taken hold of where the fist touched it, as long as it lies within the class's grab range + 1 stud of the chest. It stays held with nothing held down; pressing the key again lets go (pressed while still reaching, it stops reaching). No prompts show during a grab. Taking hold costs 15 stamina (the second hand joins free) and holding drains 2 stamina/s per hand. **A grip lasts until it's let go (build 37):** no time limit (it was 6 s × grabStrength), and running out of stamina doesn't let go (you're just tired afterwards).
   - **The held part is attached to the hand (build 38, made safe in build 39, `shared/Grip.luau`).** A joint joins the held point to the centre of the holding fist: a two-attachment `AlignPosition` (`KD_GripJoint`) that pulls the hold into the fist and, equally, the fist back onto the hold, so the held body moves with the hand, no gap and no lag, and turns freely about the grip. It is strong but never unlimited (400 studs/s² × the held body's mass per hand, `Config.GripHoldForce`) and closes a gap no faster than 20 studs/s (`Config.GripHoldSpeed`). Build 38 used a rigid `BallSocketConstraint` that snapped shut at once: any time the two bodies were jammed into each other, the rigid joint and the collision fought and threw both players apart. Build 39 also keeps the holding arm (upper arm and forearm) from colliding with any part of the held body (a `KD_GripApart` folder of `NoCollisionConstraint`s per hand), and the holder's machine only forms the joint 0.3 s after the body is handed to it (`Config.GripJoinDelay`), once the ownership has actually arrived: a joint to a body another machine still simulates yanks the holder. A joint only holds steady when both bodies are simulated on the same machine (across two machines each sees the other a moment late and it tears), so **for the whole grab the held body is simulated on the holder's machine**: the server gives the holder's client network ownership of the whole body and marks it `HeldSim` = the holder's UserId (a bot holding someone: the server simulates both, `HeldSim` = 0 on a player's body). The server publishes the grip as two ObjectValues, `KD_Holding` on the holder and `KD_HeldBy` on the held, each with `<Hand>Part`, `<Hand>Point` and `<Hand>Anchor` for every hand that holds.
   - **The holder's machine drives the held body (build 38, `shared/Puppet.luau`).** From what the server publishes: its class, the move it's playing (`KD_Move` / `KD_MoveT`), its mouse-held fists (`KD_AimLeft` / `KD_AimRight`), knocked down or not, consciousness and injuries. So a held fighter on its feet keeps balancing (with the weaker drive of a held body), punching, kicking and raising its fists as its player does, a moment late; it can't walk off (its walking input never reaches the holder). Limp, it's a ragdoll in the holder's hands. Its own client stops driving it while it's held and takes it back, with fresh footing, the moment it's let go. Hits on it go to the holder's client (the Knockback remote carries the body): on its feet it steps, braces or falls; limp it's flung. A player holding a bot drives the bot the same way (the bot's AI still thinks and fights; the server keeps its hands off the body).
@@ -163,108 +159,89 @@ The hotbar sits bottom-centre: each key shows the move's **pose icon**, its name
   - **Holding hands follow the mouse (build 36).** Hold the mouse button of a hand that holds someone and move the mouse: the hand goes where you put it, like a held fist, and the hold goes with it, so you can pull an arm about, haul a body around, lift it with both hands or tip a standing fighter over. A holding hand doesn't hit anyone; both buttons with both hands holding move them together. Let go of the button and the hand stays where you left it; a hand you haven't moved stays at its anchor (both hands: drawn in to the chest).
   - **Off their feet, they go limp (build 36).** A held fighter lifted off the floor (the pelvis more than 0.6 studs above standing height for 0.15 s, `Config.GripLiftOff`) or pulled off balance falls over: a knockdown, ragdoll, free to be moved around. While anyone holds a downed fighter it can't get up (a get-up in progress stops); it can only start getting up 0.5 s after the last hand lets go (`Config.GripLetGoDown`).
   - **What ends a grip (build 37):** letting go; a hit of 10+ damage on an arm that holds you knocks that hand off (`Config.GripKnockOff`; a weak flail doesn't); mashing the grab keys breaks the whole grip, 7 presses × the holder's grabStrength (× 1.5 against both hands, +1 per Iron Grip point), and the holder can't grab again for 3 s; a throw; the holder going down. A hand only slips off if it's torn more than 10 studs from its hold for a whole second (`GripSlip`, `GripSlipTime`; it was 4.5 studs for 0.3 s, easily reached through the network delay): that means something went badly wrong, never a normal fight.
-  - Attacking while holding: with both hands a **throw** (22 × grabStrength damage, 55 studs/s launch; Grappler throws are called **Hip Throw**), with one hand a **shove** at half that. Held fighters can't jump, dodge or grab anyone (build 38: no chains of holds), and nobody can grab a fighter who is holding someone. **Holders can jump and flip (build 40):** whoever they hold comes along (and, lifted off the floor, goes limp and light), and the holding hands keep reaching for their holds in the air, so a flip swings the held body round with you; a holding hand's mouse button still steers it up there. Holders can't dodge or use moves (a move throws), but a free hand can still be raised and swung with the mouse, and a holding hand moved with its mouse button.
-- **Stamina 100**, regenerates 22/s after 0.6 s idle. Costs: moves `6 + 0.35 × power`, dodge 18, grab 15 (+2/s per holding hand). Moves need at least half their cost. Below 25 stamina joints weaken (slower swings, easier to topple).
-- **Dodge:** 52 studs/s burst in the movement direction (backstep with no input), 0.6 s cooldown.
-- **Jump flip (Space):** the body is thrown straight up at 40 studs/s (about 7 studs high and 0.75 s in the air at gravity 108), costing 10 stamina with a 0.5 s cooldown; only from standing on the floor, not mid-move or while held (holding someone, you can: build 40). In the air the fighter drops into the plain default pose (arms straight down at the sides, chest and head square) with the knees bent 28° and the hips 14°, and the controls spin the body about its own axes: W front flip, S back flip, A and D cartwheels. **The spin starts slow and speeds up the longer you hold** (build 27): 120°/s at first, doubling every 0.2 s up to 1080°/s (`Config.FlipSpeed`, `FlipDoubleTime`, `FlipMaxSpeed`), about one full flip in a jump's air time. Letting go stops the spin where it is (the next spin starts slow again); nothing moves the body sideways (it keeps the momentum it jumped with). Grabs, dodges and held fists don't work in the air (a hand that already holds someone keeps holding).
+  - Attacking while holding: with both hands a **throw** (22 × grabStrength damage, 55 studs/s launch; Grappler throws are called **Hip Throw**), with one hand a **shove** at half that. Held fighters can't jump or grab anyone (build 38: no chains of holds), and nobody can grab a fighter who is holding someone. **Holders can jump and flip (build 40):** whoever they hold comes along (and, lifted off the floor, goes limp and light), and the holding hands keep reaching for their holds in the air, so a flip swings the held body round with you; a holding hand's mouse button still steers it up there. Holders can't use moves (a move throws), but a free hand can still be raised and swung with the mouse, and a holding hand moved with its mouse button.
+- **Stamina 100**, regenerates 22/s after 0.6 s idle. Costs: moves `6 + 0.35 × power`, grab 15 (+2/s per holding hand). Moves need at least half their cost. Below 25 stamina joints weaken (slower swings, easier to topple).
+- **Jump flip (Space):** the body is thrown straight up at 40 studs/s (about 7 studs high and 0.75 s in the air at gravity 108), costing 10 stamina with a 0.5 s cooldown; only from standing on the floor, not mid-move or while held (holding someone, you can: build 40). In the air the fighter drops into the plain default pose (arms straight down at the sides, chest and head square) with the knees bent 28° and the hips 14°, and the controls spin the body about its own axes: W front flip, S back flip, A and D cartwheels. **The spin starts slow and speeds up the longer you hold** (build 27): 120°/s at first, doubling every 0.2 s up to 1080°/s (`Config.FlipSpeed`, `FlipDoubleTime`, `FlipMaxSpeed`), about one full flip in a jump's air time. Letting go stops the spin where it is (the next spin starts slow again); nothing moves the body sideways (it keeps the momentum it jumped with). Grabs and held fists don't work in the air (a hand that already holds someone keeps holding).
   - **Legs on hinges:** while you spin, the legs swing apart on their hips and straighten as they open (`FighterPoser.AirPose`, up to 75°: `Config.FlipLegSpread`). Flipping splits them front and back, the leading leg up (the right on a front flip, the left on a back flip); cartwheeling opens them sideways in a straddle, the leg on the side you roll toward a little wider; both together do both. They open over about a tenth of a second and close again when you let go. In the air the leg muscles drop to 45% (`Config.AirLegTone`), so the legs also swing loosely with the spin; a kick tenses them again.
   - **Jump kicks:** every move works in the air (Z, a click throws that hand's punch, R T C X). It plays over the air pose and only moves what it keys. A kick in the air is a flying kick: unless the spin is opening the legs, the other leg tucks up under the body as the kicking leg goes out (hip 60°, knee 105°, as far as the kicking leg is raised); spinning keeps the legs split instead (a split kick). Kicks lean back, punches lean in. Nothing pushes off the floor up there, so at its first live frame a move throws the whole body forward by its lunge (a punch by the 7 studs/s step, a kick by at least 16 studs/s: `Config.AirKickPush`), never past 36 studs/s across the ground (`Config.AirMaxSpeed`). A move started before the jump should have landed extends the "coming down from a jump" window to the move's end (and the speed check), so a jump kick still counts as one; a body that comes down tipped over is down at once, mid-kick or not.
   - Coming down near the floor the balance takes over again: land upright and the legs get 0.4 s of extra push (up to 6× gravity) to soak up the drop and can't stumble; land tipped and the body only gets as much support as it is upright, so landing on your head or back topples you. The server checks you stood upright on the floor, charges the stamina and doesn't count a fall until 0.6 s after the jump should have landed; after that a bad landing is a knockdown ("Fell over").
 
 ## Classes (preset attack styles)
 
-On first join every player picks a **class** on a full-screen picker that shows each class's R T C X hotbar as pose icons. The chosen class is unlocked for free, equipped, and its moves fill the hotbar immediately. Other classes are bought later in Menu → Classes (Brawler and Boxer free, Kicker 750 Cash / level 3, Grappler 1000 Cash / level 5).
+On first join every player picks a **class** on a full-screen picker that shows each class's basic strikes (double-click LMB / RMB, Z kick, stomp) as pose icons. The chosen class is unlocked for free and equipped. The R T C X keys don't come with a class (build 43): they hold the moves you win from Move spins. Other classes are bought later in Menu → Classes (Brawler and Boxer free, Kicker 750 Cash / level 3, Grappler 1000 Cash / level 5).
 
-Each class = basic combo + kick + stomp + 4 hotbar moves + stance + stance stats. All moves are plain Move data validated by the same rules as player moves (`tests/run_tests.luau` checks every preset, its bindings and its icon), so any of them can be copied into the editor and changed.
+Each class = basic combo + kick + stomp + stance + stance stats, plus its signature moves, which are in the spin pool (anyone can win them). All moves are plain Move data run by the same runner (`tests/run_tests.luau` checks every preset with the validator, its bindings and its icon).
 
 The presets are big and readable (build 25): every one has a deep wind-up before the hit and a follow-through after it. Straights cock the elbow back past the ribs and snap all the way out; hooks load the elbow out and back and carry on past the centre line; uppercuts dip by the hip and drive on up above the head; the overhand loops up over the shoulder and crashes down past the hip; the backfist, forearm smash and clothesline wind across and sweep through. Kicks chamber the knee high (front, push and high kicks to the chest, the stomp right up), snap out and pull the knee back in; the roundhouse turns the knee over and carries round, the low kick loads back and chops through, the knee swings back first and holds at the chest. The wind-up and follow-through frames aren't live, so they cost no power (the budget only counts the active window); they make the moves slower to come out and to recover and easier to read. No fist passes through its own head on any frame (checked with forward kinematics).
 
-| Class | Identity | Click / RMB | Z (kick · stomp) | R | T | C | X | Stance stats |
+| Class | Identity | Click / RMB | Z (kick · stomp) | Signature moves (in the spin pool) | | | | Stance stats |
 |---|---|---|---|---|---|---|---|---|
 | Brawler | Default all-rounder; wide, heavy swings | Jab / Straight | Front Kick · Stomp | **Haymaker** | **Overhand** | Shoulder Charge | Wild Hook | Walk 16, get-up 2.2 s |
 | Boxer | Fast hands, footwork | Jab / Cross | Toe Kick · Stomp | **Hook** | **Uppercut** | Lead Hook | **Slip** (back-step) | Walk 17.5, get-up 1.5 s, kicks ×0.6 |
 | Kicker | Long range, punishes approaches | Long Jab / Cross | Push Kick · Stomp | **Roundhouse** | High Kick | **Low Kick** | Backfist | Reach +1.5, kicks ×1.25 |
 | Grappler | Close range, throws and clinch | Palm Strike / Forearm Smash | Knee · Stomp | **Headbutt** | Clothesline | Short Hook | Uppercut | Walk 15, grabs ×1.6, grab range 6, reach −0.5; grab = **Collar Tie**, throw = **Hip Throw** |
 
-- Equipping a custom move on R/T/C/X (Menu → Moves → Key buttons) overrides that key's class move; unequipping restores it. Picking a class clears the overrides.
+- Bots get four random moves from the spin pool on their keys.
 - Later classes (Drunken, Wrestler, Street) ship as content updates — they are just new entries in `Styles.luau`.
 
 ### Pose icons
 
 Every move has an **icon**: a cartoony training dummy (yellow skin, red torso, big red gloves, blue legs) frozen mid-move, striking a **black see-through silhouette** where the move hits something, with a yellow impact burst on the striking limb. Icons are rendered live in ViewportFrames from `Icons.luau` pose data (no image uploads), cached per icon.
 
-34 icons ship: Jab, Cross, Double Punch, Hook, Lead Hook, Uppercut, Overhand, Haymaker, Wind Up, Backfist, Palm Strike, Double Palm, Elbow Strike, Hammer Fist, Forearm Smash, Clothesline, Front Kick, Push Kick, Roundhouse, High Kick, Low Kick, Knee, Stomp (on a lying silhouette), Dropkick, Headbutt, Shoulder Charge, Collar Tie, Guard, Slip, Flex, Bow, Shrug, Come Here, Point. Custom moves pick any of them in the editor (**Choose icon**); the server keeps only known icon ids.
+38 icons ship (Side Kick, Slide, Leg Sweep and Spear added in build 43): Jab, Cross, Double Punch, Hook, Lead Hook, Uppercut, Overhand, Haymaker, Wind Up, Backfist, Palm Strike, Double Palm, Elbow Strike, Hammer Fist, Forearm Smash, Clothesline, Front Kick, Push Kick, Roundhouse, High Kick, Low Kick, Knee, Stomp (on a lying silhouette), Dropkick, Headbutt, Shoulder Charge, Collar Tie, Guard, Slip, Flex, Bow, Shrug, Come Here, Point. Move cards, the hotbar and the spin reel all show them.
 
-## Move editor
+## Moves and Move spins (build 43)
 
-Players build a move by posing a copy of their own fighter at up to 8 keyframes, marking when the strike is live, previewing it with a ghost trail and testing it on physics before saving; the server validates every move.
+The move editor is gone (build 43). Instead there are **50 preset moves** (`shared/MovePool`), won from **Move spins**, and you equip up to **four** on R / T / C / X.
+
+### The pool
+
+- **31 moves written for the pool**, plus the classes' 19 signature moves (so a Boxer's Uppercut can end up on a Kicker). Each has a rarity, a one-line description and a pose icon. Every pool move is Move data with optional extra fields the fight code reads:
+  - `low` (0..1): the body drops into a crouch for the move (slides, sweeps, tackles; `FighterController`, the bots and the preview all read it);
+  - `dashTime`: a long charge: the lunge keeps driving for that long (Slide Tackle 0.5 s, Spear 0.45 s, Running Lariat 0.5 s);
+  - `hop`: the move leaves the floor at its first live frame (up at that speed, then thrown forward by its lunge, in air mode until it lands, like a jump): Superman Punch, Flying Knee, Dropkick, Tornado Kick, Jumping Stomp, Leaping Uppercut, Hop Back;
+  - `spin` (degrees): the hips turn through the move (a full 360 for the Tornado Kick and the spinning backfist, heel kick, elbow and windmill; 180 for the Spinning Back Kick, 90 for the Side Kick; a part turn swings back over the recovery: `MovePool.SpinYaw`);
+  - `trip` ("Legs" or "Any"): a hit knocks the victim down (Leg Sweep and Calf Kick only on a leg; Slide Tackle and Spear anywhere);
+  - `power` (damage ×) and `shove` (knockback ×): slides and sweeps hit softly (×0.5–0.8) because they trip; the Double Palm and Dropkick shove hard.
+- **Movement moves replace the dodge** (removed in build 43): Slide Tackle (sprint, drop and slide feet first: trips anyone it reaches), Hop Back (a quick hop out of range), Dash (a fast shoulder-first burst), Spear, Bull Rush, Running Lariat.
+- **Rarities:** Common (18), Rare (23), Epic (7), Legendary (2: Dropkick, Tornado Kick). Rarity colours grey, blue, purple and gold show on cards, the hotbar dot and the reel.
+
+### Spins
+
+- **Earned in fights:** points for every enemy you down count up through one life (see Progression); every 60 is a spin, granted on the spot. **Bought:** developer products of 1, 5 and 12 spins (`Config.SpinProducts`; the IDs are 0 until the products are made, so the shop says "Coming soon"). Every profile gets **3 free spins** once (`Config.StartingSpins`).
+- **A spin only gives a move you don't own** (`MovePool.Pick`): first a rarity by weight (Common 55, Rare 30, Epic 12, Legendary 3, `Config.RarityWeights`), then a move of that rarity you lack. Owning all 50, a spin pays 100 Cash (`Config.SpinDupeCash`). The server picks (`MoveService.Spin`, rate-limited); the client only animates.
+- **The reel (`client/MovesPanel`):** a strip of move cards slides past a gold marker and slows over 4 s onto the move the server picked, which then plays in the preview. A won move goes on the first empty key.
+
+### Menu → Moves
+
+- **Equipped:** your four keys as move cards (an empty key says so).
+- **Collection:** all 50 moves, owned first, rarest first; locked ones are greyed out.
+- **Preview:** pick any move and it plays on a loop in a viewport, on the icon dummy against a see-through target: the keyframes through `MoveRunner`, with the body carried forward by its lunge, lifted by its hop, turned by its spin and dropped by `low`. Its rarity, description, duration, cooldown and tags (trips, charge, airborne, spin) show below. **Key** buttons put an owned move on R / T / C / X (pressing the lit key takes it off).
+- **Spin** (shows how many you have) and **Get more spins** (to the Shop).
 
 ### Move data format (schema v1)
 
 ```lua
-export type Keyframe = {
-    t: number,                      -- seconds from move start
-    pose: { [string]: Vector3 },    -- joint name -> target angles (degrees)
-    active: boolean?,               -- segment from this frame to the next can deal damage
-    strength: number?,              -- 0..1 joint stiffness multiplier
-    ease: ("Linear" | "Sine" | "Quad" | "Back")?, -- easing of the segment starting here (default Sine)
-}
-
 export type Move = {
-    id: string,
-    name: string,
-    author: number,                 -- UserId (0 = preset)
-    hand: "Left" | "Right" | "Kick",-- Kick = right leg
-    keyframes: { Keyframe },
-    cooldown: number,               -- seconds after the move ends before it can be reused
-    version: number,                -- schema version for migrations
-    lunge: number?,                 -- studs/s forward (negative = back-step) at the first active frame
-    striker: ("Head" | "Torso")?,   -- strike with head/torso instead of hand/foot (headbutt, shoulder charge)
-    code: string?,                  -- share code assigned by the server
-    icon: string?,                  -- pose icon id (Icons.luau); unknown ids are dropped
+    id: string, name: string, author: number, -- 0 = preset
+    hand: "Left" | "Right" | "Kick",
+    keyframes: { { t: number, pose: { [string]: Vector3 }, active: boolean?, strength: number?, ease: string? } },
+    cooldown: number, version: number,
+    lunge: number?, striker: ("Head" | "Torso")?, icon: string?,
+    -- spin pool (build 43)
+    low: number?, dashTime: number?, hop: number?, spin: number?,
+    trip: ("Legs" | "Any")?, power: number?, shove: number?,
+    rarity: string?, desc: string?,
 }
 ```
 
-Joints a keyframe omits carry the nearest defined value; joints a move never defines do what they normally do in a fight (the other arm hangs down, the legs step), so presets animate only the limb they use. The editor poses every joint (it fills the ones a move doesn't key with the stance) but saves only the joints a move moves off that stance somewhere, plus the striking limb (`MoveDraft`), so a class move copied into the editor and saved unchanged plays exactly like the class move (tested for every preset under every class's stance). DataStores hold poses as `{x, y, z}` arrays (`MoveCodec`).
-
-### Editor UI
-
-- **Start from a class move…** (under the name): every class's moves, keys first; **Edit copy** loads one as a new draft (saving adds it to your library as your own; the class move stays as it is). Menu → Classes → **Moves as templates** lists the same moves with **Copy** (straight into the library) and **Edit** (opens the editor on a copy).
-- **Pose view:** a clone of your fighter on a pedestal in a ViewportFrame. Click a limb to select its joint, drag to rotate (vertical = swing X, horizontal = raise Z, Shift = twist Y), or use the ±5° steppers. **Mirror →** copies one side to the other; **Copy prev** copies the previous keyframe; **Reset joint** returns to stance.
-- **Timeline:** numbered keyframe markers (drag to retime, ±0.02 s nudges), active segments highlighted, add/remove keys, per-keyframe live toggle, ease and stiffness.
-- **Preview:** play at full speed or 0.25× slow-mo; the ghost trail plots the striking limb's path coloured blue→red by speed, larger dots on live frames.
-- **Live stats:** duration, live time, windup, peak speed, reach and power vs. cap, plus the validator's verdict inline.
-- **Test:** sends the draft to the server for validation, binds it to key 5 and drops you in the Training gym with dummies (damage readout) and a sparring bot.
-- **Library (Menu → Moves):** list, edit, duplicate, delete, equip to hotbar keys E/R/T/C, shows its pose icon and each move's share code. Free players hold 10 moves.
-- Works on every platform: mouse on PC; touch-drag on mobile; on console the bumpers cycle joints, the sticks rotate them, the d-pad picks keyframes and Y previews.
-
-### Validation (server-side, on save, on load and before use)
-
-| Rule | Limit | Why |
-|---|---|---|
-| Keyframes per move | 2 to 8, first at 0 s, ≥ 0.02 s apart | Readable and cheap to network |
-| Total duration | 0.25 to 2.0 s | Stops instant or endless moves |
-| Windup before first active frame | ≥ 0.12 s | Every hit is readable and blockable |
-| Active window | ≤ 0.4 s total | Stops sweeping "always live" moves |
-| Joint angles | clamped to per-joint ranges (`JointLimits.luau`) | No impossible bends or clipping exploits |
-| Cooldown | 0.3 to 10 s | Stops spam |
-| Lunge | −30 to 40 studs/s | Bounded movement |
-| Power budget | peak speed × reach × active time ≤ **60** (presets top out at ~54: Push Kick) | Fast, long and wide can't all max together |
-| Name | 1–24 characters, filtered via TextService | Roblox policy |
-
-Speed and reach are estimated with forward kinematics of the striking limb on a standard R15 body (`MoveMath.luau`). Invalid moves are rejected with the reason shown inline. Any valid move is legal in every mode, so these limits are what keep ranked fair.
-
-### Sharing
-
-- Every saved move gets a 6-character share code (`KD_MoveCodes_v1` DataStore); entering a code copies it into your library.
-- The kill feed has a **Copy** button for the move that knocked someone down (presets copy as editable templates).
-- **Community board** (Menu → Community): top 10 moves by copies (`KD_MoveUses_v1` OrderedDataStore).
+Joints a keyframe omits carry the nearest defined value; joints a move never defines do what they normally do in a fight. The class presets still run through `MoveValidator` in the tests (power budget 60 and the rest); the pool's moves are checked by their own tests (50 distinct ids, valid icons and rarities, every one goes live except Hop Back and Slip, sensible durations, spins end facing the right way). Profiles keep the move ids you own (`ownedMoves`) and the four on your keys (`slots`); old custom moves from the editor are dropped on load.
 
 ## Game modes and maps
 
 | Mode | Players | Win condition | Status |
 |---|---|---|---|
-| Arena FFA | Up to 8 per server | Most knockdowns in a 5-minute round; 15 s intermission with map vote | **Live** |
+| Arena FFA | Up to 8 per server | None: continuous fighting, points per life; a 20 s map vote every 5 minutes | **Live** |
 | Training | Solo | None; 3 dummies (fast consciousness reset, damage numbers), a sparring bot, a fall-test ledge | **Live** |
 | Duel | 1v1, best of 5 | First to 3 knockdowns | Update 1 |
 | Team Brawl | 3v3 or 4v4 | Last team standing per round | Update 2 |
@@ -280,43 +257,46 @@ When fewer than 2 people are in the arena, 2 bots join so nobody fights alone.
 - **Training Gym:** separate area, always available from the HUD. A row of crates along the east wall to throw people into, barrels, a table and chairs; countryside outside.
 - **Admin room:** crates behind the dummies (knock one into them), a table and chairs, barrels; countryside outside.
 - **Backdrops (build 42):** every map stands in its own scenery (`MapBuilder`: ground running off 950 studs each way, then things on it fading into the haze of an `Atmosphere`), so no map floats in the sky. The maps now sit 2000 studs apart so each backdrop has its square to itself.
-- Maps rotate by vote between rounds (ties broken randomly).
+- **Map vote (build 43):** play never stops for it. Every 5 minutes (`Config.MapCycle`) a gold-framed prompt opens at the top of the screen for 20 s (`Config.VoteTime`) with a button per map, its votes and a countdown; no round banner, scoreboard or results are shown, and no winners are declared. The most votes wins (ties at random); if nobody votes, or the current map wins, nothing changes. A new map moves everyone (a "Next map" toast), resets the props and brings the bots along.
 
 ## Progression and monetization
 
-Progress unlocks breadth (styles, cosmetics, editor slots), never raw power, so a free player with a great custom move can beat a paying one.
+Progress unlocks breadth (styles, moves, cosmetics), never raw power: spins only unlock moves (every move can also be won from fight points), and builds are trade-offs.
 
 ### Progression
 
-- **XP and levels:** level n → n+1 needs `100 + 40 × (n − 1)` XP. XP: 10 per knockdown, 6 per minute in a round, placement 60/40/25, participation 10.
-- **Cash:** start with 150. 5 per knockdown, placement 100/60/40, participation 15 (placing without a knockdown only earns participation).
-- **Spend Cash on:** Kicker (750, lvl 3), Grappler (1000, lvl 5), cosmetics (150–900), +2 move slots (400 each, up to +10).
+- **XP and levels:** level n → n+1 needs `100 + 40 × (n − 1)` XP. XP: 10 per knockdown of a player, 6 per minute in the arena. (Placement and participation rewards went with rounds in build 43.)
+- **Cash:** start with 150. 5 per knockdown of a player.
+- **Points (build 43, `shared/Points`, `RoundService`):** downing an enemy (a knockdown or a knockout) is +20, killing one +30, and a finishing hit to the head another +50. A stylized popup shows it at once: "KNOCKED OUT name" or "KILLED name" in gold or red over "+20 Knock out" / "+30 Kill" / "+50 Headshot", and "+1 Move spin" in blue when that crossed a spin line. Points belong to one life: they start from 0 at every respawn, every 60 in a life is a Move spin (so three knockouts in one life make one), and when you go out the screen shows "+N MOVE SPINS" and the life's points under YOU DIED / UNCONSCIOUS. Bots count (dummies and the gym don't); the same victim pays at most 4 times per map cycle (`Config.FarmLimit`).
+- **Builds (build 43, `shared/Builds`, Menu → Build):** five stats from −3 to +3: **Strength** (damage +7% and muscle +3% a point), **Speed** (walking +6%), **Weight** (knockback taken −8%, dealt +5%, walking −2.5%), **Reach** (steps in and lunges 12% further, +0.35 studs of server reach) and **Toughness** (health +8%, consciousness lost per hit −5%) (`Config.BuildEffects`). A roll shuffles points between them (so a common build sums to zero: more strength, less speed...) and rarer tiers add points on top (Common 60%, Rare +1 27%, Epic +2 10%, Legendary +3 3%). Named after its best stat (Bruiser, Speedster, Heavyweight, Lanky, Iron Jaw; Balanced). The first roll is free, then 150 Cash (`Config.BuildRollPrice`); a new build applies at once. The tab shows the name, tier and a centred bar per stat.
+- **Spend Cash on:** Kicker (750, lvl 3), Grappler (1000, lvl 5), cosmetics (150–900), build rolls (150).
 - **Side-grades:** 3 upgrade points total, 300 Cash each, refundable for half: *Quick Up* (−0.15 s get-up) vs *Iron Grip* (one more press to shake off your grabs). Capped so they never decide a fight.
 
 ### Monetization (Robux)
 
 | Item | Type | Notes |
 |---|---|---|
-| Extra move library slots | Game pass | 30 saved moves (free: 10) |
+| Move spins (1, 5, 12) | Developer products | Unlock moves only (all of them can be won from fight points); granted once per receipt, saved before Roblox is told |
 | Cosmetics: hand wraps, auras, hit effects | Cash now; developer products later | Purely visual |
 | Taunts (Bow free, Flex, Shrug) | Cash now; developer product later | Purely visual, press T |
 | VIP | Game pass | Chat badge, private server discount (the gold name tag went with the overhead tags in build 37) |
 | Private servers | Roblox private servers | For friend groups and creators |
 
-Game pass IDs live in `Config.GamePasses`; the shop shows "Coming soon" until they are set. **No pay-to-win:** nothing sold changes damage, balance or stamina.
+Game pass IDs live in `Config.GamePasses` and the spin product IDs in `Config.SpinProducts`; the shop shows "Coming soon" until they are set. **No pay-to-win:** nothing sold changes damage, balance or stamina.
 
 ## Technical architecture and anti-exploit
 
-Each client simulates its own fighter for responsive controls; the server is the authority on every hit, score and saved move.
+Each client simulates its own fighter for responsive controls; the server is the authority on every hit, point, spin and build.
 
 ```
 Shared (ReplicatedStorage.Shared): Types, Config, JointLimits, MoveRunner, MoveMath,
-        MoveValidator, MoveCodec, Styles, Cosmetics, Icons, Body, FighterPoser, Rig, PoseFK, Remotes
+        MoveValidator, MoveCodec, Styles, MovePool, Builds, Points, Cosmetics, Icons, Body,
+        FighterPoser, Rig, PoseFK, Remotes
 Client: FighterController (procedural driver, balance, hit reporter)
         InputController · CameraController
-        HUD · Menu · Editor
+        HUD · Menu · MovesPanel (spin reel, preview) · ClassPicker
 Server: CombatService (move starts, hit validator, consciousness, knockdowns and falls, grabs, physics guard)
-        MoveService (move validator, library, share codes, board) · ProfileService (DataStore)
+        MoveService (spins, equipping) · ProfileService (DataStore)
         CharacterService · RoundService · BotService · ShopService · MapBuilder
 ```
 
@@ -329,24 +309,24 @@ Server: CombatService (move starts, hit validator, consciousness, knockdowns and
 
 ### Anti-exploit checks
 
-- **Move starts:** move resolved server-side from the player's own validated library/style; cooldown, stamina, busy and state checks; latency compensation capped at 0.2 s.
+- **Move starts:** move resolved server-side from the player's own class and the pool moves they own and equipped; cooldown, stamina, busy and state checks; latency compensation capped at 0.2 s.
 - **Hits:** attacker and victim within reach (7.5 + move reach + style reach + lunge), the move is the one the server saw start and is inside its active window (−0.15 / +0.45 s slack), one hit per victim per swing, contact speed clamped to what the move can produce (`1.6 × peak + 30`, + the victim's own speed, since speed is measured relative to the struck part), victim not invulnerable, 8 claims/s rate limit.
-- **Moves:** every saved or loaded move runs through the validator; the server never trusts a move sent at fight time, only the stored validated copy.
-- **Physics:** checks for impossible character speed (>45 studs/s) and teleports (>60 studs between checks) outside knockback/dodge/lunge/jump grace windows (a knockback's window is 1 s plus 1 s per 80 studs/s of the hit, so big hits can slide you to a stop); repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
+- **Moves, spins, builds:** clients only ever send a key; the server picks spin results and build rolls, checks ownership before equipping, and grants a purchase once per receipt id.
+- **Physics:** checks for impossible character speed (>45 studs/s) and teleports (>60 studs between checks) outside knockback/lunge/charge/hop/jump grace windows (a knockback's window is 1 s plus 1 s per 80 studs/s of the hit, so big hits can slide you to a stop); repeat offenders (4 strikes in 10 s) lose network ownership for 3 s.
 - **Remotes:** typed payload checks, rejected on bad shape, token-bucket rate limits on every remote.
 - **Admin tuning:** while the experience is private, everyone may tune (`Config.TuningForEveryone`; turn it off before going public). Otherwise only admins (group rank `Config.AdminGroupRank` and up, the owner of a user-owned game, `Config.AdminUserIds`, or anyone in Studio) may change physics values; the server checks it on every change and clamps each value to its slider's range. While any value is tuned away from its default, the physics check only logs (speeds and gravity may legitimately be off).
 
 ### Admin menu (F2): test room and physics tuning
 
-Admins get an **Admin [F2]** button (top bar and bottom right). The menu's top row takes you to the **admin room** and back, and resets its dummies. The admin room is an empty 90-stud room away from the maps, with a 5-stud floor grid for judging throws and four training dummies (`MapBuilder.Admin`; dummies walk back to their pads and reappear if thrown more than 30 studs). While you are in it, a **hit log** on the left lists your last 8 hits: the part, the punch speed, the damage and the knockback. Like the gym, the room is out of rounds, rewards and arena bots, and you respawn there.
+Admins get an **Admin [F2]** button (top bar and bottom right). The menu's top row takes you to the **admin room** and back, and resets its dummies. The admin room is an empty 90-stud room away from the maps, with a 5-stud floor grid for judging throws and four training dummies (`MapBuilder.Admin`; dummies walk back to their pads and reappear if thrown more than 30 studs). While you are in it, a **hit log** on the left lists your last 8 hits: the part, the punch speed, the damage and the knockback. Like the gym, the room is out of the arena's points, rewards and bots, and you respawn there.
 
-Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 138 values, sorted into seven tabs (build 36) across the top of the list: **Combat** (hits, punches, impacts, slams and props), **Body** (muscles, ragdoll, injuries), **Balance** (balance, stepping), **Moving** (movement, jump), **Hands**, **Grabs** and **World** (gravity, clothing). Each tab shows how many of its values are changed. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (full-power hit speed and damage, how steeply power grows with speed, the damage cap, held-hand damage, the slowest hits that count, the knockdown and knockout hits and window, hidden health, respawn time, hit reactions, knockback, its cap and how far it follows the swing), body impacts (slowest contact that hurts, on a standing or a downed body, cooldown, and how hard heads, bodies, shoulders, forearms, knees and shins hit), slams (the slowest slam that hurts, its damage, how fast it grows and its cap, the share a prop slam does) and props (the slowest hit that hurts one, damage per speed, how much harder a body hits, each kind's health, how long until a broken one comes back), injuries (damage that fully hurts an arm, a leg, the head, the body; a hurt arm's strength and damage, a hurt leg's strength, walking speed and drive), punches (hip turn, chest twist, lean, kick lean, wind-up coil, step), jump flips (jump speed, starting spin speed, how fast it speeds up and its top speed, knee bend, how far the legs swing apart with the spin, leg looseness in the air, the jump kick's forward throw, spin torque and responsiveness, landing grace and cushion), grabs (how long a grab press reaches, how much drive a held body keeps against one or both hands, a held arm's muscle strength and hit damage, the joint's strength, how fast it closes a gap and how long it waits after the handover, how much a held limp body weighs, the one-hand assist, two-hand pull and lift, how hard the assist moves the held body, how far ahead it aims at a fist over the network, how far and how long a hand must be torn from its hold to slip off, the hit that knocks a holding hand off, stamina per held hand, how much one hand lifts a limp body, how high a held body must be lifted to go limp, how long after the last hand lets go it stays down), ragdoll looseness and friction, balance (including the fastest rise while getting up), stepping, the crouch (hip height, lean, walking speed), movement, mouse-hand sensitivity, how far the mouse travels before a held fist leaves where it started, the highest a held fist may go, how far the elbow follows the swing, gravity, and how clothing is shown (flat, both or wrapped; flip the wrapped offsets). A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
+Below that, the menu has sliders (`client/AdminPanel`, `server/AdminService`, `shared/Tuning`) for 137 values (the dodge speed went with the dodge in build 43), sorted into seven tabs (build 36) across the top of the list: **Combat** (hits, punches, impacts, slams and props), **Body** (muscles, ragdoll, injuries), **Balance** (balance, stepping), **Moving** (movement, jump), **Hands**, **Grabs** and **World** (gravity, clothing). Each tab shows how many of its values are changed. Admins are, for now while the experience is private, everyone (`Config.TuningForEveryone`). The sliders cover muscle strength and speed (all, and per region: arms, legs, waist and neck), hits (full-power hit speed and damage, how steeply power grows with speed, the damage cap, held-hand damage, the slowest hits that count, the knockdown and knockout hits and window, hidden health, respawn time, hit reactions, knockback, its cap and how far it follows the swing), body impacts (slowest contact that hurts, on a standing or a downed body, cooldown, and how hard heads, bodies, shoulders, forearms, knees and shins hit), slams (the slowest slam that hurts, its damage, how fast it grows and its cap, the share a prop slam does) and props (the slowest hit that hurts one, damage per speed, how much harder a body hits, each kind's health, how long until a broken one comes back), injuries (damage that fully hurts an arm, a leg, the head, the body; a hurt arm's strength and damage, a hurt leg's strength, walking speed and drive), punches (hip turn, chest twist, lean, kick lean, wind-up coil, step), jump flips (jump speed, starting spin speed, how fast it speeds up and its top speed, knee bend, how far the legs swing apart with the spin, leg looseness in the air, the jump kick's forward throw, spin torque and responsiveness, landing grace and cushion), grabs (how long a grab press reaches, how much drive a held body keeps against one or both hands, a held arm's muscle strength and hit damage, the joint's strength, how fast it closes a gap and how long it waits after the handover, how much a held limp body weighs, the one-hand assist, two-hand pull and lift, how hard the assist moves the held body, how far ahead it aims at a fist over the network, how far and how long a hand must be torn from its hold to slip off, the hit that knocks a holding hand off, stamina per held hand, how much one hand lifts a limp body, how high a held body must be lifted to go limp, how long after the last hand lets go it stays down), ragdoll looseness and friction, balance (including the fastest rise while getting up), stepping, the crouch (hip height, lean, walking speed), movement, mouse-hand sensitivity, how far the mouse travels before a held fist leaves where it started, the highest a held fist may go, how far the elbow follows the swing, gravity, and how clothing is shown (flat, both or wrapped; flip the wrapped offsets). A change applies to everyone in the server at once (the server publishes it as an attribute of `ReplicatedStorage.KD_Tuning`, every machine reads `Config` live). The fighter keeps playing on the keys while the panel has the mouse. Nothing is saved: the box at the bottom lists every changed value as lines of Luau to paste back into `Config.luau`, and a new server starts from the defaults.
 
 ### Project layout
 
 - Rojo project with strict Luau, Wally manifest, Selene and StyLua configs (`default.project.json`, `selene.toml`, `stylua.toml`, `wally.toml`).
-- `tests/run_tests.luau` runs the pure shared modules under plain Luau: validates every preset move and checks the validator rejects bad moves.
-- Profiles use session locking (`UpdateAsync` lock with JobId, 10-minute stale timeout), autosave every 60 s and `BindToClose`, with schema migration on load, so moves and Cash are never lost or duplicated. In Studio with **Enable Studio Access to API Services** off, every DataStore call fails with a 403: the server stops at the first one and plays on a fresh profile that isn't saved (one warning in the Output says how to turn access on), instead of retrying for two minutes and kicking you.
+- `tests/run_tests.luau` runs the pure shared modules under plain Luau: validates every preset move, checks the validator rejects bad moves, and checks the spin pool, spin odds, builds and points.
+- Profiles use session locking (`UpdateAsync` lock with JobId, 10-minute stale timeout), autosave every 60 s and `BindToClose`, with schema migration on load, so moves, spins and Cash are never lost or duplicated. In Studio with **Enable Studio Access to API Services** off, every DataStore call fails with a 403: the server stops at the first one and plays on a fresh profile that isn't saved (one warning in the Output says how to turn access on), instead of retrying for two minutes and kicking you.
 - Maps are generated from code at server start, so the place file stays small and reviewable.
 
 ## Production roadmap
@@ -357,7 +337,7 @@ Build the feel first: each phase ends with a playtest gate.
 2. **One move, one hit.** Moves from data; contact detection; damage; knockdown and get-up. *Gate: landing a punch feels satisfying.* — built
 3. **Styles and netcode.** Brawler and Boxer; server hit validation; 8-player test. *Gate: fights feel fair at ~150 ms ping.* — built, needs the 8-player test
 4. **Move editor v1.** Pose, timeline, preview, save to DataStore, validation, equip to slots. *Gate: a new tester builds a working move in under 5 minutes.* — built
-5. **Soft launch.** Arena FFA, training, Kicker and Grappler, progression, cosmetics shop, share codes. *Gate: retention and session length worth scaling.* — built; needs game pass IDs, icon/thumbnails, audio
+5. **Soft launch.** Arena FFA, training, Kicker and Grappler, progression, cosmetics shop, Move spins and builds. *Gate: retention and session length worth scaling.* — built; needs game pass and developer product IDs, icon/thumbnails, audio
 6. **Live updates.** Duels, team modes, new maps and styles, a fuller community board.
 
 ## Launch KPIs
@@ -367,13 +347,13 @@ Build the feel first: each phase ends with a playtest gate.
 | Time to first landed hit | < 10 s for 80% of new players |
 | D1 / D7 retention | ≥ 25% / ≥ 8% |
 | Average session | ≥ 12 min |
-| Players who open the editor | ≥ 30%; who save a move ≥ 12% |
-| Moves copied via codes / kill feed per DAU | ≥ 0.3 |
+| Players who spin at least once | ≥ 60% of new players |
+| Spins earned in fights per DAU | ≥ 1 |
 
 ## Risks and open questions
 
 - **Physics feel varies with ping and frame rate.** Mitigation: tune joint smoothing in `Rig.luau`, the hit window slack and the speed cap after the 8-player test.
-- **Power budget tuning.** The cap (60) is set just above the strongest preset; watch the Community board for degenerate moves and tighten per-joint ranges first.
+- **Move and build balance.** Trips, charges and leaping moves are untested in real fights; watch the Legendary moves and the extreme builds first (`Config.BuildEffects`, each move's power and cooldown).
 - **Avatar variety.** Solved by design: every fighter uses the same block body, so reach is equal; the head, hats, colours and classic clothes come from the avatar.
 - **Audio** (hit thuds, crowd, music) and **VFX polish** are not in the slice yet.
 - **Console** is supported in code but must be enabled in the experience settings after the content questionnaire.
@@ -387,7 +367,7 @@ Build the feel first: each phase ends with a playtest gate.
 | Physical balance: lift force under the pelvis and chest, upright torque, capture-point stepping legs with leg IK, real falls that become knockdowns; consciousness (head hits) weakening the body | Implemented (build 13), not yet playtested in Roblox |
 | Half Punch-style limp knockdowns (slack muscles, joint limits, collisions, fling), collapse key (K) and hold-a-direction get-up (push-up / sit-up and rise, interruptible) | Implemented, not yet playtested in Roblox |
 | Half Punch-style presentation: castle courtyard arena, gold-framed top buttons, controls panel (H), body-silhouette injury icon, red hit chips that stay on the floor, white knockdown flash | Implemented, not yet playtested in Roblox |
-| Class picker, R T C X hotbar with 34 pose icons, 4 classes × 9–10 moves, grabs/throws, kicks, stomps, dodge, stamina, fall damage | Implemented |
+| Class picker, R T C X hotbar with pose icons, 4 classes × 9–10 moves, grabs/throws, kicks, stomps, stamina, fall damage | Implemented |
 | Server hit/move validation, rate limits, physics guard | Implemented |
 | Admin physics tuning menu (F2): live sliders for muscles, hits, ragdoll, balance, stepping, movement, hands, gravity, with a copyable list of changes; open to everyone while private | Implemented (builds 17–18); its values were baked in as the defaults in build 19 |
 | Admin test room (empty room, four dummies, hit log with punch speed, damage and knockback); damage and knockback from punch speed relative to the struck part | Implemented (build 20) |
@@ -412,10 +392,9 @@ Build the feel first: each phase ends with a playtest gate.
 | Held limp bodies weigh 15% (easy to lift and swing); the carry assist pushes back on the holder's chest sideways (the holder no longer slides off in the pulled direction) and its lift is capped by the held body's weight; a held standing body's balance no longer fights being turned; holders can jump and flip with whoever they hold; hold Ctrl to crouch; 4 new sliders | Implemented (build 40), not yet playtested in Roblox |
 | Clothing wrapped onto the skinned body (Textures on the mesh surface): it stretches round bent joints instead of showing skin-coloured bands at the waist and hips; the hips' underside is clothed; 2 new sliders (flat / both / wrapped, and flip) | Implemented (build 41), not yet playtested in Roblox |
 | Slams: a launched body hitting a wall or solid item is hurt by its speed into it (credited to the holder or last attacker); breakable crates, barrels, chairs and tables on every map (splinter, come back after 30 s and every round); every map has a backdrop fading into haze (countryside, castle towers and keep, a city block); maps 2000 studs apart; the build 41 tuned balance values are the defaults; 13 new sliders | Implemented (build 42), not yet playtested in Roblox |
-| Move editor (pose, timeline, preview, trail, test, save, share codes) | Implemented |
-| Arena FFA rounds, map vote, 3 maps, training gym, bots | Implemented |
+| Continuous play (no round banner, scores or winners) with a 20 s map vote every 5 minutes; the move editor, share codes, community board and dodge removed; 50 preset moves won from Move spins (rarities, reel, animated preview, equip 4 on R T C X) including slide tackles and sweeps that trip, charges, leaping and spinning strikes; points per life with popups (+20 knock out, +30 kill, +50 headshot; every 60 is a spin); spin developer products; build rolls with trade-off stats; no particles on punches and impacts, only on wall and floor slams (and falls, and splinters) | Implemented (build 43), not yet playtested in Roblox |
+| Arena FFA, map vote, 3 maps, training gym, bots | Implemented |
 | Profiles (session lock, autosave, migration), Cash/XP/levels, shop, side-grades | Implemented |
-| Kill feed copy, community board | Implemented |
-| Game passes | Code ready; IDs pending in `Config.GamePasses` |
+| Game passes, spin developer products | Code ready; IDs pending in `Config.GamePasses` and `Config.SpinProducts` |
 | Duel, Team Brawl, King of the Ring | Roadmap |
 | Audio, thumbnails, icon | To do |

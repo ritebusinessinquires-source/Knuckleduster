@@ -9,7 +9,6 @@ local TextChatService = game:GetService("TextChatService")
 local AdminPanel = require(script.Parent.AdminPanel)
 local CameraController = require(script.Parent.CameraController)
 local ClassPicker = require(script.Parent.ClassPicker)
-local Editor = require(script.Parent.Editor)
 local FighterController = require(script.Parent.FighterController)
 local HUD = require(script.Parent.HUD)
 local InputController = require(script.Parent.InputController)
@@ -30,43 +29,30 @@ CameraController.Start()
 FighterController.Start()
 HUD.Start()
 Menu.Start()
-Editor.Start()
 InputController.Start()
 ClassPicker.Start()
 Vignette.Start()
 
 local function toggleMenu()
-	if Editor.IsOpen() then
-		return
-	end
 	Menu.Toggle()
 end
 
-local function openEditor(move: any)
+local function toggleMoves()
 	if Menu.IsOpen() then
 		Menu.Close()
-	end
-	Editor.Open(move)
-end
-
-local function toggleEditor()
-	if Editor.IsOpen() then
-		Editor.Close()
 	else
-		openEditor(nil)
+		Menu.Open("Moves")
 	end
 end
 
 InputController.OnMenu = toggleMenu
 InputController.OnHelp = HUD.ToggleHelp
 HUD.OnMenu = toggleMenu
-HUD.OnEditor = toggleEditor
+HUD.OnMoves = toggleMoves
 HUD.OnAdmin = function()
 	AdminPanel.Toggle()
 end
-Menu.OnEditMove = openEditor
 Menu.Toast = HUD.Toast
-Editor.Toast = HUD.Toast
 ClassPicker.Toast = HUD.Toast
 
 -- VIP chat badge (purely cosmetic)

@@ -9,6 +9,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Body = require(Shared.Body)
+local Builds = require(Shared.Builds)
 local Cosmetics = require(Shared.Cosmetics)
 local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
@@ -154,6 +155,8 @@ spawnInner = function(player: Player)
 	local f = CombatService.Register(model, { player = player, styleId = style.id })
 	if f then
 		f.inTraining = player:GetAttribute("InTraining") == true
+		CombatService.SetBuild(f, Builds.Sanitize(data.build))
+		f.health = f.maxHealth
 		CombatService.Teleported(f)
 	end
 	CharacterService.ApplyCosmetics(model, player)
@@ -231,6 +234,9 @@ function CharacterService.Start()
 		local f = model and CombatService.Get(model)
 		if f and f.styleId ~= data.style then
 			CombatService.SetStyle(f, data.style)
+		end
+		if f then
+			CombatService.SetBuild(f, Builds.Sanitize(data.build)) -- (a new roll applies at once)
 		end
 		if model then
 			CharacterService.ApplyCosmetics(model, player)

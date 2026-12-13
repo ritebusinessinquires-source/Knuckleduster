@@ -4,10 +4,10 @@
 -- Walls (anything solid in the world that isn't a fighter or a prop: walls, railings, the bar
 -- counter, a water tank): the server watches every fighter's body. When it was flying at
 -- Config.SlamMinSpeed or more and, within a quarter of a second, lost most of that speed against
--- a surface that faces sideways or down (floors don't count: falls have their own damage), it
--- takes damage for how fast it went into that surface (shared/Impact.SlamDamage). Only a body
--- that was launched counts (down, held, or hit in the last second), so walking, running or
--- dodging into a wall never hurts. The damage is credited to whoever holds the body (they swung it
+-- a surface that faces sideways or down, it takes damage for how fast it went into that surface
+-- (shared/Impact.SlamDamage). Floors don't hurt (falls have their own damage) but a launched
+-- body slammed down onto one throws up the same dust and debris. Only a body that was launched
+-- counts (down, held, or hit in the last second), so walking or running into a wall never hurts. The damage is credited to whoever holds the body (they swung it
 -- into the wall) or whoever last hit it.
 --
 -- Props (server/PropService): any part of a fighter's body running into a prop fast enough
@@ -15,7 +15,7 @@
 -- fist (shared/Impact.PropDamage). A launched body running into a prop takes a share of a wall
 -- slam (Config.PropSlamScale): the prop gives way.
 --
--- Everything is measured on the server from the bodies' replicated motion, so nobody can dodge
+-- Everything is measured on the server from the bodies' replicated motion, so nobody can avoid
 -- a slam by not reporting it.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -26,6 +26,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Body = require(Shared.Body)
 local Config = require(Shared.Config)
 local Impact = require(Shared.Impact)
+local Remotes = require(Shared.Remotes)
 
 local CombatService = require(script.Parent.CombatService)
 local PropService = require(script.Parent.PropService)
@@ -39,7 +40,7 @@ local PROP_COOLDOWN = 0.35 -- s between one fighter's hits on the same prop
 local RAY_PARTS = { "UpperTorso", "Head", "LowerTorso" }
 local BODY_KINDS = { Head = true, Torso = true }
 
-type Track = { v: { Vector3 }, t: { number }, cool: number, props: { [Model]: number } }
+type Track = { v: { Vector3 }, t: { number }, cool: number, floorCool: number, props: { [Model]: number } }
 local tracks: { [Model]: Track } = {}
 
 -- the world only (no bodies), and not the props (they have their own check)
@@ -93,6 +94,27 @@ local function peak(tr: Track): Vector3?
 	return tr.v[at]
 end
 
+local EffectRemote: RemoteEvent
+
+-- A launched body slammed down onto the floor: dust and debris (no damage of its own).
+local function floorSlam(f: CombatService.Fighter, tr: Track, t: number, fast: Vector3, v: Vector3)
+	local down = -fast.Y
+	if down < Config.SlamMinSpeed * 0.6 or t < tr.floorCool or v.Y - fast.Y < down * 0.6 then
+		return
+	end
+	for _, name in RAY_PARTS do
+		local p = f.model:FindFirstChild(name)
+		if p and p:IsA("BasePart") then
+			local r = Workspace:Raycast(p.Position, Vector3.new(0, -REACH, 0), rayParams)
+			if r and r.Normal.Y >= 0.6 then
+				tr.floorCool = t + 0.6
+				EffectRemote:FireAllClients("Slam", r.Position, down * 0.5, nil)
+				return
+			end
+		end
+	end
+end
+
 local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 	local v = f.root.AssemblyLinearVelocity
 	table.insert(tr.v, v)
@@ -122,6 +144,7 @@ local function wallSlam(f: CombatService.Fighter, tr: Track, t: number)
 		end
 	end
 	if not hit then
+		floorSlam(f, tr, t, fast, v)
 		return
 	end
 	local into = -hit.Normal
@@ -201,7 +224,7 @@ local function step()
 		end
 		local tr = tracks[model]
 		if not tr then
-			tr = { v = {}, t = {}, cool = 0, props = {} }
+			tr = { v = {}, t = {}, cool = 0, floorCool = 0, props = {} }
 			tracks[model] = tr
 		end
 		propHits(f, tr, t)
@@ -210,6 +233,7 @@ local function step()
 end
 
 function SlamService.Start()
+	EffectRemote = Remotes.Event("Effect")
 	RunService.Heartbeat:Connect(step)
 end
 

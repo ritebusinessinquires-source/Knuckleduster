@@ -7,9 +7,10 @@
 -- hand reaches out for a moment and grabs what it touches (E: the right; both = a two-handed grip
 -- that can lift); press again to let go; held yourself, they shake you free. R/T/C/X hotbar, Z kick (stomp on a downed foe),
 -- Space jump (WASD flips you in the air; Z, a click or the hotbar attacks up there: jump kicks),
--- V dodge, Shift run, hold Ctrl crouch, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
+-- Shift run, hold Ctrl crouch, middle mouse or L lock-on, B taunt, M menu, H controls panel, K collapse,
 -- G respawn when knocked out or dead. Knocked down: hold any direction to push up and rise (let
--- go and you drop again). Controller: A jump, L1 + A dodge, R1 grab / let go with both hands.
+-- go and you drop again). Controller: A jump, R1 grab / let go with both hands. There is no
+-- dodge: movement moves (slides, hops, dashes) are won from Move spins.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -24,8 +25,7 @@ local InputController = {}
 local player = Players.LocalPlayer
 local T = UI.Theme
 
--- Hooks set by the HUD (menu toggle, controls panel). The move editor only opens from the menu
--- / HUD button.
+-- Hooks set by the HUD (menu toggle, controls panel).
 InputController.OnMenu = function() end
 InputController.OnHelp = function() end
 
@@ -101,12 +101,6 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 	[Enum.KeyCode.Space] = function()
 		FighterController.Jump()
 	end,
-	[Enum.KeyCode.V] = function()
-		FighterController.Dodge()
-	end,
-	[Enum.KeyCode.Five] = function()
-		use("Test")
-	end,
 	[Enum.KeyCode.B] = function()
 		use("Taunt")
 	end,
@@ -138,18 +132,10 @@ local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
 		use("Kick")
 	end,
 	[Enum.KeyCode.ButtonA] = function()
-		-- A jumps; with L1 held it dodges instead
-		if UserInputService:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonL1) then
-			FighterController.Dodge()
-		else
-			FighterController.Jump()
-		end
+		FighterController.Jump()
 	end,
 	[Enum.KeyCode.DPadUp] = function()
 		use("Taunt")
-	end,
-	[Enum.KeyCode.DPadDown] = function()
-		use("Test")
 	end,
 	[Enum.KeyCode.ButtonSelect] = function()
 		InputController.OnMenu()
@@ -191,8 +177,7 @@ local function buildTouchControls()
 	end)
 	-- Grab: both hands reach and grab; tap again to let go (held: shake free; out: respawn)
 	round("Grab", UDim2.fromOffset(160, 86), 58).Activated:Connect(FighterController.GrabBoth)
-	round("Dodge", UDim2.fromOffset(80, 136), 58).Activated:Connect(FighterController.Dodge)
-	round("Jump", UDim2.fromOffset(80, 56), 58).Activated:Connect(FighterController.Jump)
+	round("Jump", UDim2.fromOffset(80, 96), 58).Activated:Connect(FighterController.Jump)
 	-- hotbar moves are tapped on the HUD hotbar
 	State.UIChanged:Connect(function(open)
 		gui.Enabled = not open
@@ -201,9 +186,6 @@ end
 
 function InputController.Start()
 	UserInputService.InputBegan:Connect(function(input, processed)
-		if State.InEditor then
-			return
-		end
 		local t = input.UserInputType
 		if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2) and not processed and not State.UIOpen and not State.MouseFree then
 			-- hold = raise that fist and move it with the mouse; double-click = jab
