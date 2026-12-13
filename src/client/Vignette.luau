@@ -116,7 +116,7 @@ local function target(): number
 	if type(c) == "number" and c < Config.DazedBelow then
 		dazed = (Config.DazedBelow - c) / Config.DazedBelow * 0.55
 	end
-	if char:GetAttribute("Downed") == true then
+	if char:GetAttribute("Downed") == true and char:GetAttribute("Hanging") ~= true then
 		return math.max(0.35, dazed)
 	end
 	return dazed

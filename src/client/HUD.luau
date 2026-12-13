@@ -1045,7 +1045,10 @@ function HUD.Start()
 		-- silhouette: each part green -> amber -> red as it gets hurt; grey while down; white
 		-- where you were just hit
 		-- (our own fall shows the moment we report it; the server's knockdown follows)
-		local downedNow = char:GetAttribute("Downed") == true or FighterController.Falling()
+		-- (hanging limp in someone's hands isn't down: that comes when they slam you. Let go of,
+		-- you still get up the same way: `lying`)
+		local lying = char:GetAttribute("Downed") == true or FighterController.Falling()
+		local downedNow = lying and char:GetAttribute("Hanging") ~= true
 		local injury = Injury.Read(char)
 		local now = os.clock()
 		for region, f in silParts do
@@ -1059,7 +1062,7 @@ function HUD.Start()
 		end
 		wasDowned = downedNow
 		local riseT = char:GetAttribute("GetUpT")
-		local rising = downedNow and type(riseT) == "number" and riseT > 0
+		local rising = lying and type(riseT) == "number" and riseT > 0
 		riseBack.Visible = rising
 		if rising then
 			local p = math.clamp((Workspace:GetServerTimeNow() - (riseT :: number)) / Config.GetUpDuration, 0, 1)
@@ -1081,7 +1084,9 @@ function HUD.Start()
 				else "press G"
 			prompt.Text = if char:GetAttribute("Respawning") == true then "Respawning…" else `Respawning in {math.ceil(left)}  ·  {key} to respawn now`
 			riseBack.Visible = false
-		elseif downedNow then
+		elseif lying and not downedNow and char:GetAttribute("Grabbed") == true then
+			prompt.Text = "HELD — attack to break free"
+		elseif lying then
 			prompt.Text = if rising then "Getting up…" elseif char:GetAttribute("CanGetUp") then "DOWN — hold a direction" else "DOWN"
 		else
 			prompt.Text = ""

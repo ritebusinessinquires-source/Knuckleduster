@@ -181,5 +181,48 @@ step("jumping carries the held body's fall with it", function()
 	M.CombatService.ReleaseGrab(holder, false)
 	assert(held.grabbedBy == nil, "didn't let go")
 end)
+step("a lifted body hangs, and a slam knocks it down for real", function()
+	local pair = {}
+	for model, f in M.CombatService.All() do
+		if f.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not f.downed and not f.grab then
+			table.insert(pair, f)
+			if #pair == 2 then
+				break
+			end
+		end
+	end
+	assert(#pair == 2, "not two dummies to try it on")
+	local holder, held = pair[1], pair[2]
+	for _, f in pair do
+		for _, d in f.model:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+			end
+		end
+	end
+	local at = holder.root.CFrame
+	held.model:PivotTo(held.model:GetPivot() + (at.Position + at.LookVector * 2.2 - held.root.Position))
+	holder.grabCooldownUntil = 0
+	holder.stamina = Config.MaxStamina
+	local ok, why = M.CombatService.TryGrab(holder, held, "Right")
+	assert(ok, `couldn't take hold: {why}`)
+	local downs = 0
+	M.CombatService.OnKnockdown(function(_, victim)
+		if victim == held then
+			downs += 1
+		end
+	end)
+	held.model:PivotTo(held.model:GetPivot() + Vector3.new(0, held.standHeight + Config.GripLiftOff + 2, 0))
+	task.wait(0.5)
+	assert(held.downed and held.hanging, "lifting it didn't leave it hanging limp")
+	assert(held.model:GetAttribute("Hanging") == true, "no Hanging attribute")
+	assert(downs == 0, "lifting it counted as a knockdown")
+	local before = held.consciousness
+	M.CombatService.WorldDamage(held, Config.KnockdownHit + 4, "Floor Slam", held.root.Position, "UpperTorso", "Slam")
+	print(`  consciousness {math.floor(before)} -> {math.floor(held.consciousness)}, knockdowns {downs}`)
+	assert(held.consciousness < before, "the slam didn't daze it (it was treated as down already)")
+	assert(downs == 1 and held.downed and not held.hanging, "the slam didn't knock it down")
+	M.CombatService.ReleaseGrab(holder, false)
+end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

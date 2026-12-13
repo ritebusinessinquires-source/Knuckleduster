@@ -81,6 +81,10 @@ export type Fighter = {
 	bigHitAt: number, -- when it last took a hit of Config.KnockoutHit or more (floored soon after = out cold)
 	lastStaminaUse: number,
 	downed: boolean,
+	-- lifted off its feet in someone's hands: limp (downed, as far as the body goes) but not
+	-- knocked down. Hits and slams land on it as on a standing fighter, so slamming it knocks it
+	-- down for real (see hang)
+	hanging: boolean,
 	downStart: number,
 	downUntil: number,
 	canGetUp: boolean, -- the get-up time has passed (players then hold a direction to stand)
@@ -304,6 +308,7 @@ function CombatService.Register(model: Model, opts: { player: Player?, styleId: 
 		bigHitAt = -math.huge,
 		lastStaminaUse = -math.huge,
 		downed = false,
+		hanging = false,
 		downStart = 0,
 		downUntil = 0,
 		canGetUp = false,
@@ -465,6 +470,8 @@ function CombatService.Reset(f: Fighter)
 	f.cooldowns = {}
 	f.current = nil
 	publishMove(f, nil)
+	f.hanging = false
+	setAttr(f, "Hanging", nil)
 	if f.downed then
 		f.downed = false
 		f.gettingUp = false
@@ -680,6 +687,8 @@ end
 local function standUp(f: Fighter)
 	local t = now()
 	f.downed = false
+	f.hanging = false
+	setAttr(f, "Hanging", nil)
 	f.canGetUp = false
 	f.wantsUp = false
 	f.gettingUp = false
@@ -766,18 +775,10 @@ local function respawn(f: Fighter)
 	end)
 end
 
--- `knockout`: out cold. Knocked out, the fighter doesn't get up again; it respawns.
-function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: MoveInfo?, knockout: boolean?)
-	if victim.downed then
-		if knockout and not victim.out then
-			goOut(victim, "KO")
-		end
-		return
-	end
-	local t = now()
+-- The body goes down limp (knocked down, or lifted off its feet: see hang).
+local function slacken(victim: Fighter, t: number)
 	victim.downed = true
 	victim.downStart = t
-	setAttr(victim, "KnockedOut", knockout == true)
 	local getUp = styleOf(victim).stats.getUpTime - 0.15 * upgrade(victim, "QuickUp")
 	victim.downUntil = t + math.max(0.8, getUp)
 	victim.canGetUp = false
@@ -798,6 +799,35 @@ function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: Move
 		CombatService.ReleaseGrab(victim, false) -- (a body that's down lets go; one that's held stays held)
 	end
 	goLimp(victim)
+end
+
+-- Held up off its feet (or pulled over), a body hangs limp in its holder's hands, but it hasn't
+-- been knocked down: no knockdown in the kill feed, nobody scores, and whatever then hits it (a
+-- slam into the floor or a wall, a throw, a punch) lands as on a standing fighter: it knocks it
+-- down for real (out cold, if it's big enough), with the full fling. Let go of, it lies limp and
+-- gets up as if it had been knocked down, still hanging (and as easy to hurt) until it's up.
+local function hang(f: Fighter, t: number)
+	f.fallTime = 0
+	f.hanging = true
+	setAttr(f, "Hanging", true)
+	slacken(f, t)
+	syncAttributes(f, true)
+end
+
+-- `knockout`: out cold. Knocked out, the fighter doesn't get up again; it respawns.
+function CombatService.Knockdown(victim: Fighter, attacker: Fighter?, info: MoveInfo?, knockout: boolean?)
+	if victim.downed and not victim.hanging then
+		if knockout and not victim.out then
+			goOut(victim, "KO")
+		end
+		return
+	end
+	local t = now()
+	-- (a body hanging in someone's hands is limp already: now it's knocked down for real)
+	victim.hanging = false
+	setAttr(victim, "Hanging", nil)
+	setAttr(victim, "KnockedOut", knockout == true)
+	slacken(victim, t)
 	if knockout then
 		goOut(victim, if victim.health <= 0 then "Dead" else "KO") -- (a killing blow: dead)
 	end
@@ -848,7 +878,7 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	if push then
 		push *= victim.fx.knockTaken -- (a heavy build is knocked back less)
 	end
-	if victim.downed then
+	if victim.downed and not victim.hanging then
 		if victim.health <= 0 and victim.out ~= "Dead" then
 			-- killed on the floor (down, knocked out or halfway up)
 			goOut(victim, "Dead")
@@ -1067,7 +1097,7 @@ function CombatService.ApplyImpact(attacker: Fighter, victim: Fighter, part: Bas
 	if t < victim.invulnUntil or t < (attacker.impactHits[victim.model] or 0) then
 		return nil
 	end
-	if speed < (if victim.downed then Config.ImpactDownedSpeed else Config.ImpactMinSpeed) then
+	if speed < (if victim.downed and not victim.hanging then Config.ImpactDownedSpeed else Config.ImpactMinSpeed) then
 		return nil
 	end
 	-- (bodies a grip ties together aren't hurt by being pulled into each other)
@@ -1659,6 +1689,11 @@ end
 
 local function fallOver(f: Fighter, t: number)
 	f.fallTime = 0
+	if f.grabbedBy and t - f.bigHitAt > Config.KnockoutFallWindow then
+		-- lifted or pulled over in someone's hands: it hangs limp, not knocked down (see hang)
+		hang(f, t)
+		return
+	end
 	local credit = fallCredit(f, t, Config.FallCredit)
 	local info: MoveInfo = if credit
 		then { name = credit.info.name, code = credit.info.code, presetId = credit.info.presetId, author = credit.info.author }

@@ -303,7 +303,7 @@ local function downedNearby(): boolean
 	end
 	local look = r.CFrame.LookVector
 	for _, m in CollectionService:GetTagged("KD_Fighter") do
-		if m:IsA("Model") and m ~= char and m:GetAttribute("Downed") then
+		if m:IsA("Model") and m ~= char and m:GetAttribute("Downed") and not m:GetAttribute("Hanging") then
 			local mr = m:FindFirstChild("HumanoidRootPart")
 			if mr and mr:IsA("BasePart") then
 				local off = mr.Position - r.Position
@@ -781,7 +781,8 @@ local function detectImpacts(cur: Current?)
 		return t < (impactHits[m] or 0) or m == holding or m == heldBy or (cur ~= nil and cur.hits[m] == true)
 	end
 	for _, hit in Impact.Scan(c, overlap, exclude, skip) do
-		local downed = hit.victim:GetAttribute("Downed") == true
+		-- (a body hanging limp in someone's hands isn't down: it's hit as if it were standing)
+		local downed = hit.victim:GetAttribute("Downed") == true and hit.victim:GetAttribute("Hanging") ~= true
 		if hit.speed < (if downed then Config.ImpactDownedSpeed else Config.ImpactMinSpeed) then
 			continue
 		end
