@@ -5,7 +5,7 @@
 
 local UserInputService = game:GetService("UserInputService")
 
-export type Kind = "Keyboard" | "Gamepad" | "Touch"
+export type Kind = string -- "Keyboard", "Gamepad" or "Touch"
 
 local Device = {}
 
