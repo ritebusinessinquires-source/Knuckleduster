@@ -30,6 +30,7 @@ local T = UI.Theme
 -- Hooks set by the HUD (menu toggle, controls panel).
 InputController.OnMenu = function() end
 InputController.OnHelp = function() end
+InputController.OnBack = function() end -- (controller B with a menu open: Main closes it)
 
 -- Held and knocked down, every attack input mashes to break free (standing, you fight back).
 local function use(binding: string)

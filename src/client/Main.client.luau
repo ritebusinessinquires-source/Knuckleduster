@@ -8,6 +8,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local AdminPanel = require(script.Parent.AdminPanel)
 local CameraController = require(script.Parent.CameraController)
+local Dust = require(script.Parent.Dust)
 local FighterController = require(script.Parent.FighterController)
 local FighterSounds = require(script.Parent.FighterSounds)
 local HUD = require(script.Parent.HUD)
@@ -35,6 +36,7 @@ Menu.Start()
 InputController.Start()
 Vignette.Start()
 FighterSounds.Start()
+task.spawn(Dust.Start) -- (dust off punches)
 Menu.OnTutorial = Tutorial.Start
 Tutorial.Begin() -- (offers itself to a player who hasn't seen it)
 
@@ -52,6 +54,14 @@ end
 
 InputController.OnMenu = toggleMenu
 InputController.OnHelp = HUD.ToggleHelp
+-- Back (controller B with a menu open): close what's open.
+InputController.OnBack = function()
+	if Menu.IsOpen() then
+		Menu.Close()
+	else
+		AdminPanel.Toggle(false)
+	end
+end
 HUD.OnMenu = toggleMenu
 HUD.OnMoves = toggleMoves
 HUD.OnAdmin = function()
