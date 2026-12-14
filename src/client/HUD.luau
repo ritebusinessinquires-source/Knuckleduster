@@ -357,8 +357,8 @@ end
 -- key for the device in use. On a touch screen they're icons only and smaller, and the rail ends
 -- above the thumbstick, which has the bottom left of the screen.
 
-local RAIL_SIZE = 58 -- px, a button
-local RAIL_TOUCH = 46 -- px, a button on a touch screen
+local RAIL_SIZE = 76 -- px, a button (client/Menu, Tutorial and AdminPanel keep clear of it)
+local RAIL_TOUCH = 52 -- px, a button on a touch screen
 local RAIL_GAP = 8
 local RAIL_X = 10 -- px from the left edge
 local TOUCH_FLOOR = 0.58 -- of the screen's height: on a touch screen the rail ends above this
@@ -371,11 +371,11 @@ local function railButton(parent: Instance, icon: string, name: string, action: 
 	local img = UI.icon(icon, { Parent = b })
 	local label = UI.label(name, {
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -4),
-		Size = UDim2.new(1, -6, 0, 21),
+		Position = UDim2.new(0.5, 0, 1, -3),
+		Size = UDim2.new(1, -6, 0, 26),
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Font = T.Title,
-		TextSize = 12,
+		TextSize = 14,
 		TextWrapped = true,
 		LineHeight = 0.85,
 		TextStrokeColor3 = T.Ink,
@@ -385,8 +385,8 @@ local function railButton(parent: Instance, icon: string, name: string, action: 
 	local key = UI.keycap("", {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 5, 0, -5),
-		Size = UDim2.fromOffset(16, 15),
-		TextSize = 10,
+		Size = UDim2.fromOffset(22, 19),
+		TextSize = 13,
 		ZIndex = 3,
 		Visible = false,
 		Parent = b,
@@ -406,11 +406,11 @@ local function layRail(rail: Frame, buttons: { RailButton })
 		if touch then
 			rb.icon.AnchorPoint = Vector2.new(0.5, 0.5)
 			rb.icon.Position = UDim2.fromScale(0.5, 0.5)
-			rb.icon.Size = UDim2.fromOffset(30, 30)
+			rb.icon.Size = UDim2.fromOffset(36, 36)
 		else
 			rb.icon.AnchorPoint = Vector2.new(0.5, 0)
-			rb.icon.Position = UDim2.new(0.5, 0, 0, 5)
-			rb.icon.Size = UDim2.fromOffset(28, 28)
+			rb.icon.Position = UDim2.new(0.5, 0, 0, 6)
+			rb.icon.Size = UDim2.fromOffset(42, 42)
 		end
 		local key = if touch or rb.action == "" then "" else Device.Label(rb.action, kind)
 		rb.key.Text = key
@@ -798,15 +798,24 @@ function HUD.Start()
 
 	-- bottom centre: the hotbar, a steel button per move slot with its pose icon in a sunken well
 	-- and its key for the device in use (tap them on touch screens)
+	local SLOT = Vector2.new(108, 134) -- px, a slot
+	local WELL = 90 -- px, the icon's well
 	local slotBar = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 1),
 		Position = UDim2.new(0.5, 0, 1, -12),
-		Size = UDim2.fromOffset(4 * 92, 104),
+		Size = UDim2.fromOffset(4 * SLOT.X + 3 * 8, SLOT.Y),
 		Parent = gui,
 	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) :: Instance })
+	-- (smaller on a touch screen, out of the way of the touch buttons in the bottom right; it
+	-- shrinks round its bottom centre)
+	local slotScale = UI.new("UIScale", { Parent = slotBar })
+	local function fitSlots()
+		slotScale.Scale = if Device.Kind() == "Touch" then 0.78 else 1
+	end
+	fitSlots()
+	Device.Changed:Connect(fitSlots)
 	type SlotUI = { icon: ViewportFrame, name: TextLabel, key: TextLabel, cd: Frame, cdText: TextLabel, custom: Frame, moveId: string? }
-	local WELL = 68 -- px, the icon's well
 	local slotUis: { SlotUI } = {}
 	for i = 1, #Styles.SlotKeys do
 		local btn: TextButton = UI.new("TextButton", {
@@ -814,7 +823,7 @@ function HUD.Start()
 			AutoButtonColor = false,
 			BackgroundColor3 = T.Panel2,
 			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(84, 104),
+			Size = UDim2.fromOffset(SLOT.X, SLOT.Y),
 			LayoutOrder = i,
 			Parent = slotBar,
 		})
@@ -823,7 +832,7 @@ function HUD.Start()
 			Name = "Well",
 			BackgroundColor3 = T.Bg,
 			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(8, 8),
+			Position = UDim2.fromOffset(9, 9),
 			Size = UDim2.fromOffset(WELL, WELL),
 			Parent = btn,
 		})
@@ -834,19 +843,19 @@ function HUD.Start()
 			BackgroundTransparency = 1,
 			Parent = well,
 		})
-		local key = UI.keycap(Styles.SlotKeys[i], { Position = UDim2.fromOffset(3, 3), Size = UDim2.fromOffset(22, 20), TextSize = 13, ZIndex = 4, Parent = btn })
+		local key = UI.keycap(Styles.SlotKeys[i], { Position = UDim2.fromOffset(3, 3), Size = UDim2.fromOffset(26, 23), TextSize = 15, ZIndex = 4, Parent = btn })
 		local custom = UI.new("Frame", {
 			BackgroundColor3 = T.Blue,
-			Size = UDim2.fromOffset(8, 8),
-			Position = UDim2.new(1, -16, 0, 10),
+			Size = UDim2.fromOffset(10, 10),
+			Position = UDim2.new(1, -19, 0, 12),
 			ZIndex = 4,
 			Visible = false,
 			Parent = btn,
-		}, { UI.corner(4) :: Instance, UI.stroke(T.Ink, 1, 0.3) })
+		}, { UI.corner(5) :: Instance, UI.stroke(T.Ink, 1, 0.3) })
 		local name = UI.label("-", {
-			Size = UDim2.new(1, -10, 0, 20),
-			Position = UDim2.fromOffset(5, 78),
-			TextSize = 14,
+			Size = UDim2.new(1, -10, 0, 22),
+			Position = UDim2.fromOffset(5, 9 + WELL + 5),
+			TextSize = 16,
 			Font = T.Title,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			TextTruncate = Enum.TextTruncate.AtEnd,
@@ -868,7 +877,7 @@ function HUD.Start()
 			Size = UDim2.fromScale(1, 1),
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Font = T.Title,
-			TextSize = 24,
+			TextSize = 30,
 			TextStrokeColor3 = T.Ink,
 			TextStrokeTransparency = 0.3,
 			ZIndex = 5,

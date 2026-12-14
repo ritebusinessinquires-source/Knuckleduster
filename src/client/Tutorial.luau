@@ -257,8 +257,8 @@ local STEPS: { Step } = {
 
 local CARD_W = 300
 local PAD = 18 -- inside the card's steel border
-local LEFT = 82 -- px from the left edge: clear of the HUD's rail (client/HUD)
-local LEFT_TOUCH = 64
+local LEFT = 100 -- px from the left edge: clear of the HUD's rail (client/HUD: 10 + 76 + 14)
+local LEFT_TOUCH = 70 -- (10 + 52 + 8)
 
 local stepLabel: TextLabel
 local titleLabel: TextLabel

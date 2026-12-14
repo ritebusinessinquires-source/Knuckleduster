@@ -412,7 +412,7 @@ local function build()
 		BackgroundColor3 = T.Panel,
 		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 82, 0.5, 0),
+		Position = UDim2.new(0, 100, 0.5, 0), -- (clear of the HUD's rail: client/HUD)
 		Size = UDim2.fromOffset(350, 56 + HIT_LOG_LINES * 20),
 		Visible = false,
 		Parent = gui,

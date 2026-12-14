@@ -75,8 +75,8 @@ type Dims = {
 local NORMAL: Dims = { top = 44, plate = Vector2.new(320, 44), chip = 30, tabW = 150, tabH = 52, btn = 36, text = 15, row = 64, label = 26 }
 local TOUCH: Dims = { top = 68, plate = Vector2.new(320, 54), chip = 40, tabW = 168, tabH = 72, btn = 68, text = 19, row = 90, label = 32 }
 local PAD = 22 -- inside the window's frame (its steel border is ~21 px)
-local RAIL = 76 -- px the HUD's left rail takes, with a gap (client/HUD)
-local RAIL_TOUCH = 62
+local RAIL = 94 -- px the HUD's left rail takes, with a gap (client/HUD: 10 + 76 + 8)
+local RAIL_TOUCH = 68 -- (10 + 52 + 6)
 local TAB_ACTION = "KD_MenuTabs"
 
 local function dims(): Dims
