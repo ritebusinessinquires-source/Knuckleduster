@@ -168,11 +168,11 @@ end)
 step("fire sets you alight", function()
 	local zone
 	for _, z in CollectionService:GetTagged("KD_Hazard") do
-		if z:GetAttribute("KD_HazardKind") == "Fire" and z:IsDescendantOf(M.MapBuilder.Get("Pit").model) then
+		if z:GetAttribute("KD_HazardKind") == "Fire" and z:IsDescendantOf(M.MapBuilder.Get("Foundry").model) then
 			zone = z
 		end
 	end
-	assert(zone, "no fire in the Courtyard")
+	assert(zone, "no fire in the Foundry")
 	local victim
 	for model, f in M.CombatService.All() do
 		if f.isDummy and model.Parent then

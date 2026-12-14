@@ -2,8 +2,9 @@
 -- Sound effects. Many are a slice of one uploaded "sound sprite" (tools/make_sfx.py made it from
 -- scratch): a Sound plays its slice through Sound.PlaybackRegion, so forty-odd effects cost one
 -- audio asset. The rest are recordings from Roblox's sound library (CLIPS): the hits, the steel
--- menu sounds and the dust off punches, a few variants each where repeats would show. An effect
--- with recordings plays them, and its sprite slice (if it has one) only when they won't load.
+-- menu sounds, the dust off punches and the knockouts and kills, a few variants each where
+-- repeats would show. An effect with recordings plays them, and its sprite slice (if it has one)
+-- only when they won't load. A few are layers of others (LAYERS: the knockout and the kill).
 -- Sfx.Play is heard flat (the interface), Sfx.At from a spot in the world and Sfx.On from a part
 -- (it moves with it). An unknown name plays nothing.
 
@@ -158,8 +159,50 @@ local CLIPS: { [string]: { { number } } } = {
 	GlassCrack = { -- a pane cracking (the first crack of a plate going)
 		{ 9114590476, 0.33, 0.28, 0.6 },
 	},
+	-- Knockouts and kills: weight and no ring (they used to end on a bell). KnockOut and Kill
+	-- lay these over each other (LAYERS).
+	KOImpact = { -- a deep, dead thump: a big body blow
+		{ 9114036511, 0.145, 0.5, 1.16 },
+		{ 9113525391, 0.052, 0.3, 1.95 },
+	},
+	BodyDrop = { -- a body slammed flat on a wrestling mat
+		{ 9113482032, 1.215, 0.5, 0.53 },
+		{ 9113482129, 1.055, 0.45, 0.54 },
+		{ 9113482136, 1.275, 0.32, 0.56 },
+		{ 9113482136, 1.995, 0.45, 0.57 },
+	},
+	BoneCrack = { -- a crunch of bone
+		{ 9113542363, 0.097, 0.15, 1.58 },
+		{ 9113544221, 0.044, 0.155, 2.15 },
+		{ 9113540587, 0.041, 0.127, 2.7 },
+		{ 9113540757, 0.072, 0.16, 2.61 },
+	},
 }
 Sfx.Clips = CLIPS
+
+-- Sounds made of others laid over each other: { effect, delay (s), x volume, x pitch } each.
+type Layer = { name: string, delay: number, volume: number, pitch: number }
+local LAYERS: { [string]: { Layer } } = {
+	-- out cold: the blow, then the body hitting the floor
+	KnockOut = {
+		{ name = "KOImpact", delay = 0, volume = 1, pitch = 1 },
+		{ name = "BodyDrop", delay = 0.14, volume = 0.85, pitch = 1 },
+	},
+	-- dead: bone giving way under a deeper blow, then the body
+	Kill = {
+		{ name = "BoneCrack", delay = 0, volume = 1, pitch = 1 },
+		{ name = "KOImpact", delay = 0, volume = 1, pitch = 0.82 },
+		{ name = "BodyDrop", delay = 0.18, volume = 0.9, pitch = 0.94 },
+	},
+}
+Sfx.Layers = LAYERS
+local LAYER_GAP = 0.3 -- (s) a layered sound again this soon is the same event heard twice: once
+
+-- An effect with recordings but no slice of its own uses this one's slice if they won't load.
+local STANDIN: { [string]: string } = {
+	KOImpact = "HitHeavy",
+	BodyDrop = "Knockdown",
+}
 
 export type Options = {
 	volume: number?, -- x the effect's own volume
@@ -256,7 +299,7 @@ local function make(name: string, opts: Options?, ui: boolean): (Sound?, number,
 	-- one of its recordings, else its slice of the sprite
 	local set = CLIPS[name]
 	local clip = if set then pick(set) else nil
-	local e = if clip then nil else LIST[name]
+	local e = if clip then nil else LIST[name] or LIST[STANDIN[name] or ""]
 	if not (e or clip) or playing >= MAX_PLAYING then
 		return nil, 0, false
 	end
@@ -304,8 +347,40 @@ local function go(s: Sound, length: number, cut: boolean, parent: Instance, extr
 	Debris:AddItem(extra or s, length + 0.3)
 end
 
+-- A layered sound (LAYERS): each layer through `play` after its delay, options multiplied in.
+-- False if `name` isn't one.
+local layeredAt: { [string]: number } = {}
+local function layered(name: string, opts: Options?, play: (string, Options) -> ()): boolean
+	local layers = LAYERS[name]
+	if not layers then
+		return false
+	end
+	local t = os.clock()
+	if t - (layeredAt[name] or -math.huge) < LAYER_GAP then
+		return true
+	end
+	layeredAt[name] = t
+	local o: Options = opts or {}
+	for _, layer in layers do
+		local lo: Options = {
+			volume = (o.volume or 1) * layer.volume,
+			pitch = (o.pitch or 1) * layer.pitch,
+			vary = o.vary,
+		}
+		if layer.delay > 0 then
+			task.delay(layer.delay, play, layer.name, lo)
+		else
+			play(layer.name, lo)
+		end
+	end
+	return true
+end
+
 -- An interface sound (heard flat, wherever the camera is).
 function Sfx.Play(name: string, opts: Options?)
+	if layered(name, opts, Sfx.Play) then
+		return
+	end
 	local s, length, cut = make(name, opts, true)
 	if s then
 		go(s, length, cut, holder)
@@ -324,6 +399,11 @@ function Sfx.At(name: string, pos: Vector3, opts: Options?)
 	if cam and (cam.CFrame.Position - pos).Magnitude > 200 then
 		return -- (too far away to hear anyway)
 	end
+	if layered(name, opts, function(n: string, o: Options)
+		Sfx.At(n, pos, o)
+	end) then
+		return
+	end
 	local s, length, cut = make(name, opts, false)
 	if not s then
 		return
@@ -341,6 +421,11 @@ end
 function Sfx.On(name: string, part: BasePart, opts: Options?)
 	local cam = Workspace.CurrentCamera
 	if cam and (cam.CFrame.Position - part.Position).Magnitude > 200 then
+		return
+	end
+	if layered(name, opts, function(n: string, o: Options)
+		Sfx.On(n, part, o)
+	end) then
 		return
 	end
 	local s, length, cut = make(name, opts, false)

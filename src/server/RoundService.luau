@@ -25,7 +25,7 @@ local RateLimiter = require(script.Parent.RateLimiter)
 local RoundService = {}
 
 local state = {
-	map = "Pit",
+	map = "Rooftop",
 	cycleEnds = 0, -- os.clock() when the vote closes
 	voting = false,
 	votes = {} :: { [Player]: string },

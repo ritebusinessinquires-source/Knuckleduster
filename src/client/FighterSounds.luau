@@ -4,8 +4,8 @@
 -- Every machine watches the KD_Fighter models around it and plays their footsteps (by stride,
 -- while they move on the ground), their landings, their jumps and moves (another fighter's:
 -- this machine's own fighter plays those as its keys are pressed, in FighterController), a
--- hand catching hold, getting up, being knocked out and respawning. Hits, slams and breaks
--- are told by the server (the Effect remote, in the HUD).
+-- hand catching hold, getting up, being knocked out or killed and respawning. Hits, slams and
+-- breaks are told by the server (the Effect remote, in the HUD).
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -140,9 +140,16 @@ local function watch(m: Model)
 	table.insert(
 		w.conns,
 		m:GetAttributeChangedSignal("Out"):Connect(function()
+			-- out cold ("KO") or dead ("Dead": also when a knocked-out body is beaten to death)
+			local out = m:GetAttribute("Out")
 			local p = at()
-			if m:GetAttribute("Out") and p and near(p) and not mine(m) then
-				Sfx.At("KO", p, { volume = 0.8 }) -- (our own knockout plays with the out screen)
+			if out and p and near(p) then
+				local name = if out == "Dead" then "Kill" else "KnockOut"
+				if mine(m) then
+					Sfx.Play(name) -- (ours, heard flat over the out screen)
+				else
+					Sfx.At(name, p, { volume = 0.9 })
+				end
 			end
 		end)
 	)

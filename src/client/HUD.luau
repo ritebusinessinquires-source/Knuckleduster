@@ -1001,14 +1001,29 @@ function HUD.Start()
 			GuiService.SelectedObject = nil
 		end
 	end
+	-- With a mouse, the cursor is free while the vote is up until you pick a map, so you can click
+	-- one without middle mouse (middle mouse takes it back to fight on). Not in the tutorial, whose
+	-- lessons need the fists.
+	local function voteCursor()
+		State.SetVoteFree(
+			votePanel.Visible
+				and myVote == nil
+				and Device.Kind() == "Keyboard"
+				and player:GetAttribute("InTutorial") ~= true
+		)
+	end
+	Device.Changed:Connect(voteCursor)
+	player:GetAttributeChangedSignal("InTutorial"):Connect(voteCursor)
 	State.RoundChanged:Connect(function(s)
 		if not s.voting then
 			leaveVote()
 			votePanel.Visible = false
 			myVote = nil
+			voteCursor()
 			return
 		end
-		if not votePanel.Visible then
+		local opening = not votePanel.Visible
+		if opening then
 			Sfx.Play("Bell") -- (the vote opens)
 		end
 		votePanel.Visible = true
@@ -1049,11 +1064,16 @@ function HUD.Start()
 				end
 				UI.accent(b)
 				leaveVote()
+				voteCursor()
 			end)
 		end
 		local again = if was then voteRow:FindFirstChild(was) else nil
 		if again and again:IsA("GuiObject") then
 			GuiService.SelectedObject = again
+		end
+		voteCursor()
+		if opening and State.MouseFree and Device.Kind() == "Keyboard" then
+			FighterController.Notify("Cursor free: pick a map · middle mouse to keep fighting")
 		end
 	end)
 	-- Select on a controller while the vote is up: the selection goes onto the map you voted for
@@ -1137,11 +1157,12 @@ function HUD.Start()
 			table.insert(labels, popLine(box, `{streak}x KILLSTREAK`, 22, STREAK_COLOR, 98, T.Fancy))
 		end
 		local spins = if type(e.spins) == "number" then e.spins else 0
+		-- the thump of the knockout or the crunch of the kill (heard once even if the body's own,
+		-- client/FighterSounds, comes at the same moment), then any Move spin's fanfare
+		Sfx.Play(if e.title == "KILLED" then "Kill" else "KnockOut", { volume = 0.8 })
 		if spins > 0 then
 			table.insert(labels, popLine(box, `+{spins} Move spin{if spins == 1 then "" else "s"}`, 22, SPIN_COLOR, 99, T.Title))
-			Sfx.Play("SpinEarned")
-		else
-			Sfx.Play("Points")
+			task.delay(0.45, Sfx.Play, "SpinEarned")
 		end
 		TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 		task.delay(2.6, function()
@@ -1235,8 +1256,7 @@ function HUD.Start()
 		local streak = if type(e.streak) == "number" then e.streak else 0
 		lifeSpins.Text = if spins > 0 then `+{spins} MOVE SPIN{if spins == 1 then "" else "S"}` else ""
 		lifePoints.Text = `This life: {points} points · {streak} kill{if streak == 1 then "" else "s"} in a row`
-		lifeAt = os.clock()
-		Sfx.Play("KO")
+		lifeAt = os.clock() -- (the knockout or kill sound plays from the body: client/FighterSounds)
 	end)
 
 	-- kill feed lines, on dark steel plates (the newest at the bottom, six at most, ten seconds each)

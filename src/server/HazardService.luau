@@ -2,11 +2,11 @@
 -- Map hazards. MapBuilder builds them and tags each one's danger zone (an invisible box) with
 -- KD_Hazard and the attribute KD_HazardKind; this hurts whatever fighter is in a zone:
 --
---   Fire  (the Courtyard's fire pit, the Foundry's furnace mouths, where its conveyor belts
---         carry whatever is on them): touching it sets you on fire. You
---         burn on after you leave it (Config.Hazards.Fire.burnTime from the last touch), losing
---         a share of your health every half second: from full health, enough to kill you. The
---         body burns where everyone can see it (flames on every part, smoke, a glow).
+--   Fire  (the Foundry's furnace mouths, where its conveyor belts carry whatever is on them):
+--         touching it sets you on fire. You burn on after you leave it
+--         (Config.Hazards.Fire.burnTime from the last touch), losing a share of your health
+--         every half second: from full health, enough to kill you. The body burns where
+--         everyone can see it (flames on every part, smoke, a glow).
 --   Shock (the Foundry's fuse box): a jolt that throws you off it.
 --   Vent  (the Rooftop's steam vent, the Foundry's two): hisses, then blasts whoever is over it
 --         up and along (toward the roof's edge, onto the belts).

@@ -591,6 +591,18 @@ function InputController.Start()
 	-- (Select opens our menu, which picks its own first button: Roblox mustn't grab a HUD button)
 	GuiService.AutoSelectGuiEnabled = false
 	CameraController.StickSink = stickSink
+	-- The cursor let go (the map vote, a side panel): a fist held with the mouse can't follow it
+	-- any more, so it comes down, as it does for middle mouse.
+	State.MouseFreeChanged:Connect(function(free: boolean)
+		if free and Device.Kind() == "Keyboard" then
+			for hand, on in mouseHeld do
+				if on then
+					FighterController.SetHand(hand, false)
+					setMouseHeld(hand, false)
+				end
+			end
+		end
+	end)
 	UserInputService.InputBegan:Connect(function(input, processed)
 		local t = input.UserInputType
 		if isPad(t) then

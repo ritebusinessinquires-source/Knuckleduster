@@ -78,7 +78,7 @@ nearParams.FilterType = Enum.RaycastFilterType.Exclude
 nearParams.FilterDescendantsInstances = { PropService.Folder }
 
 -- Is this a surface a body visibly slams into? Invisible walls only count right behind
--- something you can see (the courtyard's railing, the gym's walls).
+-- something you can see (the gym's walls, the tutorial ring's ropes).
 local function visibleWall(r: RaycastResult): boolean
 	if r.Instance.Transparency < 1 then
 		return true

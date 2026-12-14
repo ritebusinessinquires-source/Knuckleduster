@@ -1,12 +1,11 @@
 --!strict
--- Builds the arenas from code at server start: the Courtyard (key "Pit"), the Rooftop, the Office
--- tower, the Foundry, the Training gym, the tutorial ring and the admin test room. Each stands in
--- its own backdrop (countryside or city stretching off into the haze: nobody fights on a platform
--- floating in the sky). The arenas have breakable props (crates, barrels, chairs, tables:
--- server/PropService), glass that smashes (the Office's: server/WindowService) and hazards
--- (server/HazardService): the Rooftop's open edges and steam vent, the Office's windows and the
--- long drop behind them, the Courtyard's fire pit, the Foundry's belts into the furnace's fire,
--- its steam vents and fuse box.
+-- Builds the arenas from code at server start: the Rooftop, the Office tower, the Foundry, the
+-- Training gym, the tutorial ring and the admin test room. Each stands in its own backdrop
+-- (countryside or city stretching off into the haze: nobody fights on a platform floating in the
+-- sky). The arenas have breakable props (crates, barrels, chairs, tables: server/PropService),
+-- glass that smashes (the Office's: server/WindowService) and hazards (server/HazardService): the
+-- Rooftop's open edges and steam vent, the Office's windows and the long drop behind them, the
+-- Foundry's belts into the furnace's fire, its steam vents and fuse box.
 -- Keeping maps in code means the place file stays tiny and every map is reviewable in git.
 
 local CollectionService = game:GetService("CollectionService")
@@ -27,7 +26,7 @@ export type MapInfo = {
 }
 
 MapBuilder.Maps = {} :: { [string]: MapInfo }
-MapBuilder.Order = { "Pit", "Rooftop", "Office", "Foundry" }
+MapBuilder.Order = { "Rooftop", "Office", "Foundry" }
 MapBuilder.Training = nil :: MapInfo?
 MapBuilder.DummySpots = {} :: { CFrame }
 MapBuilder.Admin = nil :: MapInfo?
@@ -91,27 +90,6 @@ local function sign(parent: Instance, cf: CFrame, text: string, color: Color3)
 		label.Text = text
 		label.Parent = gui
 	end
-end
-
-local function torch(parent: Instance, pos: Vector3)
-	part(parent, { Name = "Post", Size = Vector3.new(1, 7, 1), CFrame = CFrame.new(pos + Vector3.new(0, 3.5, 0)), Color = Color3.fromRGB(90, 60, 40), Material = Enum.Material.Wood })
-	local flame = part(parent, {
-		Name = "Flame",
-		Size = Vector3.new(1.2, 1.2, 1.2),
-		CFrame = CFrame.new(pos + Vector3.new(0, 7.6, 0)),
-		Color = Color3.fromRGB(255, 150, 60),
-		Material = Enum.Material.Neon,
-		CanCollide = false,
-	})
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 170, 90)
-	light.Range = 22
-	light.Brightness = 1.6
-	light.Parent = flame
-	local fire = Instance.new("Fire")
-	fire.Size = 3
-	fire.Heat = 4
-	fire.Parent = flame
 end
 
 -- Breakable props ------------------------------------------------------------------------------
@@ -382,34 +360,6 @@ local function flames(at: BasePart, size: number)
 	light.Parent = at
 end
 
--- A fire pit: a ring of stones round a bed of coals with flames on it.
-local function firePit(parent: Instance, pos: Vector3, radius: number)
-	local m = Instance.new("Model")
-	m.Name = "FirePit"
-	for i = 0, 9 do
-		local a = i / 10 * math.pi * 2
-		part(m, {
-			Name = "PitStone",
-			Size = Vector3.new(1.6, 1.1, radius * 0.7),
-			CFrame = CFrame.new(pos + Vector3.new(math.cos(a) * radius, 0.55, math.sin(a) * radius)) * CFrame.Angles(0, -a, 0),
-			Color = Color3.fromRGB(96, 92, 88),
-			Material = Enum.Material.Slate,
-		})
-	end
-	local coals = part(m, {
-		Name = "Coals",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.3, radius * 2 - 0.6, radius * 2 - 0.6),
-		CFrame = CFrame.new(pos + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = Color3.fromRGB(255, 96, 30),
-		Material = Enum.Material.Neon,
-		CanCollide = false,
-	})
-	flames(coals, radius * 2.2)
-	hazardZone(m, "Fire", CFrame.new(pos + Vector3.new(0, 2.2, 0)), Vector3.new(radius * 1.8, 4.4, radius * 1.8))
-	m.Parent = parent
-end
-
 -- A steam vent: a grille in a metal box that hisses, then blasts up (and along `look`).
 local function steamVent(parent: Instance, cf: CFrame)
 	local m = Instance.new("Model")
@@ -467,253 +417,6 @@ local function fuseBox(parent: Instance, pos: Vector3, out: Vector3)
 	light.Parent = box
 	hazardZone(m, "Shock", face * CFrame.new(0, -0.5, -1.4), Vector3.new(4, 6, 3))
 	m.Parent = parent
-end
-
--- Courtyard (map key "Pit"): a castle courtyard. Sandstone tiles inside a spiked wooden
--- railing, grey stone walls with arches and torches, grass tufts and rocks, a fire pit and two
--- spike traps. Default map.
-local function wallTorch(parent: Instance, pos: Vector3, facing: Vector3)
-	local cf = CFrame.lookAt(pos, pos + facing)
-	part(parent, { Name = "Bracket", Size = Vector3.new(0.5, 0.5, 1.6), CFrame = cf * CFrame.new(0, 0, -0.8), Color = Color3.fromRGB(45, 40, 38), Material = Enum.Material.Metal })
-	part(parent, { Name = "TorchStick", Size = Vector3.new(0.45, 1.8, 0.45), CFrame = cf * CFrame.new(0, 0.7, -1.5), Color = Color3.fromRGB(90, 60, 40), Material = Enum.Material.Wood })
-	local flame = part(parent, {
-		Name = "Flame",
-		Size = Vector3.new(0.8, 0.8, 0.8),
-		CFrame = cf * CFrame.new(0, 1.9, -1.5),
-		Color = Color3.fromRGB(255, 150, 60),
-		Material = Enum.Material.Neon,
-		CanCollide = false,
-	})
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 170, 90)
-	light.Range = 18
-	light.Brightness = 1.4
-	light.Parent = flame
-	local fire = Instance.new("Fire")
-	fire.Size = 2.5
-	fire.Heat = 4
-	fire.Parent = flame
-end
-
-local function buildPit(): MapInfo
-	local center = Vector3.new(0, 0, 0)
-	local model = Instance.new("Model")
-	model.Name = "Pit"
-	local rng = Random.new(7)
-	local sandstone = Color3.fromRGB(226, 206, 168)
-	local grout = Color3.fromRGB(168, 148, 116)
-	local timber = Color3.fromRGB(66, 46, 34)
-	local stone = Color3.fromRGB(132, 130, 126)
-
-	-- ground: grout slab with sandstone tiles on top (the gaps read as tile lines)
-	part(model, { Name = "Ground", Size = Vector3.new(160, 2, 160), CFrame = CFrame.new(center + Vector3.new(0, -1, 0)), Color = grout, Material = Enum.Material.Sandstone })
-	local TILE = 8
-	for ix = -9, 9 do
-		for iz = -9, 9 do
-			local shade = rng:NextNumber(-10, 10)
-			part(model, {
-				Name = "Tile",
-				Size = Vector3.new(TILE - 0.18, 0.1, TILE - 0.18),
-				CFrame = CFrame.new(center + Vector3.new(ix * TILE, 0.05, iz * TILE)),
-				Color = Color3.fromRGB(sandstone.R * 255 + shade, sandstone.G * 255 + shade, sandstone.B * 255 + shade),
-				Material = Enum.Material.Sandstone,
-				CastShadow = false,
-			})
-		end
-	end
-	-- cracks
-	for _ = 1, 40 do
-		local pos = center + Vector3.new(rng:NextNumber(-60, 60), 0.11, rng:NextNumber(-60, 60))
-		local yaw = rng:NextNumber(0, math.pi)
-		for seg = 0, rng:NextInteger(1, 3) do
-			local len = rng:NextNumber(1.2, 3.5)
-			yaw += rng:NextNumber(-0.7, 0.7)
-			local dir = Vector3.new(math.cos(yaw), 0, math.sin(yaw))
-			part(model, {
-				Name = "Crack",
-				Size = Vector3.new(0.09, 0.02, len),
-				CFrame = CFrame.lookAt(pos + dir * len / 2, pos + dir * len),
-				Color = Color3.fromRGB(120, 100, 76),
-				Material = Enum.Material.SmoothPlastic,
-				CanCollide = false,
-				CanQuery = false,
-				CastShadow = false,
-			})
-			pos += dir * len
-			if seg > 3 then
-				break
-			end
-		end
-	end
-
-	-- the ring: dark timber railing on square posts with spiked caps (and an invisible wall)
-	local HALF = 40
-	local POST_EVERY = 8
-	for side = 0, 3 do
-		local a = side * math.pi / 2
-		local along = Vector3.new(math.cos(a), 0, math.sin(a))
-		local out = Vector3.new(-along.Z, 0, along.X)
-		local mid = center + out * HALF
-		for _, y in { 1.5, 3.3 } do
-			part(model, {
-				Name = "Rail",
-				Size = Vector3.new(HALF * 2, 0.45, 0.35),
-				CFrame = CFrame.lookAt(mid + Vector3.new(0, y, 0), mid + Vector3.new(0, y, 0) + out),
-				Color = timber,
-				Material = Enum.Material.Wood,
-			})
-		end
-		for i = -HALF / POST_EVERY, HALF / POST_EVERY - 1 do
-			local pos = mid + along * (i * POST_EVERY)
-			part(model, { Name = "Post", Size = Vector3.new(1.1, 4.4, 1.1), CFrame = CFrame.new(pos + Vector3.new(0, 2.2, 0)), Color = timber, Material = Enum.Material.Wood })
-			part(model, { Name = "PostCap", Size = Vector3.new(1.3, 0.3, 1.3), CFrame = CFrame.new(pos + Vector3.new(0, 4.55, 0)), Color = Color3.fromRGB(52, 36, 27), Material = Enum.Material.Wood })
-			part(model, {
-				Name = "Spike",
-				Size = Vector3.new(0.6, 0.6, 0.6),
-				CFrame = CFrame.new(pos + Vector3.new(0, 5.05, 0)) * CFrame.Angles(math.rad(45), 0, math.rad(35)),
-				Color = Color3.fromRGB(190, 186, 170),
-				Material = Enum.Material.Metal,
-				CanCollide = false,
-			})
-		end
-		wall(model, CFrame.lookAt(mid + Vector3.new(0, 12, 0), mid + Vector3.new(0, 12, 0) + out) * CFrame.new(0, 0, -0.8), Vector3.new(HALF * 2 + 2, 24, 1))
-	end
-
-	-- castle walls: grey stone with dark arches and torches between them
-	local WALL = 70
-	for side = 0, 3 do
-		local a = side * math.pi / 2
-		local along = Vector3.new(math.cos(a), 0, math.sin(a))
-		local out = Vector3.new(-along.Z, 0, along.X)
-		local mid = center + out * WALL
-		local face = CFrame.lookAt(mid + Vector3.new(0, 11, 0), mid + Vector3.new(0, 11, 0) - out)
-		part(model, { Name = "CastleWall", Size = Vector3.new(WALL * 2 + 6, 22, 4), CFrame = face, Color = stone, Material = Enum.Material.Cobblestone })
-		part(model, { Name = "Walkway", Size = Vector3.new(WALL * 2 + 6, 1, 6), CFrame = face * CFrame.new(0, 11.5, 1), Color = Color3.fromRGB(116, 114, 110), Material = Enum.Material.Slate })
-		for i = -4, 4 do
-			-- battlements
-			part(model, { Name = "Merlon", Size = Vector3.new(3, 2.4, 1.2), CFrame = face * CFrame.new(i * 16 + 4, 13.2, 2.6), Color = stone, Material = Enum.Material.Cobblestone })
-		end
-		for i = -3, 3 do
-			local x = i * 18
-			-- arch: a dark recess with a rounded top
-			part(model, { Name = "Arch", Size = Vector3.new(7, 9, 0.6), CFrame = face * CFrame.new(x, -6.5, -2.1), Color = Color3.fromRGB(34, 32, 32), Material = Enum.Material.Slate })
-			part(model, {
-				Name = "ArchTop",
-				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(0.6, 7, 7),
-				CFrame = face * CFrame.new(x, -2, -2.1) * CFrame.Angles(0, math.rad(90), 0),
-				Color = Color3.fromRGB(34, 32, 32),
-				Material = Enum.Material.Slate,
-			})
-			part(model, { Name = "ArchRim", Size = Vector3.new(8.4, 0.8, 0.8), CFrame = face * CFrame.new(x, -11, -2.2), Color = Color3.fromRGB(110, 108, 104), Material = Enum.Material.Slate })
-			if i < 3 then
-				wallTorch(model, (face * CFrame.new(x + 9, -3, -2)).Position, -out)
-			end
-		end
-	end
-
-	-- grass tufts and rocks around the edges, a few pebbles on the floor
-	local function tuft(pos: Vector3)
-		for _ = 1, 3 do
-			local h = rng:NextNumber(0.5, 1.1)
-			part(model, {
-				Name = "Grass",
-				Size = Vector3.new(0.12, h, 0.35),
-				CFrame = CFrame.new(pos + Vector3.new(rng:NextNumber(-0.3, 0.3), h / 2, rng:NextNumber(-0.3, 0.3)))
-					* CFrame.Angles(rng:NextNumber(-0.4, 0.4), rng:NextNumber(0, 6.3), rng:NextNumber(-0.4, 0.4)),
-				Color = Color3.fromRGB(rng:NextInteger(80, 110), rng:NextInteger(120, 150), 60),
-				Material = Enum.Material.Grass,
-				CanCollide = false,
-				CanQuery = false,
-				CastShadow = false,
-			})
-		end
-	end
-	local function rock(pos: Vector3, size: number, solid: boolean)
-		part(model, {
-			Name = "Rock",
-			Size = Vector3.new(size, size * rng:NextNumber(0.6, 1), size * rng:NextNumber(0.7, 1.2)),
-			CFrame = CFrame.new(pos + Vector3.new(0, size * 0.3, 0)) * CFrame.Angles(rng:NextNumber(0, 6.3), rng:NextNumber(0, 6.3), rng:NextNumber(0, 6.3)),
-			Color = Color3.fromRGB(rng:NextInteger(105, 135), rng:NextInteger(103, 130), rng:NextInteger(98, 122)),
-			Material = Enum.Material.Slate,
-			CanCollide = solid,
-		})
-	end
-	for _ = 1, 70 do
-		local side = rng:NextInteger(0, 3)
-		local t = rng:NextNumber(-HALF - 20, HALF + 20)
-		local d = rng:NextNumber(HALF + 1.5, WALL - 3)
-		local p = if side == 0 then Vector3.new(t, 0, d) elseif side == 1 then Vector3.new(t, 0, -d) elseif side == 2 then Vector3.new(d, 0, t) else Vector3.new(-d, 0, t)
-		if rng:NextNumber() < 0.6 then
-			tuft(center + p)
-		else
-			rock(center + p, rng:NextNumber(0.8, 2.2), true)
-		end
-	end
-	for _ = 1, 24 do
-		local p = Vector3.new(rng:NextNumber(-HALF + 2, HALF - 2), 0, rng:NextNumber(-HALF + 2, HALF - 2))
-		if rng:NextNumber() < 0.5 then
-			tuft(center + p)
-		else
-			rock(center + p, rng:NextNumber(0.35, 0.6), false)
-		end
-	end
-	for _, c in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
-		torch(model, center + c * (HALF + 5))
-	end
-	sign(model, CFrame.new(center + Vector3.new(0, 17, -WALL + 2.2)), "THE COURTYARD", Color3.fromRGB(236, 196, 104))
-
-	-- outside the walls: round towers on the corners, the keep behind the north wall, then the
-	-- countryside
-	for _, c in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
-		local base = center + c * WALL
-		scenery(model, { Name = "Tower", Shape = Enum.PartType.Cylinder, Size = Vector3.new(34, 18, 18), CFrame = CFrame.new(base + Vector3.new(0, 17, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = stone, Material = Enum.Material.Cobblestone })
-		scenery(model, { Name = "TowerTop", Shape = Enum.PartType.Cylinder, Size = Vector3.new(2, 20, 20), CFrame = CFrame.new(base + Vector3.new(0, 35, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(116, 114, 110), Material = Enum.Material.Slate })
-		for k = 0, 7 do
-			local a = k * math.pi / 4
-			scenery(model, { Name = "Merlon", Size = Vector3.new(2.6, 2.4, 1.4), CFrame = CFrame.new(base + Vector3.new(math.cos(a) * 9.3, 37.2, math.sin(a) * 9.3)) * CFrame.Angles(0, -a + math.pi / 2, 0), Color = stone, Material = Enum.Material.Cobblestone })
-		end
-		for k = 0, 2 do
-			scenery(model, { Name = "Roof", Shape = Enum.PartType.Cylinder, Size = Vector3.new(3, 14 - k * 4.5, 14 - k * 4.5), CFrame = CFrame.new(base + Vector3.new(0, 38.5 + k * 3, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(70, 52, 60), Material = Enum.Material.Slate })
-		end
-	end
-	local keep = center + Vector3.new(0, 0, -WALL - 26)
-	scenery(model, { Name = "Keep", Size = Vector3.new(40, 46, 26), CFrame = CFrame.new(keep + Vector3.new(0, 23, 0)), Color = stone, Material = Enum.Material.Cobblestone })
-	for i = -3, 3 do
-		scenery(model, { Name = "Merlon", Size = Vector3.new(3, 2.6, 1.4), CFrame = CFrame.new(keep + Vector3.new(i * 6, 47.3, 12.3)), Color = stone, Material = Enum.Material.Cobblestone })
-		scenery(model, { Name = "Merlon", Size = Vector3.new(3, 2.6, 1.4), CFrame = CFrame.new(keep + Vector3.new(i * 6, 47.3, -12.3)), Color = stone, Material = Enum.Material.Cobblestone })
-	end
-	for _, x in { -12, 12 } do
-		scenery(model, { Name = "KeepWindow", Size = Vector3.new(2.4, 5, 0.4), CFrame = CFrame.new(keep + Vector3.new(x, 34, 13.1)), Color = Color3.fromRGB(30, 28, 28), Material = Enum.Material.Slate })
-	end
-	scenery(model, { Name = "Flagpole", Size = Vector3.new(0.5, 12, 0.5), CFrame = CFrame.new(keep + Vector3.new(0, 52, 0)), Color = Color3.fromRGB(60, 50, 40), Material = Enum.Material.Wood })
-	scenery(model, { Name = "Flag", Size = Vector3.new(5, 3, 0.15), CFrame = CFrame.new(keep + Vector3.new(2.7, 56.2, 0)), Color = Color3.fromRGB(170, 40, 36), Material = Enum.Material.Fabric })
-	countryside(model, center, Random.new(11), WALL + 12, function(pos: Vector3): boolean
-		local d = pos - keep
-		return math.abs(d.X) < 28 and math.abs(d.Z) < 20
-	end)
-
-	-- breakable props: crate stacks in the corners of the ring, barrels by the rails, two market
-	-- tables with stools
-	for _, c in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
-		crateStack("Pit", CFrame.lookAt(center + c * 32, center), 3)
-	end
-	for _, d in { Vector3.new(0, 0, 1), Vector3.new(0, 0, -1), Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0) } do
-		local side = Vector3.new(d.Z, 0, -d.X)
-		PropService.Spot("Pit", "Barrel", CFrame.new(center + d * 36 + side * 1.4))
-		PropService.Spot("Pit", "Barrel", CFrame.new(center + d * 36 - side * 1.4))
-	end
-	for _, at in { Vector3.new(28, 0, -12), Vector3.new(-28, 0, 12) } do
-		local pos = center + at
-		PropService.Spot("Pit", "Table", CFrame.lookAt(pos, pos + Vector3.new(0, 0, 1)))
-		for _, o in { Vector3.new(0, 0, 3.6), Vector3.new(0, 0, -3.6) } do
-			PropService.Spot("Pit", "Chair", CFrame.lookAt(pos + o, pos))
-		end
-	end
-	-- hazard: a fire pit in the middle of the ring (it sets you on fire)
-	firePit(model, center, 3.4)
-	model.Parent = root
-	return { name = "Pit", display = "The Courtyard", spawns = ring(center, 22, 8, 3.5), center = center, model = model }
 end
 
 -- Rooftop ----------------------------------------------------------------------------------
@@ -1506,7 +1209,6 @@ function MapBuilder.Build()
 	root = Instance.new("Folder")
 	root.Name = "Maps"
 	root.Parent = Workspace
-	MapBuilder.Maps.Pit = buildPit()
 	MapBuilder.Maps.Rooftop = buildRooftop()
 	MapBuilder.Maps.Office = buildOffice()
 	MapBuilder.Maps.Foundry = buildFoundry()
@@ -1525,7 +1227,7 @@ function MapBuilder.Build()
 end
 
 function MapBuilder.Get(name: string): MapInfo
-	return MapBuilder.Maps[name] or MapBuilder.Maps.Pit
+	return MapBuilder.Maps[name] or MapBuilder.Maps.Rooftop
 end
 
 return MapBuilder
