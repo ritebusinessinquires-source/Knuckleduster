@@ -2,7 +2,7 @@
 -- Moves: Move spins win preset moves from the pool (shared/MovePool), and up to four owned moves
 -- go on the R / T / C / X hotbar. Spins come from killstreaks (RoundService), level-ups
 -- (ProfileService), the starting gift, codes and the tutorial, and developer products
--- (ShopService). Also game-pass ownership (VIP).
+-- (ShopService). Also game-pass ownership (VIP, Skip Spin).
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -14,6 +14,7 @@ local MovePool = require(Shared.MovePool)
 local Remotes = require(Shared.Remotes)
 local Types = require(Shared.Types)
 
+local Analytics = require(script.Parent.Analytics)
 local ProfileService = require(script.Parent.ProfileService)
 local RateLimiter = require(script.Parent.RateLimiter)
 
@@ -114,6 +115,10 @@ function MoveService.Spin(player: Player): { [string]: any }
 			end
 		end
 	end)
+	Analytics.Step(player, "Moves", "Spun")
+	if slot then
+		Analytics.Step(player, "Moves", "Equipped") -- (the move went straight onto a free key)
+	end
 	return result(true, nil, { id = id, rarity = MovePool.Rarity[id], slot = slot })
 end
 
@@ -137,6 +142,9 @@ function MoveService.EquipSlot(player: Player, slot: any, id: any): { [string]: 
 		end
 		data.slots[slot] = id
 	end)
+	if id ~= "" then
+		Analytics.Step(player, "Moves", "Equipped")
+	end
 	return result(true)
 end
 
@@ -158,6 +166,10 @@ function MoveService.Start()
 			for name, id in Config.GamePasses :: any do
 				if id == passId then
 					MoveService.MarkPass(player, name)
+					Analytics.Step(player, "Shop", "Bought")
+					if name == "SkipSpin" then
+						Analytics.Step(player, "SkipSpin", "Bought")
+					end
 				end
 			end
 			ProfileService.Update(player, function() end)

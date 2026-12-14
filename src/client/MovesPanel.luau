@@ -5,9 +5,13 @@
 -- cards that slows onto the move the server picked, then the move plays in the preview. Any
 -- owned move can be previewed and put on a key; locked ones show greyed out under a padlock.
 -- During a spin the whole screen behind the reel dims (a ScreenGui of its own above the menu);
--- the reel itself stays bright and ticks as each card passes the marker. Every card and button
--- ticks under the mouse and clicks; a refused spin or equip buzzes, an equip clanks.
+-- the reel itself stays bright and ticks as each card passes the marker. Its Skip button (the Skip
+-- Spin game pass) jumps straight to the result; without the pass it offers the pass, and skips as
+-- soon as it's bought. Every card and button ticks under the mouse and clicks; a refused spin or
+-- equip buzzes, an equip clanks.
 
+local GuiService = game:GetService("GuiService")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -25,6 +29,7 @@ local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
 local Device = require(script.Parent.Device)
+local Funnel = require(script.Parent.Funnel)
 local IconRenderer = require(script.Parent.IconRenderer)
 local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
@@ -385,9 +390,56 @@ local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
 	})
 	-- land the winner's centre (a little off-centre at random) under the marker
 	local winCenter = (winAt - 1) * (CARD_W + CARD_GAP) + CARD_W / 2 + rand:NextNumber(-CARD_W * 0.35, CARD_W * 0.35)
+	local landAt = UDim2.fromOffset(REEL_W / 2 - winCenter, 6)
 	local tween = TweenService:Create(strip, TweenInfo.new(4.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-		Position = UDim2.fromOffset(REEL_W / 2 - winCenter, 6),
+		Position = landAt,
 	})
+	-- Skip (the Skip Spin pass): cancels the roll, so the reel lands at once. Without the pass it
+	-- shows a padlock and offers the pass; buying it mid-roll skips straight away.
+	local passId = (Config.GamePasses :: any).SkipSpin or 0
+	local ownsSkip = State.Profile ~= nil and State.Profile.passes ~= nil and State.Profile.passes.SkipSpin == true
+	local landed = false
+	local skip = UI.iconButton(if ownsSkip then "Next" else "Padlock", "SKIP", {
+		Name = "SkipSpin",
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -18, 1, -14),
+		Size = UDim2.fromOffset(124, 40),
+		TextSize = 18,
+		Visible = ownsSkip or passId ~= 0,
+		Parent = panel,
+	})
+	local function skipNow()
+		if not landed then
+			landed = true
+			tween:Cancel() -- (Completed fires, and the code below lands the reel)
+		end
+	end
+	skip.Activated:Connect(function()
+		if ownsSkip then
+			skipNow()
+		elseif passId ~= 0 then
+			Funnel.Step("SkipSpin", "Prompted")
+			MarketplaceService:PromptGamePassPurchase(Players.LocalPlayer, passId)
+		end
+	end)
+	local bought = MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(who, id, didBuy)
+		if who == Players.LocalPlayer and id == passId and didBuy then
+			ownsSkip = true
+			local icon = skip:FindFirstChild("Icon")
+			if icon and icon:IsA("ImageLabel") then
+				UI.setIcon(icon, "Next")
+			end
+			skipNow()
+		end
+	end)
+	if not ownsSkip and passId ~= 0 then
+		Funnel.Step("SkipSpin", "Offered")
+	end
+	-- a controller's A presses Skip while the reel rolls (the menu's selection comes back after)
+	local wasSelected = GuiService.SelectedObject
+	if Device.Kind() == "Gamepad" and skip.Visible then
+		GuiService.SelectedObject = skip
+	end
 	Sfx.Play("Roll")
 	tween:Play()
 	-- a tick each time a card crosses the marker (rising a little as the reel slows)
@@ -401,8 +453,17 @@ local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
 			lastCard = under
 		end
 	end)
-	tween.Completed:Wait()
+	if tween.PlaybackState == Enum.PlaybackState.Playing then
+		tween.Completed:Wait()
+	end
+	landed = true
 	ticker:Disconnect()
+	bought:Disconnect()
+	strip.Position = landAt
+	skip.Visible = false
+	if GuiService.SelectedObject == skip then
+		GuiService.SelectedObject = if wasSelected and wasSelected.Parent then wasSelected else nil
+	end
 	local move = MovePool.ById[winner]
 	result.Text = `NEW MOVE: {if move then move.name else winner} · {rarityOf(winner)}`
 	result.TextColor3 = colorOf(winner)

@@ -367,7 +367,7 @@ type RailButton = { button: TextButton, icon: ImageLabel, name: TextLabel, key: 
 
 -- `action` names the key hint (Device.Label); "" for none.
 local function railButton(parent: Instance, icon: string, name: string, action: string, order: number, onClick: () -> ()): RailButton
-	local b = UI.button("", { Size = UDim2.fromOffset(RAIL_SIZE, RAIL_SIZE), LayoutOrder = order, Parent = parent }, onClick)
+	local b = UI.button("", { Name = `Rail{icon}`, Size = UDim2.fromOffset(RAIL_SIZE, RAIL_SIZE), LayoutOrder = order, Parent = parent }, onClick)
 	local img = UI.icon(icon, { Parent = b })
 	local label = UI.label(name, {
 		AnchorPoint = Vector2.new(0.5, 1),
@@ -469,8 +469,8 @@ end
 -- Controls panel --------------------------------------------------------------------------
 -- The controls for the device in use (client/Device), rebuilt when it changes. Right of centre;
 -- on a touch screen at the top centre, clear of the touch buttons down the right (on a phone the
--- panel is taller than the room above them), and shut until the rail's Controls button opens it:
--- open, it would cover a good part of a phone's screen.
+-- panel is taller than the room above them). Shut until the rail's Controls button (or H) opens
+-- it, on every device.
 
 local HELP_WIDTH = 340
 local HELP_PAD_X = 22 -- px inside the steel border
@@ -482,7 +482,7 @@ local function buildHelp()
 		BackgroundColor3 = T.Panel,
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(HELP_WIDTH, 120),
-		Visible = Device.Kind() ~= "Touch",
+		Visible = false,
 		Parent = gui,
 	})
 	helpPanel = help
@@ -801,6 +801,7 @@ function HUD.Start()
 	local SLOT = Vector2.new(108, 134) -- px, a slot
 	local WELL = 90 -- px, the icon's well
 	local slotBar = UI.new("Frame", {
+		Name = "Hotbar",
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 1),
 		Position = UDim2.new(0.5, 0, 1, -12),
@@ -819,6 +820,7 @@ function HUD.Start()
 	local slotUis: { SlotUI } = {}
 	for i = 1, #Styles.SlotKeys do
 		local btn: TextButton = UI.new("TextButton", {
+			Name = `Slot{i}`,
 			Text = "",
 			AutoButtonColor = false,
 			BackgroundColor3 = T.Panel2,

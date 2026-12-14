@@ -1,6 +1,6 @@
 --!strict
 -- Progression and shop: cosmetics and side-grade upgrades bought with Cash, build rolls (Cash),
--- Move spins as developer products (Robux) and the VIP pass, redeem codes and the tutorial's
+-- Move spins as developer products (Robux) and the game passes, redeem codes and the tutorial's
 -- one-time gifts. Also pushes the client-facing profile view.
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -11,8 +11,10 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
+local Funnels = require(Shared.Funnels)
 local Remotes = require(Shared.Remotes)
 
+local Analytics = require(script.Parent.Analytics)
 local MoveService = require(script.Parent.MoveService)
 local ProfileService = require(script.Parent.ProfileService)
 local RateLimiter = require(script.Parent.RateLimiter)
@@ -23,6 +25,10 @@ local function view(player: Player): { [string]: any }?
 	local d = ProfileService.Get(player)
 	if not d then
 		return nil
+	end
+	local passes = {}
+	for name in Config.GamePasses :: { [string]: number } do
+		passes[name] = MoveService.OwnsPass(player, name)
 	end
 	return {
 		cash = d.cash,
@@ -39,9 +45,7 @@ local function view(player: Player): { [string]: any }?
 		stats = d.stats,
 		codes = d.codes,
 		tutorial = d.tutorial,
-		passes = {
-			VIP = MoveService.OwnsPass(player, "VIP"),
-		},
+		passes = passes, -- name -> owned, for every pass in Config.GamePasses (VIP, SkipSpin)
 		passIds = Config.GamePasses,
 	}
 end
@@ -179,6 +183,7 @@ local function processReceipt(info: { [string]: any }): Enum.ProductPurchaseDeci
 		end)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
+	Analytics.Step(player, "Shop", "Bought")
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
@@ -320,6 +325,7 @@ function ShopService.Tutorial(player: Player, action: any): { [string]: any }
 				data.spins = math.max(data.spins, Config.TutorialSpins)
 			end)
 		end
+		Analytics.Onboarding(player, 2) -- "Tutorial started" (new players only)
 		ShopService.TutorialArea(player, true)
 		return result(true)
 	elseif action == "Leave" then
@@ -331,6 +337,7 @@ function ShopService.Tutorial(player: Player, action: any): { [string]: any }
 				data.tutorial = "done"
 				data.cash += Config.TutorialCash
 			end)
+			Analytics.Onboarding(player, Funnels.TutorialDone)
 			return { ok = true, cash = Config.TutorialCash }
 		end
 		return result(true)

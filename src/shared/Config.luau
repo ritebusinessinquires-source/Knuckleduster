@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 56 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 57 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -50,11 +50,11 @@ Config.ClothWrap = 2
 Config.ClothFlip = 0
 
 -- Admin tuning menu (F2; shared/Tuning) ---------------------------------------
--- Who may change the physics live for a whole server. TuningForEveryone: everybody (fine while the
--- experience is private; turn it off before it goes public). Otherwise: in a group-owned game,
+-- Who may change the physics live for a whole server. TuningForEveryone: everybody (only for
+-- private testing: off since build 57, ready to go public). Otherwise: in a group-owned game,
 -- members at AdminGroupRank or above (254 = Admin, 255 = Owner by default); in a user-owned game,
 -- the owner; anyone in AdminUserIds; everyone in Studio.
-Config.TuningForEveryone = true
+Config.TuningForEveryone = false
 Config.AdminGroupRank = 254
 Config.AdminUserIds = {} :: { number }
 
@@ -463,12 +463,15 @@ Config.BuildEffects = {
 -- the Dashboard (made through Open Cloud in build 44).
 Config.GamePasses = {
 	VIP = 2121365414, -- 149 Robux: gold [VIP] chat tag
+	SkipSpin = 2121403383, -- 49 Robux: a Skip button on the Move spin's reel (build 57)
 }
 Config.GamePassPrices = {
 	VIP = 149,
+	SkipSpin = 49,
 }
 Config.GamePassIcons = {
 	VIP = 124792390616707,
+	SkipSpin = 126172559473246,
 }
 -- Developer products that sell Move spins.
 Config.SpinProducts = {

@@ -25,6 +25,7 @@ local MovePool = require(Shared.MovePool)
 local Remotes = require(Shared.Remotes)
 
 local Device = require(script.Parent.Device)
+local Funnel = require(script.Parent.Funnel)
 local MovesPanel = require(script.Parent.MovesPanel)
 local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
@@ -53,6 +54,7 @@ local chips: Frame
 local tabButtons: { [string]: TextButton } = {}
 local tabKeys: { TextLabel } = {}
 local currentTab = "Moves"
+local shownTab: string? = nil -- the tab on show since the window opened (nil while it's shut)
 local TABS = { "Moves", "Build", "Shop", "Codes" }
 local renderers: { [string]: (Frame) -> () } = {}
 local render: () -> ()
@@ -370,6 +372,7 @@ renderers.Shop = function(frame)
 		local label = if id == 0 then "Coming soon" elseif product.robux then `{product.robux} Robux` else "Buy"
 		row(`Spins{i}`, product.name, `{product.spins} spin{if product.spins == 1 then "" else "s"} for Menu > Moves`, label, id ~= 0, function()
 			if id ~= 0 then
+				Funnel.Step("Shop", "Prompted")
 				MarketplaceService:PromptProductPurchase(player, id)
 			else
 				Sfx.Play("Error")
@@ -386,12 +389,14 @@ renderers.Shop = function(frame)
 		local label = if owned then "Owned" elseif id == 0 then "Coming soon" elseif price then `{price} Robux` else "Buy"
 		row(`Pass{name}`, title, desc, label, id ~= 0 and not owned, function()
 			if id ~= 0 and not owned then
+				Funnel.Step("Shop", "Prompted")
 				MarketplaceService:PromptGamePassPurchase(player, id)
 			else
 				Sfx.Play("Error")
 			end
 		end, { image = Config.GamePassIcons[name], icon = "Star" })
 	end
+	pass("SkipSpin", "Skip Spin", "A Skip button on the Move spin: see what you won straight away")
 	pass("VIP", "VIP", "A gold [VIP] tag on your chat messages (cosmetic)")
 
 	section("Cosmetics · purely visual")
@@ -837,6 +842,13 @@ render = function()
 	local f = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = body })
 	renderers[currentTab](f)
 	reselect(was)
+	if currentTab ~= shownTab then
+		-- (analytics: the Shop and Moves funnels start where their tab is opened)
+		shownTab = currentTab
+		if currentTab == "Shop" or currentTab == "Moves" then
+			Funnel.Step(currentTab, "Opened")
+		end
+	end
 	Menu.TabChanged:Fire(currentTab)
 end
 
@@ -876,6 +888,7 @@ function Menu.Close(sound: string?)
 		Sfx.Play(sound or "Close")
 	end
 	window.Visible = false
+	shownTab = nil
 	State.SetUIOpen(false)
 	bindTabs(false)
 	local sel = GuiService.SelectedObject

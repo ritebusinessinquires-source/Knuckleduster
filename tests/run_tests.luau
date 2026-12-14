@@ -1263,5 +1263,38 @@ do
 	end
 end
 
+-- analytics funnels (shared/Funnels): the onboarding steps line up with the tutorial's ten, the
+-- named steps sit where the server logs them, and a client can only report steps that exist
+do
+	local Funnels = shim.require("Funnels")
+	local bad = 0
+	local O = Funnels.Onboarding
+	if Funnels.TutorialFirst + Funnels.TutorialSteps ~= Funnels.TutorialDone or O[Funnels.TutorialDone] ~= "Tutorial finished" then
+		print("funnels: the tutorial's steps don't end at 'Tutorial finished'")
+		bad += 1
+	end
+	if O[1] ~= "Joined" or O[2] ~= "Tutorial started" or O[Funnels.FirstKnockout] ~= "First knockout" or #O ~= Funnels.FirstKnockout then
+		print("funnels: the onboarding steps the server logs by number have moved")
+		bad += 1
+	end
+	for funnel, steps in Funnels.FromClient do
+		local all = Funnels.Recurring[funnel]
+		for step in steps do
+			if not all or not table.find(all, step) then
+				print(`funnels: a client may report {funnel}/{step}, which isn't a step`)
+				bad += 1
+			end
+		end
+		if all and steps[all[#all]] then
+			print(`funnels: a client may not report {funnel}'s last step (the purchase or the result)`)
+			bad += 1
+		end
+	end
+	failures += bad
+	if bad == 0 then
+		print(`funnels ok ({#O} onboarding steps)`)
+	end
+end
+
 if failures > 0 then error(failures .. " failures") end
 print("ALL TESTS PASSED")

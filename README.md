@@ -25,7 +25,7 @@ and new players start in a tutorial ring where the tutorial plays by itself: spi
 | `src/server` | `ServerScriptService.Server` | Combat authority, profiles, Move spins and equipping, map cycle and vote, points and killstreaks, bots, shop (build rolls, spin products, codes, tutorial rewards), map builder (with backdrops and hazards), breakable props, slams (walls and floors), hazards (`HazardService`) |
 | `src/client` | `StarterPlayerScripts.Client` | Procedural fighter driver, input for keyboard and mouse, controller and touch (`InputController`, `Device`), camera (lock-on dot), HUD (left rail, level gauge, map timer), menu (Moves, Build, Shop, Codes), Moves panel (spin reel, preview), tutorial, the steel UI toolkit and its art (`UI`, `UIAssets`), punch dust (`Dust`), sounds (`Sfx`, `FighterSounds`) |
 | `tests` | — | Runs the pure shared modules under plain Luau |
-| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`); `make_sfx.py`: the sound sprite (the synthesized effects in one uploaded audio asset; offsets in `client/Sfx`; hits, menu sounds, punch dust and the knockout and kill sounds use recordings from Roblox's sound library); `make_ui_art.py`: the riveted-steel frames and stamped-steel icon sheet, drawn from scratch and uploaded (it writes `client/UIAssets`); `smoke_test.py` + `smoke_server.luau`: headless server boot check; `check_nesting.py`: missing-`end` check |
+| `tools` | — | `make_skinned_body.py`: the skinned body meshes that stretch round the joints (uploaded to the game's group; ids in `Body.SkinMeshes`); `make_body_meshes.py`: the older rounded, knuckled block meshes used if those can't load (`Body.RoundMeshes`); `make_sfx.py`: the sound sprite (the synthesized effects in one uploaded audio asset; offsets in `client/Sfx`; hits, menu sounds, punch dust and the knockout and kill sounds use recordings from Roblox's sound library); `make_ui_art.py`: the riveted-steel frames and stamped-steel icon sheet, drawn from scratch and uploaded (it writes `client/UIAssets`); `make_store_art.py`: the Skip Spin pass icon, an experience icon and the two store thumbnails (written to `docs/store/`); `smoke_test.py` + `smoke_server.luau`: headless server boot check; `check_nesting.py`: missing-`end` check |
 
 ## Build
 
@@ -66,12 +66,10 @@ curl -X POST "https://apis.roblox.com/universes/v1/10784154856/places/1159028398
 
 ## Before launch
 
-- The VIP game pass and the Move spin developer products (1, 5 and 12 spins) exist and are on sale;
-  their IDs are in `src/shared/Config.luau` (`GamePasses`, `SpinProducts`). Test a purchase.
-- Turn `Config.TuningForEveryone` off.
-- Enable API access to DataStores is automatic for published games; in Studio turn on
-  *Game Settings → Security → Enable Studio Access to API Services* to test saving.
-- Add an icon and thumbnails, and enable console in the experience settings once the
-  content questionnaire is done.
+The full checklist, with what is already done, is in [`docs/LAUNCH.md`](docs/LAUNCH.md). In short:
+
+- Upload the thumbnails in `docs/store/` on the Creator Dashboard, and fill in the content questionnaire.
+- Test a purchase of each pass and spin pack (ids in `src/shared/Config.luau`: `GamePasses`, `SpinProducts`).
 - Play it on a phone, a tablet and a console (or a controller on PC): the controller and touch
   controls have only been run against a mock of Roblox's API.
+- Then make the experience public, and watch Analytics → Funnels.

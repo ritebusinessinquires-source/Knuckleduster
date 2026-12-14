@@ -24,6 +24,7 @@ local PropService = require(script.Parent.PropService)
 local SlamService = require(script.Parent.SlamService)
 local WindowService = require(script.Parent.WindowService)
 local HazardService = require(script.Parent.HazardService)
+local Analytics = require(script.Parent.Analytics)
 
 MapBuilder.Build()
 if Config.SkinnedBodies then
@@ -55,4 +56,5 @@ for _, spot in MapBuilder.TutorialDummySpots do
 	table.insert(dummySpots, spot) -- (the tutorial ring's)
 end
 BotService.Start(dummySpots, MapBuilder.BotSpot)
+Analytics.Start() -- funnels (before profiles load: a new player's first step is the load)
 ProfileService.Start() -- last: loading profiles triggers spawning

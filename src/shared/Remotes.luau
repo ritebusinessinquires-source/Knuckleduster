@@ -36,6 +36,7 @@ local EVENTS = {
 	"Points", -- S->C attacker: you downed someone (title, victim, point lines, killstreak, spins won)
 	"LifeOver", -- S->C you went out: points, best killstreak and Move spins this life
 	"LevelUp", -- S->C level reached, Move spins it gave
+	"Funnel", -- C->S an analytics funnel step only the client sees (funnel, step): server/Analytics checks it
 }
 
 local FUNCTIONS = {

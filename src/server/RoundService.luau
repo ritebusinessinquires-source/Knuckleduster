@@ -11,9 +11,11 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
+local Funnels = require(Shared.Funnels)
 local Points = require(Shared.Points)
 local Remotes = require(Shared.Remotes)
 
+local Analytics = require(script.Parent.Analytics)
 local BotService = require(script.Parent.BotService)
 local CharacterService = require(script.Parent.CharacterService)
 local CombatService = require(script.Parent.CombatService)
@@ -169,6 +171,7 @@ local function onDown(attacker: CombatService.Fighter?, victim: CombatService.Fi
 		return
 	end
 	local player = attacker.player :: Player
+	Analytics.Onboarding(player, Funnels.FirstKnockout) -- (new players only, once)
 	local key = `{player.UserId}:{victim.model.Name}`
 	local n = (state.farm[key] or 0) + 1
 	state.farm[key] = n

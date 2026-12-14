@@ -16,11 +16,16 @@
 -- the top, off the thumbstick. With a controller, the card's button is selected when there's
 -- one to press, and stays selected until it's pressed. It pops up and shuts with a sound and
 -- ticks off each step.
+-- Each step points the way (client/Spotlight): the button to press next glows amber and, in the
+-- menu steps, the rest of the screen dims round it; in the fighting steps the nearest dummy is
+-- outlined amber, and on a touch screen the pad to use glows. The last card's Fight! button gets
+-- the spotlight too. Each finished step is an onboarding funnel step (client/Funnel).
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
@@ -29,9 +34,11 @@ local Remotes = require(Shared.Remotes)
 local CameraController = require(script.Parent.CameraController)
 local Device = require(script.Parent.Device)
 local FighterController = require(script.Parent.FighterController)
+local Funnel = require(script.Parent.Funnel)
 local Menu = require(script.Parent.Menu)
 local MovesPanel = require(script.Parent.MovesPanel)
 local Sfx = require(script.Parent.Sfx)
+local Spotlight = require(script.Parent.Spotlight)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
 
@@ -47,6 +54,9 @@ type Step = {
 	text: Says,
 	enter: (() -> ())?,
 	done: () -> boolean,
+	spot: (() -> GuiObject?)?, -- the button to press (Spotlight), found again every frame
+	dim: boolean?, -- dim the rest of the screen round it
+	dummy: boolean?, -- outline the nearest dummy
 }
 
 local gui: ScreenGui? = nil
@@ -110,6 +120,67 @@ local function invoke(action: string): { [string]: any }
 	return if ok and type(r) == "table" then r else { ok = false }
 end
 
+-- Pointers (client/Spotlight) ----------------------------------------------------------------
+
+-- A GuiObject by name somewhere on one of the player's screens.
+local function onScreen(screen: string, name: string): GuiObject?
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	local g = playerGui and playerGui:FindFirstChild(screen)
+	local found = g and g:FindFirstChild(name, true)
+	return if found and found:IsA("GuiObject") then found else nil
+end
+
+-- The way into Moves: the menu's Moves tab while it's open, else the rail's Moves button.
+local function movesButton(): GuiObject?
+	if Menu.IsOpen() then
+		return onScreen("KD_Menu", "TabMoves")
+	end
+	return onScreen("KD_HUD", "RailMoves")
+end
+
+local function inMoves(): boolean
+	return Menu.IsOpen() and Menu.Tab() == "Moves"
+end
+
+-- A touch screen's pad (client/InputController names them); nothing on other devices.
+local function pad(name: string): GuiObject?
+	return if Device.Kind() == "Touch" then onScreen("KD_Touch", name) else nil
+end
+
+-- The hotbar slot holding a move (the first one).
+local function equippedSlot(): GuiObject?
+	for i, id in profile().slots or {} do
+		if type(id) == "string" and id ~= "" then
+			return onScreen("KD_HUD", `Slot{i}`)
+		end
+	end
+	return nil
+end
+
+-- The training dummy nearest the player (the tutorial ring's), within reach of the ring.
+local function nearestDummy(): Instance?
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then
+		return nil
+	end
+	local best: Model? = nil
+	local bestD = 90
+	for _, folderName in { "Bots", "TrainingBots" } do
+		local folder = Workspace:FindFirstChild(folderName)
+		for _, m in if folder then folder:GetChildren() else {} do
+			local r = m:FindFirstChild("HumanoidRootPart")
+			if m:IsA("Model") and m.Name == "Training Dummy" and r and r:IsA("BasePart") then
+				local d = (r.Position - root.Position).Magnitude
+				if d < bestD then
+					best, bestD = m, d
+				end
+			end
+		end
+	end
+	return best
+end
+
 -- The same words whatever the input.
 local function same(text: string): Says
 	return { Keyboard = text, Gamepad = text, Touch = text }
@@ -140,6 +211,8 @@ local STEPS: { Step } = {
 		done = function()
 			return Menu.IsOpen() and Menu.Tab() == "Moves"
 		end,
+		spot = movesButton,
+		dim = true,
 	},
 	{
 		title = "Spin for starter moves",
@@ -157,6 +230,13 @@ local STEPS: { Step } = {
 			local spins = profile().spins or 0
 			return not MovesPanel.Busy() and (seen.won >= 2 or (seen.won >= 1 and spins <= 0) or (spins <= 0 and count(profile().ownedMoves) > 0))
 		end,
+		spot = function()
+			if MovesPanel.Busy() then
+				return nil -- (the reel dims the screen itself)
+			end
+			return if inMoves() then onScreen("KD_Menu", "Spin") else movesButton()
+		end,
+		dim = true,
 	},
 	{
 		title = "Equip a move",
@@ -168,6 +248,24 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.equipped or anyEquipped()
 		end,
+		spot = function()
+			if not inMoves() then
+				return movesButton()
+			end
+			-- the keys under the preview once a won move is in it, else a won move to pick
+			local keys = onScreen("KD_Menu", "Keys")
+			if keys and keys:FindFirstChild("Key1", true) then
+				return keys
+			end
+			for id in profile().ownedMoves or {} do
+				local card = onScreen("KD_Menu", `Move{id}`)
+				if card then
+					return card
+				end
+			end
+			return nil
+		end,
+		dim = true,
 	},
 	{
 		title = "Swing a fist",
@@ -184,6 +282,10 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.holdHits >= 2
 		end,
+		spot = function()
+			return pad("Right fist")
+		end,
+		dummy = true,
 	},
 	{
 		title = "Lock on",
@@ -195,6 +297,10 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.locked
 		end,
+		spot = function()
+			return pad("Right fist")
+		end,
+		dummy = true,
 	},
 	{
 		title = "Jab",
@@ -206,6 +312,10 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.jab
 		end,
+		spot = function()
+			return pad("Right fist")
+		end,
+		dummy = true,
 	},
 	{
 		title = "Kick",
@@ -217,6 +327,10 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.kick
 		end,
+		spot = function()
+			return pad("Kick")
+		end,
+		dummy = true,
 	},
 	{
 		title = "Your new move",
@@ -228,6 +342,8 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.slot or not anyEquipped()
 		end,
+		spot = equippedSlot,
+		dummy = true,
 	},
 	{
 		title = "Grab",
@@ -239,6 +355,10 @@ local STEPS: { Step } = {
 		done = function()
 			return FighterController.Gripping("Left") or FighterController.Gripping("Right")
 		end,
+		spot = function()
+			return pad("Grab")
+		end,
+		dummy = true,
 	},
 	{
 		title = "Advanced: flying kick",
@@ -250,6 +370,11 @@ local STEPS: { Step } = {
 		done = function()
 			return seen.flyingHit or seen.airKicks >= 4 -- (four tries: good enough)
 		end,
+		spot = function()
+			-- (on a touch screen: Jump, then Kick once in the air)
+			return pad(if FighterController.Airborne() then "Kick" else "Jump")
+		end,
+		dummy = true,
 	},
 }
 
@@ -389,6 +514,7 @@ end
 
 local function hide()
 	shown = nil -- (first: with nothing shown, the selection isn't held on the card's button)
+	Spotlight.Clear()
 	local g = gui
 	if g and g.Enabled then
 		g.Enabled = false
@@ -428,12 +554,16 @@ local function run(id: number)
 	for i, step in STEPS do
 		resetSeen()
 		show(`STEP {i} OF {#STEPS}`, step.title, step.text, (i - 1) / #STEPS, nil, nil)
+		Spotlight.Set(step.spot, step.dim)
+		Spotlight.World(if step.dummy then nearestDummy else nil)
 		if step.enter then
 			step.enter()
 		end
 		if not waitUntil(id, step.done) then
 			return
 		end
+		Spotlight.Clear()
+		Funnel.Step("Onboarding", i)
 		Sfx.Play("Points")
 		task.wait(0.5)
 		if running ~= id then
@@ -447,6 +577,9 @@ local function run(id: number)
 	show("TUTORIAL COMPLETE", "You're ready!", same(`Now go win some fights.{paid} Level up and go on killstreaks for more Move spins; the Training gym is open whenever you want to practise.`), 1, "Fight!", function()
 		finished = true
 	end)
+	Spotlight.Set(function()
+		return mainButton
+	end, true)
 	waitUntil(id, function()
 		return finished
 	end)
