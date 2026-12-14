@@ -1,20 +1,25 @@
 --!strict
--- In-fight HUD (Half Punch look): gold-framed button bar, a controls panel (H), kill feed, your
--- level and XP bar with the time left on this map (top right), the map vote that pops up for the
--- last seconds of every map cycle (play never stops: no scores, no winners), points popups for
--- every enemy you down ("KNOCKED OUT name", "+20 Knock out", "3x KILLSTREAK", "+1 Move spin"),
--- level-up popups, the spins a life's killstreak earned when it ends, the knockdown / get-up
--- prompt, a body-silhouette injury icon (each part coloured by how hurt it is:
--- shared/Injury.luau), the R T C X hotbar and effects. Punches and impacts make no particles; only
--- slams into walls or floors (and falls) throw up dust and debris, and breaking props splinter.
--- Health is never shown, and hits pop up no numbers (a killing blow kills you wherever it lands).
+-- In-fight HUD, in riveted steel (client/UI): a rail of icon buttons centred on the left edge
+-- (Menu, Moves, Training or Back to Arena, Controls, and Admin for admins), each with its key on
+-- the device in use (client/Device); a controls panel listing that device's controls (H or the
+-- Controls button hides it); kill feed; your level and XP bar with the time left on this map (top
+-- right); the map vote that pops up for the last seconds of every map cycle (play never stops: no
+-- scores, no winners; a controller's Select reaches it); points popups for every enemy you down
+-- ("KNOCKED OUT name", "+20 Knock out", "3x KILLSTREAK", "+1 Move spin"); level-up popups; the
+-- spins a life's killstreak earned when it ends; the knockdown / get-up prompt; a body-silhouette injury icon (each part coloured
+-- by how hurt it is: shared/Injury.luau); the four-move hotbar with each slot's key; and effects.
+-- Punches throw up their dust in client/Dust; here only slams into walls or floors (and falls)
+-- throw up dust and debris, and breaking props splinter. Health is never shown, and hits pop up
+-- no numbers (a killing blow kills you wherever it lands). The HUD scales to fit the screen
+-- (UI.autoScale); on a touch screen the rail shrinks to icons and stays above the thumbstick, and
+-- the controls panel starts shut and opens at the top centre, out of the way of the touch buttons.
 
 local Debris = game:GetService("Debris")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -26,8 +31,10 @@ local MovePool = require(Shared.MovePool)
 local Remotes = require(Shared.Remotes)
 local Styles = require(Shared.Styles)
 
+local Device = require(script.Parent.Device)
 local FighterController = require(script.Parent.FighterController)
 local IconRenderer = require(script.Parent.IconRenderer)
+local InputController = require(script.Parent.InputController)
 local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
@@ -45,15 +52,19 @@ local gui: ScreenGui
 local toastHolder: Frame
 local helpPanel: Frame? = nil
 local flashFrame: Frame? = nil
+local toasts: { GuiObject } = {}
+local toastOrder = 0
 
-local GOLD = Color3.fromRGB(226, 182, 88)
-local GOLD_DARK = Color3.fromRGB(150, 104, 36)
-local WOOD = Color3.fromRGB(46, 32, 24)
-local MEDIEVAL = Enum.Font.Fantasy
+local SPIN_COLOR = Color3.fromRGB(120, 200, 255)
+local STREAK_COLOR = Color3.fromRGB(255, 130, 70)
 
--- dark plank with a gold frame (the top buttons and corners)
-local function goldFrame(g: GuiObject, thickness: number?)
-	UI.goldFrame(g, thickness, WOOD)
+local voteFocus: (() -> boolean)? = nil
+
+-- A controller's Select while the map vote is up puts the selection on the vote (A votes, B backs
+-- out) and returns true; false when there's no vote or the selection is on it already.
+function HUD.FocusVote(): boolean
+	local focus = voteFocus
+	return focus ~= nil and focus()
 end
 
 function HUD.ToggleHelp()
@@ -71,32 +82,45 @@ function HUD.Flash(strength: number)
 	TweenService:Create(f, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
 end
 
+-- A line on a steel plate under the top of the screen; it fades after a few seconds, and there
+-- are never more than five.
+local TOAST_SIZE = 17
+local TOAST_WIDTH = 640 -- px: longer lines wrap
 function HUD.Toast(text: string, color: Color3?)
 	if not toastHolder then
 		return
 	end
 	Sfx.Play(if color == T.Bad then "Error" else "Toast")
-	local l = UI.label(text, {
-		Size = UDim2.new(1, 0, 0, 30),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = T.Bold,
-		TextSize = 18,
+	local oneLine = UI.textSize(text, TOAST_SIZE, T.Title)
+	local wrapAt = TOAST_WIDTH - 2 * UI.plateEnds(34) - 12
+	local bounds = if oneLine.X > wrapAt then UI.textSize(text, TOAST_SIZE, T.Title, wrapAt) else oneLine
+	local h = math.max(34, math.ceil(bounds.Y) + 14)
+	toastOrder += 1
+	local plate = UI.plate(text, {
+		Size = UDim2.fromOffset(math.max(160, math.ceil(bounds.X) + 2 * UI.plateEnds(h) + 12), h),
+		TextSize = TOAST_SIZE,
+		TextWrapped = true,
+		TextTruncate = Enum.TextTruncate.None,
 		TextColor3 = color or T.Text,
-		TextStrokeTransparency = 0.5,
+		LayoutOrder = toastOrder,
 		Parent = toastHolder,
 	})
+	table.insert(toasts, plate)
 	task.delay(3.5, function()
-		TweenService:Create(l, TweenInfo.new(0.4), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
-		task.wait(0.4)
-		l:Destroy()
+		if plate.Parent then
+			UI.fadeOut(plate, 0.4)
+			task.wait(0.4)
+		end
+		local i = table.find(toasts, plate)
+		if i then
+			table.remove(toasts, i)
+		end
+		plate:Destroy()
 	end)
-	local kids = toastHolder:GetChildren()
-	if #kids > 5 then
-		for _, k in kids do
-			if k:IsA("TextLabel") then
-				k:Destroy()
-				break
-			end
+	while #toasts > 5 do
+		local old = table.remove(toasts, 1)
+		if old then
+			old:Destroy()
 		end
 	end
 end
@@ -283,14 +307,15 @@ end
 type Silhouette = { frame: Frame, parts: { [string]: Frame } }
 local silhouette: Silhouette? = nil
 
-local SIL_PARTS = {
-	-- name, x, y, w, h (pixels in a 44 x 66 box)
-	{ "Head", 15, 0, 14, 13 },
-	{ "Torso", 11, 14, 22, 22 },
-	{ "LeftArm", 0, 14, 10, 22 },
-	{ "RightArm", 34, 14, 10, 22 },
-	{ "LeftLeg", 11, 37, 10, 29 },
-	{ "RightLeg", 23, 37, 10, 29 },
+type SilPart = { region: string, x: number, y: number, w: number, h: number }
+local SIL_PARTS: { SilPart } = {
+	-- (pixels in a 44 x 66 box)
+	{ region = "Head", x = 15, y = 0, w = 14, h = 13 },
+	{ region = "Torso", x = 11, y = 14, w = 22, h = 22 },
+	{ region = "LeftArm", x = 0, y = 14, w = 10, h = 22 },
+	{ region = "RightArm", x = 34, y = 14, w = 10, h = 22 },
+	{ region = "LeftLeg", x = 11, y = 37, w = 10, h = 29 },
+	{ region = "RightLeg", x = 23, y = 37, w = 10, h = 29 },
 }
 
 -- unhurt green, through amber, to red as hurt as it gets
@@ -327,220 +352,278 @@ local function flashSilhouette(pos: Vector3)
 	end
 end
 
--- Build -----------------------------------------------------------------------------------
+-- Left rail -------------------------------------------------------------------------------
+-- Square steel buttons down the middle of the left edge, each an icon over a short name with its
+-- key for the device in use. On a touch screen they're icons only and smaller, and the rail ends
+-- above the thumbstick, which has the bottom left of the screen.
 
-function HUD.Start()
-	gui = UI.new("ScreenGui", {
-		Name = "KD_HUD",
-		ResetOnSpawn = false,
-		IgnoreGuiInset = false,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		Parent = player:WaitForChild("PlayerGui"),
+local RAIL_SIZE = 58 -- px, a button
+local RAIL_TOUCH = 46 -- px, a button on a touch screen
+local RAIL_GAP = 8
+local RAIL_X = 10 -- px from the left edge
+local TOUCH_FLOOR = 0.58 -- of the screen's height: on a touch screen the rail ends above this
+
+type RailButton = { button: TextButton, icon: ImageLabel, name: TextLabel, key: TextLabel, action: string }
+
+-- `action` names the key hint (Device.Label); "" for none.
+local function railButton(parent: Instance, icon: string, name: string, action: string, order: number, onClick: () -> ()): RailButton
+	local b = UI.button("", { Size = UDim2.fromOffset(RAIL_SIZE, RAIL_SIZE), LayoutOrder = order, Parent = parent }, onClick)
+	local img = UI.icon(icon, { Parent = b })
+	local label = UI.label(name, {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -4),
+		Size = UDim2.new(1, -6, 0, 21),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = T.Title,
+		TextSize = 12,
+		TextWrapped = true,
+		LineHeight = 0.85,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.35,
+		Parent = b,
 	})
-
-	-- bottom-left: the body silhouette, nothing else
-	local silFrame = UI.new("Frame", {
-		BackgroundTransparency = 1,
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 18, 1, -20),
-		Size = UDim2.fromOffset(44, 66),
-		Parent = gui,
+	local key = UI.keycap("", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 5, 0, -5),
+		Size = UDim2.fromOffset(16, 15),
+		TextSize = 10,
+		ZIndex = 3,
+		Visible = false,
+		Parent = b,
 	})
-	local silParts: { [string]: Frame } = {}
-	for _, sp in SIL_PARTS do
-		silParts[sp[1]] = UI.new("Frame", {
-			BackgroundColor3 = T.Good,
-			BackgroundTransparency = 0.15,
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(sp[2], sp[3]),
-			Size = UDim2.fromOffset(sp[4], sp[5]),
-			Parent = silFrame,
-		}, { UI.corner(2), UI.stroke(Color3.new(0, 0, 0), 1, 0.4) })
-	end
-	silhouette = { frame = silFrame, parts = silParts }
+	return { button = b, icon = img, name = label, key = key, action = action }
+end
 
-	-- top centre: gold-framed button bar (Half Punch style)
-	local buttons = UI.new("Frame", {
-		BackgroundTransparency = 1,
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 8),
-		Size = UDim2.fromOffset(700, 38),
-		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center) })
-	local function topButton(text: string, width: number, order: number): TextButton
-		local b = UI.button(text, {
-			Size = UDim2.fromOffset(width, 34),
-			Font = MEDIEVAL,
-			TextSize = 18,
-			TextColor3 = Color3.fromRGB(255, 240, 210),
-			TextStrokeTransparency = 0.5,
-			LayoutOrder = order,
-			Parent = buttons,
-		})
-		goldFrame(b)
-		return b
+-- Size and place the rail for the device in use, and show each button's key on it.
+local function layRail(rail: Frame, buttons: { RailButton })
+	local kind = Device.Kind()
+	local touch = kind == "Touch"
+	local size = if touch then RAIL_TOUCH else RAIL_SIZE
+	local shown = 0
+	for _, rb in buttons do
+		rb.button.Size = UDim2.fromOffset(size, size)
+		rb.name.Visible = not touch
+		if touch then
+			rb.icon.AnchorPoint = Vector2.new(0.5, 0.5)
+			rb.icon.Position = UDim2.fromScale(0.5, 0.5)
+			rb.icon.Size = UDim2.fromOffset(30, 30)
+		else
+			rb.icon.AnchorPoint = Vector2.new(0.5, 0)
+			rb.icon.Position = UDim2.new(0.5, 0, 0, 5)
+			rb.icon.Size = UDim2.fromOffset(28, 28)
+		end
+		local key = if touch or rb.action == "" then "" else Device.Label(rb.action, kind)
+		rb.key.Text = key
+		rb.key.Visible = key ~= ""
+		if rb.button.Visible then
+			shown += 1
+		end
 	end
-	topButton("Menu [M]", 110, 1).Activated:Connect(function()
+	local h = shown * size + math.max(0, shown - 1) * RAIL_GAP
+	rail.Size = UDim2.fromOffset(size, h)
+	rail.Position = if touch then UDim2.new(0, RAIL_X, TOUCH_FLOOR, -h / 2) else UDim2.new(0, RAIL_X, 0.5, 0)
+end
+
+local function buildRail()
+	local rail = UI.new("Frame", {
+		Name = "Rail",
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, RAIL_X, 0.5, 0),
+		Parent = gui,
+	}, { UI.list(Enum.FillDirection.Vertical, RAIL_GAP, Enum.HorizontalAlignment.Left) :: Instance })
+	local menu = railButton(rail, "Menu", "Menu", "Menu", 1, function()
 		HUD.OnMenu()
 	end)
-	topButton("Moves", 110, 2).Activated:Connect(function()
+	local moves = railButton(rail, "Moves", "Moves", "", 2, function()
 		HUD.OnMoves()
 	end)
-	local trainBtn = topButton("Training", 140, 3)
-	topButton("Controls [H]", 140, 4).Activated:Connect(function()
-		HUD.ToggleHelp()
-	end)
-	trainBtn.Activated:Connect(function()
+	local train = railButton(rail, "Training", "Training", "", 3, function()
 		Remotes.Event("Training"):FireServer(player:GetAttribute("InTraining") ~= true)
 	end)
+	local controls = railButton(rail, "Controls", "Controls", "Help", 4, HUD.ToggleHelp)
+	-- admins: the admin menu (test room with dummies, physics tuning)
+	local admin = railButton(rail, "Admin", "Admin", "Admin", 5, function()
+		HUD.OnAdmin()
+	end)
+	local buttons = { menu, moves, train, controls, admin }
+
 	local function refreshTrain()
-		trainBtn.Text = if player:GetAttribute("InTraining") then "Back to Arena" else "Training"
+		local inTraining = player:GetAttribute("InTraining") == true
+		UI.setIcon(train.icon, if inTraining then "Arena" else "Training")
+		train.name.Text = if inTraining then "Back to Arena" else "Training"
 	end
 	player:GetAttributeChangedSignal("InTraining"):Connect(refreshTrain)
 	refreshTrain()
-	-- admins: the admin menu (test room with dummies, physics tuning)
-	local adminBtn = topButton("Admin [F2]", 120, 5)
-	adminBtn.Activated:Connect(function()
-		HUD.OnAdmin()
-	end)
 	local function refreshAdmin()
-		adminBtn.Visible = player:GetAttribute("KD_Admin") == true
+		admin.button.Visible = player:GetAttribute("KD_Admin") == true
+		layRail(rail, buttons)
 	end
 	player:GetAttributeChangedSignal("KD_Admin"):Connect(refreshAdmin)
+	Device.Changed:Connect(function()
+		layRail(rail, buttons)
+	end)
 	refreshAdmin()
+end
 
-	-- top left: kill feed
-	local feed = UI.new("Frame", {
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(14, 12),
-		Size = UDim2.fromOffset(330, 260),
-		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Vertical, 4, Enum.HorizontalAlignment.Left) })
+-- Controls panel --------------------------------------------------------------------------
+-- The controls for the device in use (client/Device), rebuilt when it changes. Right of centre;
+-- on a touch screen at the top centre, clear of the touch buttons down the right (on a phone the
+-- panel is taller than the room above them), and shut until the rail's Controls button opens it:
+-- open, it would cover a good part of a phone's screen.
 
-	-- right: controls panel (H hides it), like Half Punch's
+local HELP_WIDTH = 340
+local HELP_PAD_X = 22 -- px inside the steel border
+local HELP_PAD_Y = 18
+
+local function buildHelp()
 	local help = UI.new("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -14, 0.55, 0),
-		Size = UDim2.fromOffset(300, 40),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = Color3.fromRGB(14, 12, 12),
-		BackgroundTransparency = 0.4,
+		Name = "Controls",
+		BackgroundColor3 = T.Panel,
 		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(HELP_WIDTH, 120),
+		Visible = Device.Kind() ~= "Touch",
 		Parent = gui,
-	}, { UI.corner(8), UI.pad(10), UI.list(Enum.FillDirection.Vertical, 3) })
-	helpPanel = help
-	UI.label("KNUCKLEDUST — bare-knuckle fighting", { Font = MEDIEVAL, TextSize = 17, TextColor3 = GOLD, LayoutOrder = 0, Parent = help })
-	UI.label("(controls)", { TextSize = 12, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 1, Parent = help })
-	local helpRows = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 10), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = help }, {
-		UI.list(Enum.FillDirection.Vertical, 2),
 	})
-	local PC_HELP = {
-		"Hold LMB / RMB — move left / right fist (it starts where it is), locked onto whoever you face",
-		"Move the mouse — swing the held fist",
-		"Double-click LMB / RMB — jab",
-		"LMB + RMB — both fists together (block: arms in front of your head)",
-		"Alt + mouse — straight punch",
-		"R T C X — your moves (spin for them in Moves) · Z kick",
-		"Q / E — grab with left / right hand (again: let go)",
-		"Holding someone: hold that hand's mouse button to move them",
-		"Both hands can lift · lifted or tipped over, they go limp (and light) · attack to throw · you can jump and flip with them",
-		"Space jump — hold WASD to flip (it speeds up)",
-		"In the air: Z jump kick · click to punch",
-		"Shift run · hold Ctrl crouch · L lock-on · B taunt",
-		"Middle mouse — free the cursor (again: take it back)",
-		"On the ground: hold a direction to get up",
-		"Knocked out or dead: G respawns you now",
-		"K — collapse (go limp on purpose)",
-		"M menu (Moves, Build, Shop, Codes) · H hide this panel",
-	}
-	local PAD_HELP = {
-		"Left stick move / Right stick look",
-		"RT / LT — right / left hand jab",
-		"X Y ◀ ▶ — your moves · B kick",
-		"R1 grab / let go · A jump",
-		"B in the air: jump kick",
-		"L3 run · R3 lock-on",
-		"On the ground: hold a direction to get up",
-		"Knocked out or dead: R1 respawns you now",
-		"Select — menu",
-	}
-	local shownPad: boolean? = nil
-	local function refreshHelp()
-		local pad = UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled
-		if pad == shownPad then
+	helpPanel = help
+	local img = UI.steelFrame(help, "Panel", 0.7)
+	if img then
+		img.ImageTransparency = 0.08 -- (a hint of the fight behind it)
+	end
+	local body = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(HELP_PAD_X, HELP_PAD_Y),
+		Size = UDim2.new(1, -2 * HELP_PAD_X, 0, 80),
+		Parent = help,
+	})
+	local list = UI.list(Enum.FillDirection.Vertical, 3)
+	list.Parent = body
+	local title = UI.label("KNUCKLEDUST", { Font = T.Fancy, TextSize = 16, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = 0, Parent = body })
+	UI.goldText(title)
+	UI.label("bare-knuckle fighting  ·  controls", { TextSize = 12, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 1, Parent = body })
+	UI.new("Frame", { BackgroundColor3 = T.GoldDark, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 2), LayoutOrder = 2, Parent = body })
+	local rows = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 10),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = 3,
+		Parent = body,
+	}, { UI.list(Enum.FillDirection.Vertical, 2) :: Instance })
+	-- The panel is as tall as its lines. (Sized by hand, not AutomaticSize: the steel frame reaches
+	-- past the panel's edges and mustn't count. Absolute sizes include the screen's scale, hence
+	-- the ratio.)
+	local function resize()
+		local ratio = body.AbsoluteSize.X / (HELP_WIDTH - 2 * HELP_PAD_X)
+		if ratio <= 0 then
 			return
 		end
-		shownPad = pad
-		UI.clear(helpRows, true)
-		for i, line in (if pad then PAD_HELP else PC_HELP) do
-			UI.label(line, { TextSize = 13, Size = UDim2.new(1, 0, 0, 16), TextColor3 = T.Text, LayoutOrder = i, Parent = helpRows })
-		end
+		local h = math.ceil(list.AbsoluteContentSize.Y / ratio)
+		body.Size = UDim2.new(1, -2 * HELP_PAD_X, 0, h)
+		help.Size = UDim2.fromOffset(HELP_WIDTH, h + 2 * HELP_PAD_Y)
 	end
-	refreshHelp()
-	UserInputService.LastInputTypeChanged:Connect(refreshHelp)
+	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(resize)
+	local shown: string? = nil
+	local function refresh()
+		local kind = Device.Kind()
+		if kind == shown then
+			return
+		end
+		shown = kind
+		UI.clear(rows, true)
+		for i, line in Device.Help(kind) do
+			UI.label(line, {
+				TextSize = 13,
+				TextWrapped = true,
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				LayoutOrder = i,
+				Parent = rows,
+			})
+		end
+		if kind == "Touch" then
+			help.AnchorPoint = Vector2.new(0.5, 0)
+			help.Position = UDim2.new(0.5, 0, 0, 8)
+		else
+			help.AnchorPoint = Vector2.new(1, 0.5)
+			help.Position = UDim2.new(1, -14, 0.55, 0)
+		end
+		resize()
+	end
+	refresh()
+	Device.Changed:Connect(refresh)
+end
 
-	-- build number (servers keep running the version they started with)
-	UI.label(`build {Config.BuildNumber}`, {
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -24, 1, -6),
-		Size = UDim2.fromOffset(120, 16),
-		TextSize = 13,
-		TextColor3 = T.Sub,
-		TextTransparency = 0.35,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Parent = gui,
-	})
+-- Level, XP and map time ------------------------------------------------------------------
+-- Top right, in the top bar's strip above the player list: the level on a round riveted gauge,
+-- the XP bar, and the time left on this map before it changes.
 
-	-- top right (in the top bar's strip, above the player list): level and XP, and the time left
-	-- on this map before it changes
+local function buildCorner()
 	local topGui = UI.new("ScreenGui", {
 		Name = "KD_TopRight",
 		ResetOnSpawn = false,
 		IgnoreGuiInset = true,
 		DisplayOrder = 2,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = player:WaitForChild("PlayerGui"),
 	})
+	UI.autoScale(topGui)
 	local corner = UI.new("Frame", {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -14, 0, 6),
-		Size = UDim2.fromOffset(262, 48),
-		Parent = topGui,
-	}, { UI.corner(8) })
-	goldFrame(corner, 1)
-	local lvBadge = UI.label("1", {
-		Position = UDim2.fromOffset(6, 5),
-		Size = UDim2.fromOffset(38, 38),
-		BackgroundColor3 = GOLD_DARK,
-		BackgroundTransparency = 0,
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = MEDIEVAL,
-		TextSize = 22,
-		TextColor3 = Color3.fromRGB(255, 240, 210),
-		TextStrokeTransparency = 0.4,
-		Parent = corner,
-	})
-	UI.corner(19).Parent = lvBadge
-	UI.stroke(GOLD, 2).Parent = lvBadge
-	UI.label("LV", { Position = UDim2.fromOffset(6, 1), Size = UDim2.fromOffset(38, 10), TextSize = 9, Font = T.Bold, TextColor3 = GOLD, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3, Parent = corner })
-	local xpBack = UI.new("Frame", {
-		Position = UDim2.fromOffset(52, 8),
-		Size = UDim2.new(1, -60, 0, 14),
-		BackgroundColor3 = Color3.fromRGB(20, 14, 10),
+		Size = UDim2.fromOffset(270, 56),
+		BackgroundColor3 = T.Panel,
 		BorderSizePixel = 0,
-		ClipsDescendants = true,
-		Parent = corner,
-	}, { UI.corner(7), UI.stroke(GOLD_DARK, 1) })
-	local xpFill = UI.new("Frame", { BackgroundColor3 = GOLD, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = xpBack }, {
-		UI.corner(7),
-		UI.new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 226, 140), Color3.fromRGB(214, 140, 40)), Rotation = 90 }),
+		Parent = topGui,
 	})
-	local xpText = UI.label("", { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextSize = 11, Font = T.Bold, TextStrokeTransparency = 0.3, ZIndex = 3, Parent = xpBack })
-	local mapText = UI.label("", {
-		Position = UDim2.fromOffset(52, 26),
-		Size = UDim2.new(1, -60, 0, 18),
-		TextSize = 14,
+	UI.steelFrame(corner, "Panel")
+	local gauge = UI.new("Frame", {
+		BackgroundColor3 = T.Panel2,
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.fromOffset(48, 48),
+		ZIndex = 2,
+		Parent = corner,
+	}, { UI.corner(24) :: Instance })
+	UI.steelFrame(gauge, "Round")
+	UI.label("LV", {
+		Position = UDim2.fromOffset(0, 9),
+		Size = UDim2.new(1, 0, 0, 9),
+		TextSize = 8,
 		Font = T.Bold,
-		TextColor3 = Color3.fromRGB(255, 240, 210),
+		TextColor3 = T.Sub,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		ZIndex = 3,
+		Parent = gauge,
+	})
+	local lvBadge = UI.label("1", {
+		Position = UDim2.fromOffset(0, 15),
+		Size = UDim2.new(1, 0, 0, 22),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = T.Title,
+		TextSize = 20,
+		TextColor3 = T.Accent2,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.3,
+		ZIndex = 3,
+		Parent = gauge,
+	})
+	local xpBack, xpFill = UI.track({ Position = UDim2.fromOffset(60, 11), Size = UDim2.new(1, -72, 0, 15), Parent = corner })
+	local xpText = UI.label("", {
+		Size = UDim2.fromScale(1, 1),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextSize = 10,
+		Font = T.Bold,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.3,
+		ZIndex = 3,
+		Parent = xpBack,
+	})
+	local mapText = UI.label("", {
+		Position = UDim2.fromOffset(60, 29),
+		Size = UDim2.new(1, -72, 0, 18),
+		TextSize = 15,
+		Font = T.Title,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.5,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = corner,
 	})
@@ -564,68 +647,143 @@ function HUD.Start()
 	RunService.Heartbeat:Connect(function()
 		if player:GetAttribute("InTraining") == true then
 			mapText.Text = if player:GetAttribute("InTutorial") == true then "Tutorial" else "Training"
-			mapText.TextColor3 = Color3.fromRGB(255, 240, 210)
+			mapText.TextColor3 = T.Text
 			return
 		end
 		local left = math.max(0, mapEndsAt - Workspace:GetServerTimeNow())
 		mapText.Text = if mapEndsAt > 0 then `⏱ {UI.fmtTime(left)}  ·  {mapName}` else mapName
-		mapText.TextColor3 = if mapEndsAt > 0 and left <= 30 then T.Bad else Color3.fromRGB(255, 240, 210)
+		mapText.TextColor3 = if mapEndsAt > 0 and left <= 30 then T.Bad else T.Text
 	end)
+end
 
-	-- white flash (knockdowns)
+-- Build -----------------------------------------------------------------------------------
+
+function HUD.Start()
+	gui = UI.new("ScreenGui", {
+		Name = "KD_HUD",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = false,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		Parent = player:WaitForChild("PlayerGui"),
+	})
+	UI.autoScale(gui)
+
+	-- bottom-left: the body silhouette, on a dark steel well, nothing else
+	local silBack = UI.new("Frame", {
+		BackgroundColor3 = T.Bg,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, RAIL_X, 1, -12),
+		Size = UDim2.fromOffset(62, 84),
+		Parent = gui,
+	})
+	local silImg = UI.steelFrame(silBack, "Inset")
+	if silImg then
+		silImg.ImageTransparency = 0.2
+	end
+	local silFrame = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(9, 9),
+		Size = UDim2.fromOffset(44, 66),
+		Parent = silBack,
+	})
+	local silParts: { [string]: Frame } = {}
+	for _, sp in SIL_PARTS do
+		silParts[sp.region] = UI.new("Frame", {
+			BackgroundColor3 = T.Good,
+			BackgroundTransparency = 0.15,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(sp.x, sp.y),
+			Size = UDim2.fromOffset(sp.w, sp.h),
+			Parent = silFrame,
+		}, { UI.corner(2) :: Instance, UI.stroke(Color3.new(0, 0, 0), 1, 0.4) })
+	end
+	silhouette = { frame = silFrame, parts = silParts }
+
+	buildRail()
+
+	-- top left, right of the rail: kill feed
+	local feed = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(RAIL_X + RAIL_SIZE + 14, 12),
+		Size = UDim2.fromOffset(340, 260),
+		Parent = gui,
+	}, { UI.list(Enum.FillDirection.Vertical, 4, Enum.HorizontalAlignment.Left) :: Instance })
+
+	buildHelp()
+
+	-- build number (servers keep running the version they started with)
+	UI.label(`build {Config.BuildNumber}`, {
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -24, 1, -6),
+		Size = UDim2.fromOffset(120, 16),
+		TextSize = 13,
+		TextColor3 = T.Sub,
+		TextTransparency = 0.35,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Parent = gui,
+	})
+
+	buildCorner()
+
+	-- white flash (knockdowns): a screen of its own, unscaled, so it covers every edge
+	local flashGui = UI.new("ScreenGui", {
+		Name = "KD_Flash",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 1,
+		Parent = player:WaitForChild("PlayerGui"),
+	})
 	flashFrame = UI.new("Frame", {
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Size = UDim2.fromScale(1, 1),
-		ZIndex = 50,
 		Active = false,
-		Parent = gui,
+		Parent = flashGui,
 	})
 
 	-- centre prompts and toasts
 	local prompt = UI.label("", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.62, 0),
-		Size = UDim2.fromOffset(500, 40),
+		Size = UDim2.fromOffset(560, 40),
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Font = T.Title,
-		TextSize = 26,
+		TextSize = 28,
 		TextColor3 = T.Accent2,
-		TextStrokeTransparency = 0.3,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.25,
 		Parent = gui,
 	})
 	-- knocked out / dead: a title over the (darkening) screen, with the respawn countdown below
 	local outTitle = UI.label("", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.42, 0),
-		Size = UDim2.fromOffset(600, 70),
+		Size = UDim2.fromOffset(640, 70),
 		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = MEDIEVAL,
-		TextSize = 56,
+		Font = T.Fancy,
+		TextSize = 46,
 		TextColor3 = T.Bad,
-		TextStrokeTransparency = 0.2,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.15,
 		Visible = false,
 		Parent = gui,
 	})
-	local riseBack = UI.new("Frame", {
+	local riseBack, riseFill = UI.track({
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0.62, 24),
-		Size = UDim2.fromOffset(220, 8),
-		BackgroundColor3 = T.Bg,
-		BackgroundTransparency = 0.3,
-		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(220, 12),
 		Visible = false,
 		Parent = gui,
-	}, { UI.corner(4) })
-	local riseFill = UI.new("Frame", { BackgroundColor3 = GOLD, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = riseBack }, { UI.corner(4) })
+	})
 	toastHolder = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 122),
-		Size = UDim2.fromOffset(600, 180),
+		Position = UDim2.new(0.5, 0, 0, 148),
+		Size = UDim2.fromOffset(800, 200),
 		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Center) })
+	}, { UI.list(Enum.FillDirection.Vertical, 4, Enum.HorizontalAlignment.Center) :: Instance })
 
 	-- crosshair
 	UI.new("Frame", {
@@ -636,52 +794,102 @@ function HUD.Start()
 		BackgroundTransparency = 0.3,
 		BorderSizePixel = 0,
 		Parent = gui,
-	}, { UI.corner(3) })
+	}, { UI.corner(3) :: Instance })
 
-	-- bottom centre: R T C X hotbar with pose icons (tap on touch screens)
+	-- bottom centre: the hotbar, a steel button per move slot with its pose icon in a sunken well
+	-- and its key for the device in use (tap them on touch screens)
 	local slotBar = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 1),
 		Position = UDim2.new(0.5, 0, 1, -12),
 		Size = UDim2.fromOffset(4 * 92, 104),
 		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) })
-	type SlotUI = { icon: ViewportFrame, name: TextLabel, cd: Frame, cdText: TextLabel, custom: Frame, moveId: string? }
+	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) :: Instance })
+	type SlotUI = { icon: ViewportFrame, name: TextLabel, key: TextLabel, cd: Frame, cdText: TextLabel, custom: Frame, moveId: string? }
+	local WELL = 68 -- px, the icon's well
 	local slotUis: { SlotUI } = {}
-	for i, key in Styles.SlotKeys do
-		local btn = UI.new("TextButton", {
+	for i = 1, #Styles.SlotKeys do
+		local btn: TextButton = UI.new("TextButton", {
 			Text = "",
 			AutoButtonColor = false,
-			BackgroundColor3 = T.Panel,
-			BackgroundTransparency = 0.1,
+			BackgroundColor3 = T.Panel2,
 			BorderSizePixel = 0,
 			Size = UDim2.fromOffset(84, 104),
 			LayoutOrder = i,
 			Parent = slotBar,
-		}, { UI.corner(10), UI.stroke(T.Panel2, 2) })
-		local icon = IconRenderer.Create(nil, { Size = UDim2.fromOffset(76, 76), Position = UDim2.fromOffset(4, 4), Parent = btn })
-		UI.corner(8).Parent = icon
-		UI.label(key, {
-			Font = T.Bold,
-			TextSize = 18,
-			TextColor3 = T.Bg,
-			BackgroundColor3 = T.Accent2,
-			BackgroundTransparency = 0,
-			TextXAlignment = Enum.TextXAlignment.Center,
-			Size = UDim2.fromOffset(24, 24),
-			Position = UDim2.fromOffset(2, 2),
-			ZIndex = 4,
+		})
+		UI.steelFrame(btn, "Button")
+		local well = UI.new("Frame", {
+			Name = "Well",
+			BackgroundColor3 = T.Bg,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(8, 8),
+			Size = UDim2.fromOffset(WELL, WELL),
 			Parent = btn,
 		})
-		local custom = UI.new("Frame", { BackgroundColor3 = T.Blue, Size = UDim2.fromOffset(8, 8), Position = UDim2.new(1, -12, 0, 6), ZIndex = 4, Visible = false, Parent = btn }, { UI.corner(4) })
-		local name = UI.label("-", { Size = UDim2.new(1, -6, 0, 20), Position = UDim2.fromOffset(3, 81), TextSize = 13, TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, Parent = btn })
-		local cd = UI.new("Frame", { BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.35, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromOffset(4, 80), Size = UDim2.fromOffset(76, 0), ZIndex = 3, Parent = btn })
-		local cdText = UI.label("", { Size = UDim2.fromOffset(76, 76), Position = UDim2.fromOffset(4, 4), TextXAlignment = Enum.TextXAlignment.Center, Font = T.Bold, TextSize = 22, ZIndex = 5, Parent = btn })
+		UI.steelFrame(well, "Inset")
+		local icon = IconRenderer.Create(nil, {
+			Size = UDim2.new(1, -6, 1, -6),
+			Position = UDim2.fromOffset(3, 3),
+			BackgroundTransparency = 1,
+			Parent = well,
+		})
+		local key = UI.keycap(Styles.SlotKeys[i], { Position = UDim2.fromOffset(3, 3), Size = UDim2.fromOffset(22, 20), TextSize = 13, ZIndex = 4, Parent = btn })
+		local custom = UI.new("Frame", {
+			BackgroundColor3 = T.Blue,
+			Size = UDim2.fromOffset(8, 8),
+			Position = UDim2.new(1, -16, 0, 10),
+			ZIndex = 4,
+			Visible = false,
+			Parent = btn,
+		}, { UI.corner(4) :: Instance, UI.stroke(T.Ink, 1, 0.3) })
+		local name = UI.label("-", {
+			Size = UDim2.new(1, -10, 0, 20),
+			Position = UDim2.fromOffset(5, 78),
+			TextSize = 14,
+			Font = T.Title,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextStrokeColor3 = T.Ink,
+			TextStrokeTransparency = 0.35,
+			Parent = btn,
+		})
+		local cd = UI.new("Frame", {
+			BackgroundColor3 = Color3.new(0, 0, 0),
+			BackgroundTransparency = 0.35,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 3, 1, -3),
+			Size = UDim2.new(1, -6, 0, 0),
+			ZIndex = 3,
+			Parent = well,
+		})
+		local cdText = UI.label("", {
+			Size = UDim2.fromScale(1, 1),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Font = T.Title,
+			TextSize = 24,
+			TextStrokeColor3 = T.Ink,
+			TextStrokeTransparency = 0.3,
+			ZIndex = 5,
+			Parent = well,
+		})
 		btn.Activated:Connect(function()
-			FighterController.Use(`Slot{i}`)
+			InputController.Use(`Slot{i}`) -- (held and knocked down, a tap mashes free like any attack)
 		end)
-		slotUis[i] = { icon = icon, name = name, cd = cd, cdText = cdText, custom = custom, moveId = nil }
+		slotUis[i] = { icon = icon, name = name, key = key, cd = cd, cdText = cdText, custom = custom, moveId = nil }
 	end
+	-- each slot's key on the device in use (none on a touch screen: the slots are tapped)
+	local function refreshSlotKeys()
+		local kind = Device.Kind()
+		for i, ui in slotUis do
+			local key = if kind == "Keyboard" then Styles.SlotKeys[i] or "" else Device.Label(`Slot{i}`, kind)
+			ui.key.Text = key
+			ui.key.Visible = key ~= ""
+		end
+	end
+	refreshSlotKeys()
+	Device.Changed:Connect(refreshSlotKeys)
 	local function refreshHotbar()
 		for i, ui in slotUis do
 			local move = FighterController.Resolve(`Slot{i}`)
@@ -702,7 +910,7 @@ function HUD.Start()
 	-- shows only if the character's posable joints weren't found (helps bug reports)
 	local rigWarning = UI.label("", {
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 16, 1, -70),
+		Position = UDim2.new(0, RAIL_X + 72, 1, -14),
 		Size = UDim2.fromOffset(420, 18),
 		TextSize = 13,
 		TextColor3 = T.Bad,
@@ -719,38 +927,59 @@ function HUD.Start()
 		for _, ui in slotUis do
 			local left, total = FighterController.CooldownLeft(ui.moveId)
 			if left > 0 and total > 0 then
-				ui.cd.Size = UDim2.fromOffset(76, math.floor(76 * math.clamp(left / total, 0, 1)))
+				ui.cd.Size = UDim2.new(1, -6, 0, math.floor((WELL - 6) * math.clamp(left / total, 0, 1)))
 				ui.cdText.Text = string.format("%.1f", left)
 			else
-				ui.cd.Size = UDim2.fromOffset(76, 0)
+				ui.cd.Size = UDim2.new(1, -6, 0, 0)
 				ui.cdText.Text = ""
 			end
 		end
 	end)
 
-	-- map vote: pops up for the last seconds of each map cycle (Config.VoteTime); play goes on
-	local votePanel = UI.panel({
+	-- map vote: pops up for the last seconds of each map cycle (Config.VoteTime); play goes on.
+	-- A controller reaches it with Select (Main: HUD.FocusVote), shown by a key hint on the
+	-- panel; A votes and hands the buttons back to the fight, B backs out without voting.
+	local votePanel = UI.new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 52),
-		Size = UDim2.fromOffset(460, 104),
+		Position = UDim2.new(0.5, 0, 0, 8),
+		Size = UDim2.fromOffset(460, 132),
+		BackgroundColor3 = T.Panel,
+		BorderSizePixel = 0,
 		Visible = false,
+		-- (a controller's selection stays on the vote until it votes or backs out)
+		SelectionGroup = true,
+		SelectionBehaviorUp = Enum.SelectionBehavior.Stop,
+		SelectionBehaviorDown = Enum.SelectionBehavior.Stop,
+		SelectionBehaviorLeft = Enum.SelectionBehavior.Stop,
+		SelectionBehaviorRight = Enum.SelectionBehavior.Stop,
 		Parent = gui,
 	})
-	goldFrame(votePanel, 1)
-	local voteTitle = UI.label("PICK THE NEXT MAP", {
-		Position = UDim2.fromOffset(0, 6),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Font = MEDIEVAL,
-		TextSize = 20,
-		TextColor3 = GOLD,
+	UI.steelFrame(votePanel, "Panel", 0.85)
+	local voteKey = UI.keycap(Device.Label("Menu", "Gamepad"), {
+		Position = UDim2.fromOffset(26, 22),
+		Size = UDim2.fromOffset(18, 18),
+		TextSize = 11,
+		Visible = Device.Kind() == "Gamepad",
 		Parent = votePanel,
 	})
+	Device.Changed:Connect(function(kind: string)
+		voteKey.Visible = kind == "Gamepad"
+	end)
+	local voteTitle = UI.label("PICK THE NEXT MAP", {
+		Position = UDim2.fromOffset(0, 19),
+		Size = UDim2.new(1, 0, 0, 24),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = T.Fancy,
+		TextSize = 16,
+		Parent = votePanel,
+	})
+	UI.goldText(voteTitle)
 	local voteRow = UI.new("Frame", {
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(12, 34),
-		Size = UDim2.new(1, -24, 0, 60),
+		Position = UDim2.fromOffset(26, 48),
+		Size = UDim2.new(1, -52, 0, 58),
 		Parent = votePanel,
-	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) })
+	}, { UI.list(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Center) :: Instance })
 	local myVote: string? = nil
 	local voteEndsAt = 0
 
@@ -765,8 +994,16 @@ function HUD.Start()
 	State.ProfileChanged:Connect(refreshProfile)
 	refreshProfile()
 
+	-- (a controller's selection on the vote: let go of it, so the buttons are the fight's again)
+	local function leaveVote()
+		local sel = GuiService.SelectedObject
+		if sel and sel:IsDescendantOf(votePanel) then
+			GuiService.SelectedObject = nil
+		end
+	end
 	State.RoundChanged:Connect(function(s)
 		if not s.voting then
+			leaveVote()
 			votePanel.Visible = false
 			myVote = nil
 			return
@@ -776,17 +1013,22 @@ function HUD.Start()
 		end
 		votePanel.Visible = true
 		voteEndsAt = if type(s.voteEndsAt) == "number" then s.voteEndsAt else 0
+		-- (the buttons are drawn again with every vote cast: a controller's selection comes back
+		-- to the same map's button)
+		local sel = GuiService.SelectedObject
+		local was = if sel and sel:IsDescendantOf(voteRow) then sel.Name else nil
 		UI.clear(voteRow, true)
 		local maps = if type(s.maps) == "table" then s.maps else {}
 		-- (four maps: the panel widens so every name fits on its button)
 		local inner = math.max(436, #maps * 128 + 8 * (#maps - 1))
-		votePanel.Size = UDim2.fromOffset(inner + 24, 104)
+		votePanel.Size = UDim2.fromOffset(inner + 52, 132)
 		local width = math.floor((inner - 8 * (#maps - 1)) / math.max(1, #maps))
 		for i, name in maps do
 			local n = s.votes and s.votes[name] or 0
 			local label = s.displays and s.displays[name] or name
 			local here = name == s.map
 			local b = UI.button(`{label}{if here then " (now)" else ""}\n{n} vote{if n == 1 then "" else "s"}`, {
+				Name = `Vote{name}`,
 				Size = UDim2.fromOffset(width, 56),
 				TextSize = 15,
 				TextWrapped = true,
@@ -802,14 +1044,41 @@ function HUD.Start()
 				Remotes.Event("VoteMap"):FireServer(name)
 				for _, other in voteRow:GetChildren() do
 					if other:IsA("TextButton") then
-						other.BackgroundColor3 = T.Panel2
-						other.TextColor3 = T.Text
+						UI.setAccent(other, false)
 					end
 				end
 				UI.accent(b)
+				leaveVote()
 			end)
 		end
+		local again = if was then voteRow:FindFirstChild(was) else nil
+		if again and again:IsA("GuiObject") then
+			GuiService.SelectedObject = again
+		end
 	end)
+	-- Select on a controller while the vote is up: the selection goes onto the map you voted for
+	-- (or the first). False if there's no vote, or the selection is already on it (Select then
+	-- opens the menu as usual).
+	voteFocus = function(): boolean
+		local sel = GuiService.SelectedObject
+		if not votePanel.Visible or (sel and sel:IsDescendantOf(votePanel)) then
+			return false
+		end
+		local want = if myVote then voteRow:FindFirstChild(`Vote{myVote}`) else nil
+		if not want then
+			for _, b in voteRow:GetChildren() do
+				if b:IsA("TextButton") and b.LayoutOrder == 1 then
+					want = b
+				end
+			end
+		end
+		if want and want:IsA("GuiObject") then
+			GuiService.SelectedObject = want
+			Sfx.Play("Select")
+			return true
+		end
+		return false
+	end
 	RunService.Heartbeat:Connect(function()
 		if votePanel.Visible then
 			local left = math.max(0, voteEndsAt - Workspace:GetServerTimeNow())
@@ -822,10 +1091,9 @@ function HUD.Start()
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0.26, 0),
-		Size = UDim2.fromOffset(520, 220),
+		Size = UDim2.fromOffset(640, 220),
 		Parent = gui,
-	}, { UI.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Center) })
-	local SPIN_COLOR = Color3.fromRGB(120, 200, 255)
+	}, { UI.list(Enum.FillDirection.Vertical, 2, Enum.HorizontalAlignment.Center) :: Instance })
 	local function popLine(parent: Instance, text: string, size: number, color: Color3, order: number, font: Enum.Font): TextLabel
 		return UI.label(text, {
 			Size = UDim2.new(1, 0, 0, size + 4),
@@ -834,7 +1102,7 @@ function HUD.Start()
 			TextSize = size,
 			TextColor3 = color,
 			TextStrokeTransparency = 0.15,
-			TextStrokeColor3 = Color3.fromRGB(20, 8, 4),
+			TextStrokeColor3 = T.Ink,
 			LayoutOrder = order,
 			Parent = parent,
 		})
@@ -851,22 +1119,22 @@ function HUD.Start()
 			AutomaticSize = Enum.AutomaticSize.Y,
 			LayoutOrder = popupOrder,
 			Parent = popups,
-		}, { UI.list(Enum.FillDirection.Vertical, 0, Enum.HorizontalAlignment.Center) })
+		}, { UI.list(Enum.FillDirection.Vertical, 0, Enum.HorizontalAlignment.Center) :: Instance })
 		local scale = UI.new("UIScale", { Scale = 1.6, Parent = box })
 		local labels: { TextLabel } = {}
 		local title = tostring(e.title or "KNOCKED OUT")
 		local victim = tostring(e.victim or "")
-		local titleColor = if title == "KILLED" then T.Bad else GOLD
-		table.insert(labels, popLine(box, `{title}  {victim}`, 30, titleColor, 0, MEDIEVAL))
+		local titleColor = if title == "KILLED" then T.Bad else T.Accent2
+		table.insert(labels, popLine(box, `{title}  {victim}`, 30, titleColor, 0, T.Title))
 		local lines = if type(e.lines) == "table" then e.lines else {}
 		for i, line in lines do
 			if type(line) == "table" then
-				table.insert(labels, popLine(box, `+{line.points or 0} {line.text or ""}`, 20, Color3.fromRGB(255, 240, 210), i, T.Title))
+				table.insert(labels, popLine(box, `+{line.points or 0} {line.text or ""}`, 20, T.Text, i, T.Title))
 			end
 		end
 		local streak = if type(e.streak) == "number" then e.streak else 0
 		if streak >= 2 then
-			table.insert(labels, popLine(box, `{streak}x KILLSTREAK`, 24, Color3.fromRGB(255, 120, 70), 98, MEDIEVAL))
+			table.insert(labels, popLine(box, `{streak}x KILLSTREAK`, 22, STREAK_COLOR, 98, T.Fancy))
 		end
 		local spins = if type(e.spins) == "number" then e.spins else 0
 		if spins > 0 then
@@ -897,7 +1165,7 @@ function HUD.Start()
 		end
 	end)
 
-	-- level up: a big gold banner and the Move spin it gave
+	-- level up: a big amber banner and the Move spin it gave
 	Remotes.Event("LevelUp").OnClientEvent:Connect(function(e)
 		if type(e) ~= "table" then
 			return
@@ -909,10 +1177,11 @@ function HUD.Start()
 			AutomaticSize = Enum.AutomaticSize.Y,
 			LayoutOrder = popupOrder,
 			Parent = popups,
-		}, { UI.list(Enum.FillDirection.Vertical, 0, Enum.HorizontalAlignment.Center) })
+		}, { UI.list(Enum.FillDirection.Vertical, 0, Enum.HorizontalAlignment.Center) :: Instance })
 		local scale = UI.new("UIScale", { Scale = 2, Parent = box })
+		local level = tonumber(e.level)
 		local labels = {
-			popLine(box, `LEVEL UP!  LEVEL {tonumber(e.level) or "?"}`, 34, GOLD, 0, MEDIEVAL),
+			popLine(box, `LEVEL UP!  LEVEL {if level then tostring(level) else "?"}`, 34, T.Accent2, 0, T.Title),
 		}
 		local spins = tonumber(e.spins) or 0
 		if spins > 0 then
@@ -938,6 +1207,7 @@ function HUD.Start()
 		Font = T.Title,
 		TextSize = 28,
 		TextColor3 = SPIN_COLOR,
+		TextStrokeColor3 = T.Ink,
 		TextStrokeTransparency = 0.2,
 		Visible = false,
 		Parent = gui,
@@ -950,6 +1220,7 @@ function HUD.Start()
 		Font = T.Bold,
 		TextSize = 17,
 		TextColor3 = T.Text,
+		TextStrokeColor3 = T.Ink,
 		TextStrokeTransparency = 0.3,
 		Visible = false,
 		Parent = gui,
@@ -968,32 +1239,38 @@ function HUD.Start()
 		Sfx.Play("KO")
 	end)
 
+	-- kill feed lines, on dark steel plates (the newest at the bottom, six at most, ten seconds each)
+	local feedRows: { GuiObject } = {}
+	local feedOrder = 0
 	Remotes.Event("KillFeed").OnClientEvent:Connect(function(e)
-		local row = UI.panel({ Size = UDim2.fromOffset(330, 30), Parent = feed })
 		local text = if e.attacker then `{e.attacker}  ✊  {e.victim}  ·  {e.move}` else `{e.victim} fell  ·  {e.move}`
 		if e.out == "Dead" then
 			text = `{text}  ·  KILLED`
 		elseif e.out == "KO" then
 			text = `{text}  ·  UNCONSCIOUS`
 		end
-		UI.label(text, {
-			Size = UDim2.new(1, -20, 1, 0),
-			Position = UDim2.fromOffset(10, 0),
+		feedOrder += 1
+		local row = UI.plate(text, {
+			Size = UDim2.fromOffset(340, 28),
 			TextSize = 13,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			Parent = row,
+			Font = T.Bold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			LayoutOrder = feedOrder,
+			Parent = feed,
 		})
+		table.insert(feedRows, row)
 		task.delay(10, function()
+			local i = table.find(feedRows, row)
+			if i then
+				table.remove(feedRows, i)
+			end
 			row:Destroy()
 		end)
-		local rows = {}
-		for _, c in feed:GetChildren() do
-			if c:IsA("Frame") then
-				table.insert(rows, c)
+		while #feedRows > 6 do
+			local old = table.remove(feedRows, 1)
+			if old then
+				old:Destroy()
 			end
-		end
-		if #rows > 6 then
-			rows[1]:Destroy()
 		end
 	end)
 
@@ -1011,8 +1288,8 @@ function HUD.Start()
 			return
 		end
 		local dmg = if type(damage) == "number" then damage else 0
-		-- (punches, impacts and knockdowns throw up nothing: only slams and falls do; every one
-		-- of them makes a sound)
+		-- (every one of them makes a sound here; the dust off punches and prop hits is
+		-- client/Dust's, and of the rest only slams and falls throw up dust and debris)
 		if kind == "Hit" then
 			flashSilhouette(pos)
 			-- the sound follows how hard it landed (the server's HitMath.Power: 1 = full power):
@@ -1145,11 +1422,9 @@ function HUD.Start()
 			outTitle.Text = if out == "Dead" then "YOU DIED" else "UNCONSCIOUS"
 			local at = char:GetAttribute("RespawnAt")
 			local left = if type(at) == "number" then math.max(0, at - Workspace:GetServerTimeNow()) else Config.RespawnTime
-			local last = UserInputService:GetLastInputType()
-			local key = if last == Enum.UserInputType.Touch
-				then "tap Grab"
-				elseif string.find(last.Name, "Gamepad", 1, true) then "press R1"
-				else "press G"
+			-- the respawn button on the device in use: "tap Grab", "press RB", "press G"
+			local kind = Device.Kind()
+			local key = `{if kind == "Touch" then "tap" else "press"} {Device.Label("Respawn", kind)}`
 			prompt.Text = if char:GetAttribute("Respawning") == true then "Respawning…" else `Respawning in {math.ceil(left)}  ·  {key} to respawn now`
 			riseBack.Visible = false
 		elseif lying and not downedNow and char:GetAttribute("Grabbed") == true then
@@ -1164,7 +1439,6 @@ function HUD.Start()
 	State.UIChanged:Connect(function(open)
 		slotBar.Visible = not open
 	end)
-
 end
 
 return HUD

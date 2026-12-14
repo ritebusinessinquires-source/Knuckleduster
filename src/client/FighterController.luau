@@ -1,8 +1,9 @@
 --!strict
 -- Drives the local player's fighter, an active ragdoll we simulate ourselves: style stance,
--- predicted moves, lunges, Half Sword-style mouse-held hands, weighted turning, walking and
--- running (Balance.luau steps the legs and keeps the body up; nothing else does), hit reporting
--- (claims only; the server decides damage), knockback, consciousness (dazed = weak and wobbly),
+-- predicted moves, lunges, Half Sword-style held hands (the mouse, a trigger and the right stick,
+-- or a touch fist pad: InputController), weighted turning, walking and running (Balance.luau
+-- steps the legs and keeps the body up; nothing else does), hit reporting (claims only; the
+-- server decides damage), knockback, consciousness (dazed = weak and wobbly),
 -- Half Punch-style knockdowns (the body goes limp; hold a direction to push up and rise),
 -- grabs and jump flips (Space: straight up in the default pose, WASD spins the body). Pool
 -- moves can charge (a long dash), hop into the air, drop low (slides and sweeps) or spin; the
@@ -35,6 +36,7 @@ local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
 local CameraController = require(script.Parent.CameraController)
+local Device = require(script.Parent.Device)
 local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 local Vignette = require(script.Parent.Vignette)
@@ -74,7 +76,7 @@ local downed = false
 local lastJump = 0
 local airborne = false -- jumped and not yet landed (Balance "air" mode)
 local fellAt = -math.huge -- when we last told the server our body fell over (it knocks us down)
--- Grabs (Q left hand, E right; gamepad R1 / touch Grab: both) are toggles. A press sends that
+-- Grabs (Q / LB left hand, E / RB right; touch Grab: both) are toggles. A press sends that
 -- hand reaching out in front for Config.GripReachTime; the first body it touches in that time it
 -- takes hold of, and keeps holding until the key is pressed again. What we hold is attached to
 -- our fists (shared/Grip.luau).
@@ -94,8 +96,9 @@ local hadGrip: { [string]: boolean } = {} -- the hand held last frame (lost it: 
 local nextLetGo: { [string]: number } = {}
 local nextMaintain = 0
 -- Mouse-held hands (Half Sword-style position control): hold a button and the mouse moves that
--- fist. `offset` is the mouse travel since the press (Vector2, about -1.3..1.3); `swing` is how
--- fast it is moving (offsets/s, smoothed), which turns the elbow. The fist starts where it is
+-- fist (a held trigger and the right stick, or a thumb on a touch fist pad, feed the same path:
+-- SwingDelta). `offset` is the mouse travel since the press (Vector2, about -1.3..1.3); `swing`
+-- is how fast it is moving (offsets/s, smoothed), which turns the elbow. The fist starts where it is
 -- (by your side, say): `anchor` is how far that is from where the offset alone puts it (root
 -- space), and it fades out over the first Config.HandAnchorTravel of mouse travel (`travel`).
 -- `grip`: the hand holds someone; the mouse moves the hand (and the hold with it), and it never
@@ -108,6 +111,7 @@ local impactHits: { [Model]: number } = {} -- body impacts: no more on that figh
 local lastClick: { [string]: number } = {} -- release time of a quick click (double-click = jab)
 local thrustHeld = false -- Alt: the mouse drives the fist straight out and back
 local TAP_TIME = 0.22
+local TAP_TRAVEL = 0.12 -- (a trigger or pad tap that moved the fist further than this was a swing, not a jab)
 local nextHandSend = 0
 local running = false
 local crouchHeld = false -- Ctrl held: crouch
@@ -165,6 +169,9 @@ local MOVE_KEYS: { { key: Enum.KeyCode, x: number, z: number } } = {
 }
 -- The raw direction input before the camera turns it: X right, Z back (W = -Z), length 0..1.
 local function rawMoveInput(): Vector3
+	if State.UIOpen and Device.Kind() == "Gamepad" then
+		return Vector3.zero -- (a menu open on the controller: the left stick moves through the menu)
+	end
 	local v = Vector3.zero
 	if controls then
 		local ok, mv = pcall(function()
@@ -352,7 +359,9 @@ end
 -- haymaker. Both buttons: both fists move together (put them in front of your face to block:
 -- there's no guard button, an arm in the way takes the hit). Double-click = the class's basic
 -- strike for that hand (a jab). Alt + mouse up = a controlled straight punch.
-function FighterController.SetHand(hand: string, on: boolean)
+-- `tapJab` (triggers and touch pads): a quick press and release that barely moved the fist jabs
+-- at once, instead of waiting for a second press as the mouse's double-click does.
+function FighterController.SetHand(hand: string, on: boolean, tapJab: boolean?)
 	local t = os.clock()
 	if on then
 		-- a hand that holds someone: the mouse moves it, and the hold with it (in the air too)
@@ -398,24 +407,43 @@ function FighterController.SetHand(hand: string, on: boolean)
 		if not held.grip then
 			HandRemote:FireServer(hand, false)
 		end
-		lastClick[hand] = if t - held.pressed < TAP_TIME then t else nil
+		local quick = t - held.pressed < TAP_TIME
+		if tapJab then
+			lastClick[hand] = nil
+			if quick and held.travel < TAP_TRAVEL then
+				FighterController.Use(if hand == "Left" then "Basic1" else "Basic2")
+			end
+		else
+			lastClick[hand] = if quick then t else nil
+		end
 	end
+end
+
+-- Moves held fists by `delta` mouse pixels (screen axes: +Y is down). `hand` moves only that
+-- fist (a thumb on its touch pad); nil moves every held fist together, as the mouse does. Returns
+-- true when a fist took the movement.
+function FighterController.SwingDelta(delta: Vector2, hand: string?): boolean
+	if not next(handsHeld) or not (canAct() or (airborne and canAttack())) then
+		return false
+	end
+	local range = Config.HandRange
+	local step = Vector2.new(delta.X, -delta.Y) * Config.HandSensitivity
+	local used = false
+	for h, held in handsHeld do
+		if hand == nil or h == hand then
+			local o = held.offset + step
+			held.offset = Vector2.new(math.clamp(o.X, -range, range), math.clamp(o.Y, -range, range))
+			held.travel += step.Magnitude
+			used = true
+		end
+	end
+	return used
 end
 
 -- Mouse movement while a hand is held moves the fist(s) instead of the camera. Returns true when
 -- it used the movement (CameraController.MouseSink).
 function FighterController.MouseDelta(delta: Vector2): boolean
-	if not next(handsHeld) or not (canAct() or (airborne and canAttack())) then
-		return false
-	end
-	local range = Config.HandRange
-	for _, held in handsHeld do
-		local step = Vector2.new(delta.X, -delta.Y) * Config.HandSensitivity
-		local o = held.offset + step
-		held.offset = Vector2.new(math.clamp(o.X, -range, range), math.clamp(o.Y, -range, range))
-		held.travel += step.Magnitude
-	end
-	return true
+	return FighterController.SwingDelta(delta)
 end
 
 function FighterController.SetThrust(on: boolean)
@@ -429,10 +457,15 @@ function FighterController.SetThrust(on: boolean)
 	end
 end
 
--- Hold Ctrl to crouch: down low on bent knees, leaning in, walking slowly (Balance.luau sinks
--- the hips; the legs bend to reach the floor by themselves).
+-- Hold Ctrl (or D-pad down; the touch Crouch button toggles it) to crouch: down low on bent
+-- knees, leaning in, walking slowly (Balance.luau sinks the hips; the legs bend to reach the
+-- floor by themselves).
 function FighterController.SetCrouch(on: boolean)
 	crouchHeld = on
+end
+
+function FighterController.Crouching(): boolean
+	return crouchHeld
 end
 
 function FighterController.SetRun(on: boolean)
@@ -440,6 +473,11 @@ function FighterController.SetRun(on: boolean)
 		running = on
 		RunRemote:FireServer(on)
 	end
+end
+
+-- (L3 and the touch Run button toggle it, and show whether it's on)
+function FighterController.Running(): boolean
+	return running
 end
 
 function FighterController.Notify(text: string)
@@ -456,7 +494,7 @@ function FighterController.HandHeld(hand: string): boolean
 	return handsHeld[hand] ~= nil
 end
 
--- Knocked out or dead: G (gamepad R1, touch Grab) respawns you now. The screen goes black at
+-- Knocked out or dead: G (gamepad LB / RB, touch Grab) respawns you now. The screen goes black at
 -- once (Vignette) and opens again on the new body.
 function FighterController.Respawn(): boolean
 	local at = attr("RespawnAt")
@@ -561,8 +599,8 @@ function FighterController.GrabHand(hand: string)
 	end
 end
 
--- Gamepad R1 / the touch Grab button: both hands at once, the same toggle. Knocked out it
--- respawns you; held, it shakes you free.
+-- The touch Grab button: both hands at once, the same toggle. Knocked out it respawns you; held,
+-- it shakes you free.
 function FighterController.GrabBoth()
 	if FighterController.Respawn() then
 		return
@@ -687,10 +725,10 @@ local function detectHits(cur: Current, live: boolean)
 		for _, p in Workspace:GetPartBoundsInBox(striker.CFrame, striker.Size + Vector3.new(0.6, 0.6, 0.6), overlap) do
 			local m = p:FindFirstAncestorOfClass("Model")
 			if m and m:GetAttribute("KD_Fighter") and not cur.hits[m] and Config.HitParts[p.Name] then
-				local d = (p.Position - tip).Magnitude
-				if not bestDist[m] or d < bestDist[m] then
+				local dist = (p.Position - tip).Magnitude
+				if not bestDist[m] or dist < bestDist[m] then
 					touched[m] = p
-					bestDist[m] = d
+					bestDist[m] = dist
 				end
 			end
 		end

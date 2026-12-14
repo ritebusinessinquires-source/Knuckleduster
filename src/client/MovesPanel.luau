@@ -1,10 +1,12 @@
 --!strict
--- Menu > Moves: the four equipped moves (R / T / C / X), the Move spin and the collection of
--- every pool move (shared/MovePool). A spin rolls a reel of move cards that slows onto the move
--- the server picked, then the move plays in the preview. Any owned move can be previewed and
--- put on a key; locked ones show greyed out. During a spin the whole screen behind the reel
--- dims (its own ScreenGui above the menu); the reel itself stays bright and ticks as each card
--- passes the marker.
+-- Menu > Moves: the four equipped moves (R / T / C / X on a keyboard, X / Y / ◀ / ▶ on a
+-- controller, the hotbar's slots 1-4 on a touch screen), the Move spin and the collection of
+-- every pool move (shared/MovePool), on riveted steel (client/UI). A spin rolls a reel of move
+-- cards that slows onto the move the server picked, then the move plays in the preview. Any
+-- owned move can be previewed and put on a key; locked ones show greyed out under a padlock.
+-- During a spin the whole screen behind the reel dims (a ScreenGui of its own above the menu);
+-- the reel itself stays bright and ticks as each card passes the marker. Every card and button
+-- ticks under the mouse and clicks; a refused spin or equip buzzes, an equip clanks.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -22,6 +24,7 @@ local PoseFK = require(Shared.PoseFK)
 local Styles = require(Shared.Styles)
 local Types = require(Shared.Types)
 
+local Device = require(script.Parent.Device)
 local IconRenderer = require(script.Parent.IconRenderer)
 local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
@@ -144,7 +147,7 @@ local function playPreview(vp: ViewportFrame, move: Move)
 	floor.Anchored = true
 	floor.Size = Vector3.new(6, 0.2, span + 3)
 	floor.CFrame = CFrame.new(0, -0.1, center.Z)
-	floor.Color = Color3.fromRGB(70, 74, 86)
+	floor.Color = Color3.fromRGB(86, 90, 98) -- (brushed steel, like the menu)
 	floor.Material = Enum.Material.SmoothPlastic
 	floor.Transparency = 0.3
 	floor.Parent = vp
@@ -183,168 +186,214 @@ local function playPreview(vp: ViewportFrame, move: Move)
 	end)
 end
 
-local function makeViewport(props: { [string]: any }): ViewportFrame
+-- The preview: a viewport in a sunken steel well (the well takes the props; the viewport is
+-- returned).
+local function makePreview(props: { [string]: any }): ViewportFrame
+	local well = UI.new("Frame", { Name = "Preview", BackgroundColor3 = T.Bg, BorderSizePixel = 0 })
+	for k, v in props do
+		if k ~= "Parent" then
+			(well :: any)[k] = v
+		end
+	end
+	UI.steelFrame(well, "Inset", 0.6)
 	local vp = UI.new("ViewportFrame", {
-		BackgroundColor3 = Color3.fromRGB(40, 44, 56),
+		BackgroundColor3 = Color3.fromRGB(30, 32, 37),
 		Ambient = Color3.fromRGB(170, 170, 180),
 		LightColor = Color3.fromRGB(255, 250, 240),
 		LightDirection = Vector3.new(-1, -2, -1),
 		BorderSizePixel = 0,
-	})
-	for k, v in props do
-		if k ~= "Parent" then
-			(vp :: any)[k] = v
-		end
-	end
-	UI.corner(8).Parent = vp
-	vp.Parent = props.Parent
+		Position = UDim2.fromOffset(5, 5),
+		Size = UDim2.new(1, -10, 1, -10),
+		Parent = well,
+	}, { UI.corner(6) :: Instance })
+	well.Parent = props.Parent
 	return vp
 end
 
--- Move card (reel, grid and slots) ---------------------------------------------------------------
+-- Move cards (reel, grid and slots) ------------------------------------------------------------
 
-local function moveCard(id: string, size: UDim2, parent: Instance, locked: boolean?): TextButton
+-- The key a slot is on for the device in use (the touch hotbar has no keys: its slot number).
+local function slotKey(i: number): string
+	local key = Device.Label(`Slot{i}`)
+	return if key ~= "" then key else tostring(i)
+end
+
+-- A move's face on a steel card: its pose icon, a strip and its name in its rarity's colour, and
+-- a padlock over a locked one.
+local function cardFace(c: GuiObject, id: string, locked: boolean?)
 	local move = MovePool.ById[id]
-	local c = UI.new("TextButton", {
-		AutoButtonColor = not locked,
-		BackgroundColor3 = T.Panel2,
-		Text = "",
-		Size = size,
-		BorderSizePixel = 0,
-		Parent = parent,
-	})
-	UI.corner(8).Parent = c
-	UI.stroke(if locked then T.Panel else colorOf(id), 2).Parent = c
+	local color = if locked then T.Sub else colorOf(id)
 	local icon = IconRenderer.Create(Icons.For(move), {
-		Position = UDim2.fromOffset(4, 4),
-		Size = UDim2.new(1, -8, 1, -26),
+		Position = UDim2.fromOffset(9, 9),
+		Size = UDim2.new(1, -18, 1, -36),
 		Parent = c,
 	})
-	UI.corner(6).Parent = icon
+	UI.corner(5).Parent = icon
+	UI.new("Frame", {
+		Name = "Rarity",
+		BackgroundColor3 = color,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 9, 1, -25),
+		Size = UDim2.new(1, -18, 0, 3),
+		Parent = c,
+	})
+	UI.label(if move then move.name else id, {
+		Name = "MoveName",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 6, 1, -5),
+		Size = UDim2.new(1, -12, 0, 18),
+		TextSize = 12,
+		Font = T.Bold,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextColor3 = color,
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.2,
+		Parent = c,
+	})
 	if locked then
 		icon.ImageTransparency = 0.75
 		icon.BackgroundTransparency = 0.6
+		UI.icon("Padlock", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -12), Size = UDim2.fromOffset(28, 28), Parent = c })
 	end
-	UI.label(if move then move.name else id, {
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 4, 1, -2),
-		Size = UDim2.new(1, -8, 0, 20),
-		TextSize = 11,
-		Font = T.Bold,
-		TextScaled = false,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextXAlignment = Enum.TextXAlignment.Center,
-		TextColor3 = if locked then T.Sub else colorOf(id),
-		Parent = c,
-	})
+end
+
+-- A move card to press (it previews the move): a steel button that lights up and clicks.
+local function moveButton(id: string, size: UDim2, parent: Instance, locked: boolean?): TextButton
+	local c = UI.button("", { Name = `Move{id}`, Size = size, Parent = parent })
+	cardFace(c, id, locked)
 	return c
 end
 
 -- Spin reel ----------------------------------------------------------------------------------
 
 local CARD_W, CARD_GAP = 110, 8
+local REEL_PANEL = Vector2.new(720, 280)
+-- The reel's visible width, px at the design size. (The reel's screen is scaled like the menu,
+-- so its AbsoluteSize is in screen px while the strip moves in design px: the sum is done here.)
+local REEL_W = REEL_PANEL.X - 48
 
 local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
-	-- its own screen above the menu: a dim layer over everything behind, the reel on top of it
-	-- (a sibling, so nothing darkens the reel itself)
-	local screen = UI.new("ScreenGui", {
+	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+	-- a dim layer over everything behind: a screen of its own, not scaled, so it reaches every
+	-- edge; the reel goes on another screen just above it (so nothing darkens the reel itself)
+	local shade = UI.new("ScreenGui", {
 		Name = "KD_Spin",
 		ResetOnSpawn = false,
 		IgnoreGuiInset = true,
 		DisplayOrder = 30,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
+		Parent = playerGui,
 	})
-	local overlay = screen
 	local dim = UI.new("Frame", {
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Size = UDim2.fromScale(1, 1),
-		ZIndex = 1,
-		Parent = screen,
+		Active = true, -- (no clicks through to the menu while it rolls)
+		Parent = shade,
 	})
 	TweenService:Create(dim, TweenInfo.new(0.25), { BackgroundTransparency = 0.45 }):Play()
-	local panel = UI.panel({
+	local screen = UI.new("ScreenGui", {
+		Name = "KD_SpinReel",
+		ResetOnSpawn = false,
+		DisplayOrder = 31,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		Parent = playerGui,
+	})
+	UI.autoScale(screen)
+	local panel = UI.new("Frame", {
+		BackgroundColor3 = T.Panel,
+		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(0.6, 0, 0, 250),
-		ZIndex = 2,
-		Parent = overlay,
+		Size = UDim2.fromOffset(REEL_PANEL.X, REEL_PANEL.Y),
+		Parent = screen,
 	})
-	UI.goldFrame(panel, 3)
-	UI.new("UISizeConstraint", { MinSize = Vector2.new(520, 250), MaxSize = Vector2.new(900, 250), Parent = panel })
-	local heading = UI.label("MOVE SPIN", {
+	UI.steelFrame(panel, "Panel", 0.8)
+	local heading = UI.plate("MOVE SPIN", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 16),
+		Size = UDim2.fromOffset(280, 44),
 		Font = T.Fancy,
-		TextSize = 30,
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Position = UDim2.fromOffset(0, 10),
-		Size = UDim2.new(1, 0, 0, 32),
+		TextSize = 20,
 		Parent = panel,
-	})
+	}, "Header")
 	UI.goldText(heading)
-	local window = UI.new("Frame", {
-		BackgroundColor3 = Color3.fromRGB(16, 13, 12),
-		ClipsDescendants = true,
-		Position = UDim2.fromOffset(16, 52),
-		Size = UDim2.new(1, -32, 0, 140),
+	local holder = UI.new("Frame", {
+		BackgroundColor3 = T.Bg,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(20, 70),
+		Size = UDim2.new(1, -40, 0, 148),
 		Parent = panel,
 	})
-	UI.corner(8).Parent = window
+	UI.steelFrame(holder, "Inset", 0.6)
+	local window = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.new(1, -8, 1, -8),
+		Parent = holder,
+	})
 	local strip = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 0, 1, -12), Position = UDim2.fromOffset(0, 6), Parent = window })
 	-- random cards, the winner near the end, a few more after it
 	local count, winAt = 34, 30
 	local rand = Random.new()
 	for i = 1, count do
 		local id = if i == winAt then winner else MovePool.List[rand:NextInteger(1, #MovePool.List)].id :: string
-		local c = moveCard(id, UDim2.new(0, CARD_W, 1, 0), strip)
-		c.Position = UDim2.fromOffset((i - 1) * (CARD_W + CARD_GAP), 0)
-		c.AutoButtonColor = false
+		local c = UI.new("Frame", {
+			BackgroundColor3 = T.Panel2,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset((i - 1) * (CARD_W + CARD_GAP), 0),
+			Size = UDim2.new(0, CARD_W, 1, 0),
+			Parent = strip,
+		})
+		UI.steelFrame(c, "Button")
+		cardFace(c, id)
 	end
 	UI.new("Frame", { -- the marker the winner lands under
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.fromScale(0.5, 0),
 		Size = UDim2.new(0, 4, 1, 0),
-		BackgroundColor3 = T.Accent2,
+		BackgroundColor3 = T.Accent,
 		BorderSizePixel = 0,
 		ZIndex = 5,
 		Parent = window,
 	})
-	for _, edge in { 0, 1 } do -- little gold pointers above and below the marker
+	for _, edge in { 0, 1 } do -- little amber pointers above and below the marker
 		local tip = UI.new("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, edge),
 			Size = UDim2.fromOffset(14, 14),
 			Rotation = 45,
-			BackgroundColor3 = T.Accent2,
+			BackgroundColor3 = T.Accent,
 			BorderSizePixel = 0,
 			ZIndex = 6,
 			Parent = window,
-		})
+		}, { UI.stroke(T.Ink, 1) :: Instance })
 		UI.corner(2).Parent = tip
 	end
 	local result = UI.label("", {
 		Font = T.Title,
-		TextSize = 20,
+		TextSize = 22,
 		TextXAlignment = Enum.TextXAlignment.Center,
-		Position = UDim2.new(0, 0, 1, -50),
-		Size = UDim2.new(1, 0, 0, 24),
+		TextStrokeColor3 = T.Ink,
+		TextStrokeTransparency = 0.3,
+		Position = UDim2.new(0, 0, 1, -52),
+		Size = UDim2.new(1, 0, 0, 26),
 		Parent = panel,
 	})
 	-- land the winner's centre (a little off-centre at random) under the marker
 	local winCenter = (winAt - 1) * (CARD_W + CARD_GAP) + CARD_W / 2 + rand:NextNumber(-CARD_W * 0.35, CARD_W * 0.35)
-	local function finalX(): number
-		return window.AbsoluteSize.X / 2 - winCenter
-	end
 	local tween = TweenService:Create(strip, TweenInfo.new(4.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-		Position = UDim2.fromOffset(finalX(), 6),
+		Position = UDim2.fromOffset(REEL_W / 2 - winCenter, 6),
 	})
 	Sfx.Play("Roll")
 	tween:Play()
 	-- a tick each time a card crosses the marker (rising a little as the reel slows)
 	local lastCard = -1
 	local ticker = RunService.RenderStepped:Connect(function()
-		local under = (window.AbsoluteSize.X / 2 - strip.Position.X.Offset) // (CARD_W + CARD_GAP)
+		local under = (REEL_W / 2 - strip.Position.X.Offset) // (CARD_W + CARD_GAP)
 		if under ~= lastCard then
 			if lastCard >= 0 then
 				Sfx.Play("Tick", { volume = 0.7, pitch = 1 + math.clamp(under / winAt, 0, 1) * 0.15 })
@@ -361,17 +410,22 @@ local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
 	MovesPanel.Won:Fire(winner)
 	task.wait(1.4)
 	TweenService:Create(dim, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
+	UI.fadeOut(panel, 0.2)
 	task.wait(0.2)
 	screen:Destroy()
+	shade:Destroy()
 	done()
 end
 
 -- The tab ------------------------------------------------------------------------------------
 
-local KEYS = Styles.SlotKeys
-
 function MovesPanel.Busy(): boolean
 	return spinning
+end
+
+local function heading(text: string, y: number, parent: Instance)
+	local l = UI.label(text, { Font = T.Title, TextSize = 15, Position = UDim2.fromOffset(2, y), Size = UDim2.new(1, -2, 0, 18), Parent = parent })
+	UI.goldText(l)
 end
 
 function MovesPanel.Render(frame: Frame, ctx: Ctx)
@@ -379,25 +433,38 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 	if not p then
 		return
 	end
+	-- (a touch screen gets thumb-sized buttons and cards)
+	local big = Device.Kind() == "Touch"
 	local owned = 0
 	for _ in p.ownedMoves or {} do
 		owned += 1
 	end
 
-	-- left: equipped keys + collection; right: preview + spin
+	-- left: equipped keys + collection; right: preview + spin, on a riveted plate
 	local left = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0.58, -6, 1, 0), Parent = frame })
-	local right = UI.panel({ AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0.42, -6, 1, 0), BackgroundColor3 = T.Panel2, Parent = frame })
-	UI.pad(10).Parent = right
+	local right = UI.new("Frame", {
+		Name = "Preview",
+		BackgroundColor3 = T.Panel,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -2, 0, 2),
+		Size = UDim2.new(0.42, -8, 1, -4),
+		Parent = frame,
+	})
+	UI.steelFrame(right, "Panel", 0.5)
+	UI.pad(14).Parent = right
 
-	UI.label("EQUIPPED", { Font = T.Title, TextSize = 14, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 18), Parent = left })
-	local slotRow = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 20), Size = UDim2.new(1, 0, 0, 96), Parent = left })
+	heading("EQUIPPED", 0, left)
+	local slotH = if big then 108 else 96
+	local slotRow = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, slotH), Parent = left })
 	for i = 1, Config.HotbarSlots do
 		local id = p.slots[i]
 		local x = UDim2.new((i - 1) / Config.HotbarSlots, 3, 0, 0)
 		local size = UDim2.new(1 / Config.HotbarSlots, -6, 1, 0)
 		local holder: GuiObject
 		if type(id) == "string" and MovePool.ById[id] then
-			local c = moveCard(id, size, slotRow)
+			local c = moveButton(id, size, slotRow)
+			c.Name = `Slot{i}`
 			c.Position = x
 			c.Activated:Connect(function()
 				selected = id
@@ -405,31 +472,27 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 			end)
 			holder = c
 		else
-			local empty = UI.new("Frame", { BackgroundColor3 = T.Panel, Position = x, Size = size, Parent = slotRow })
-			UI.corner(8).Parent = empty
-			UI.stroke(T.Panel2, 1).Parent = empty
+			local empty = UI.new("Frame", { BackgroundColor3 = T.Bg, BorderSizePixel = 0, Position = x, Size = size, Parent = slotRow })
+			UI.steelFrame(empty, "Inset", 0.6)
 			UI.label("empty", { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = T.Sub, TextSize = 13, Parent = empty })
 			holder = empty
 		end
-		local key = UI.label(KEYS[i] or tostring(i), {
-			Position = UDim2.fromOffset(6, 4),
-			Size = UDim2.fromOffset(22, 22),
-			BackgroundTransparency = 0,
-			BackgroundColor3 = T.Accent,
-			TextColor3 = T.Bg,
-			Font = T.Title,
-			TextSize = 14,
-			TextXAlignment = Enum.TextXAlignment.Center,
+		UI.keycap(slotKey(i), {
+			Position = UDim2.fromOffset(7, 7),
+			Size = UDim2.fromOffset(22, 20),
+			TextSize = 13,
 			ZIndex = 3,
 			Parent = holder,
 		})
-		UI.corner(6).Parent = key
 	end
 
-	UI.label(`COLLECTION  {owned}/{#MovePool.List}`, { Font = T.Title, TextSize = 14, TextColor3 = T.Sub, Position = UDim2.fromOffset(0, 124), Size = UDim2.new(1, 0, 0, 18), Parent = left })
-	local grid = UI.scroll({ Position = UDim2.fromOffset(0, 146), Size = UDim2.new(1, 0, 1, -146), Parent = left })
+	local gridTop = 22 + slotH + 10
+	heading(`COLLECTION  {owned}/{#MovePool.List}`, gridTop, left)
+	local grid = UI.scroll({ Selectable = false, Position = UDim2.fromOffset(0, gridTop + 22), Size = UDim2.new(1, 0, 1, -(gridTop + 22)), Parent = left })
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 4), Parent = grid })
+	local cell = if big then Vector2.new(96, 108) else Vector2.new(84, 96)
 	UI.new("UIGridLayout", {
-		CellSize = UDim2.fromOffset(84, 96),
+		CellSize = UDim2.fromOffset(cell.X, cell.Y),
 		CellPadding = UDim2.fromOffset(6, 6),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = grid,
@@ -451,7 +514,7 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 	end)
 	for i, id in ids do
 		local locked = not owns(p, id)
-		local c = moveCard(id, UDim2.fromOffset(84, 96), grid, locked)
+		local c = moveButton(id, UDim2.fromOffset(cell.X, cell.Y), grid, locked)
 		c.LayoutOrder = i
 		c.Activated:Connect(function()
 			selected = id
@@ -459,37 +522,48 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		end)
 	end
 
-	-- preview
+	-- right, from the bottom up: the spin (and the way to the shop), the keys, the move's details,
+	-- and the preview in what's left
 	if not selected or not MovePool.ById[selected] then
 		selected = (type(p.slots[1]) == "string" and MovePool.ById[p.slots[1]] and p.slots[1]) or nil
 	end
-	local spinBtn = UI.button(`🎰  SPIN  ({p.spins or 0} left)`, {
+	local spinH = if big then 68 else 46
+	local spinRows = if big then spinH else spinH + 6 + 30
+	local spinBtn = UI.iconButton("Spin", `SPIN  ({p.spins or 0} left)`, {
+		Name = "Spin",
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 0, 1, -34),
-		Size = UDim2.new(1, 0, 0, 44),
+		Position = UDim2.new(0, 0, 1, if big then 0 else -36),
+		Size = UDim2.new(1, if big then -(spinH + 6) else 0, 0, spinH),
 		Font = T.Title,
-		TextSize = 18,
+		TextSize = if big then 21 else 18,
 		Sound = false, -- (the reel has its own sounds)
 		Parent = right,
 	})
 	if (p.spins or 0) > 0 then
 		UI.accent(spinBtn)
 	end
-	UI.button("Get more spins", {
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 0, 1, 0),
-		Size = UDim2.new(1, 0, 0, 28),
-		TextSize = 13,
-		Parent = right,
-	}, function()
+	local function shop()
 		ctx.openTab("Shop")
-	end)
+	end
+	if big then
+		UI.iconButton("Shop", "", { Name = "GetSpins", AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(spinH, spinH), Parent = right }, shop)
+	else
+		UI.iconButton("Shop", "Get more spins", {
+			Name = "GetSpins",
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			Size = UDim2.new(1, 0, 0, 30),
+			TextSize = 13,
+			Parent = right,
+		}, shop)
+	end
 	spinBtn.Activated:Connect(function()
 		if spinning then
 			return
 		end
 		if (p.spins or 0) <= 0 then
 			ctx.toast(`No Move spins. Level up, go on a killstreak ({Config.StreakFirst} in a row) or get more in the Shop.`, T.Bad)
+			Sfx.Play("Error")
 			return
 		end
 		spinning = true
@@ -498,12 +572,14 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		if not r.ok then
 			spinning = false
 			ctx.toast(r.reason or "Spin failed.", T.Bad)
+			Sfx.Play("Error")
 			MovesPanel.Rerender()
 			return
 		end
 		if not r.id then
 			spinning = false
 			ctx.toast(`You own every move! +{r.cash or 0} Cash instead.`, T.Good)
+			Sfx.Play("Purchase")
 			MovesPanel.Rerender()
 			return
 		end
@@ -511,7 +587,7 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 			spinning = false
 			selected = r.id
 			if r.slot then
-				ctx.toast(`Equipped on {KEYS[r.slot] or r.slot}.`, T.Good)
+				ctx.toast(`Equipped on {slotKey(r.slot)}.`, T.Good)
 			end
 			MovesPanel.Rerender()
 		end)
@@ -529,10 +605,21 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		return
 	end
 	local move = MovePool.ById[id]
-	local vp = makeViewport({ Size = UDim2.new(1, 0, 0.5, 0), Parent = right })
+	local keysH = if big then 68 else 34
+	local INFO_H = 94
+	local keysAt = spinRows + 8
+	local infoAt = keysAt + keysH + 8
+	local vp = makePreview({ Size = UDim2.new(1, 0, 1, -(infoAt + INFO_H + 8)), Parent = right })
 	playPreview(vp, move)
-	local info = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.new(0, 0, 0.5, 6), Size = UDim2.new(1, 0, 0.5, -90), Parent = right })
-	UI.label(move.name, { Font = T.Title, TextSize = 18, Size = UDim2.new(1, 0, 0, 22), Parent = info })
+	local info = UI.new("Frame", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 0, 1, -infoAt),
+		Size = UDim2.new(1, 0, 0, INFO_H),
+		Parent = right,
+	})
+	local nameLabel = UI.label(move.name, { Font = T.Title, TextSize = 20, Size = UDim2.new(1, 0, 0, 22), TextTruncate = Enum.TextTruncate.AtEnd, Parent = info })
+	UI.goldText(nameLabel)
 	UI.label(rarityOf(id):upper(), { Font = T.Bold, TextSize = 12, TextColor3 = colorOf(id), Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 16), Parent = info })
 	local stats = MoveMath.Analyze(move)
 	local extra = {}
@@ -562,20 +649,41 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		{ TextSize = 12, TextColor3 = T.Sub, Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 16), Parent = info }
 	)
 	local keys = UI.new("Frame", {
+		Name = "Keys",
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 0, 1, -84),
-		Size = UDim2.new(1, 0, 0, 32),
+		Position = UDim2.new(0, 0, 1, -keysAt),
+		Size = UDim2.new(1, 0, 0, keysH),
 		Parent = right,
-	}, { UI.list(Enum.FillDirection.Horizontal, 6) :: Instance })
+	})
 	if owns(p, id) then
-		UI.label("Key", { Size = UDim2.fromOffset(30, 32), TextSize = 13, TextColor3 = T.Sub, Parent = keys })
+		local kind = Device.Kind()
+		UI.label(if kind == "Touch" then "Slot" elseif kind == "Gamepad" then "Button" else "Key", {
+			Size = UDim2.new(0, 48, 1, 0),
+			TextSize = 13,
+			TextColor3 = T.Sub,
+			Parent = keys,
+		})
+		local slots = UI.new("Frame", {
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(50, 0),
+			Size = UDim2.new(1, -50, 1, 0),
+			Parent = keys,
+		}, { UI.list(Enum.FillDirection.Horizontal, 6) :: Instance })
 		for slot = 1, Config.HotbarSlots do
 			local on = p.slots[slot] == id
-			local b = UI.button(KEYS[slot] or tostring(slot), { Size = UDim2.fromOffset(40, 32), Parent = keys }, function()
+			local b = UI.button(slotKey(slot), {
+				Name = `Key{slot}`,
+				Size = UDim2.new(1 / Config.HotbarSlots, -5, 1, 0),
+				Font = T.Title,
+				TextSize = if big then 24 else 17,
+				LayoutOrder = slot,
+				Parent = slots,
+			}, function()
 				local r = ctx.invoke("EquipSlot", slot, if on then "" else id)
 				if not r.ok then
 					ctx.toast(r.reason or "Failed.", T.Bad)
+					Sfx.Play("Error")
 				elseif not on then
 					Sfx.Play("Equip")
 					MovesPanel.Equipped:Fire(id, slot)
@@ -586,7 +694,8 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 			end
 		end
 	else
-		UI.label("Locked: win it from a spin.", { Size = UDim2.new(1, 0, 0, 32), TextSize = 13, TextColor3 = T.Sub, Parent = keys })
+		UI.icon("Padlock", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(24, 24), Parent = keys })
+		UI.label("Locked: win it from a spin.", { Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -30, 1, 0), TextSize = 13, TextColor3 = T.Sub, Parent = keys })
 	end
 end
 

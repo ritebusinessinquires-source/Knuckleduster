@@ -1,16 +1,23 @@
 --!strict
--- The tutorial: a card at the left of the screen walks a new player through
+-- The tutorial: a riveted steel card (client/UI) beside the HUD's left rail walks a new player
+-- through
 --   1. their Moves: spinning for starter moves (the server makes sure there are spins for it)
 --      and putting one on a key (equipping is free),
---   2. the basics on a training dummy: a held fist swung with the mouse, locking on,
---      a jab, a kick, their new move, a grab,
+--   2. the basics on a training dummy: a raised fist swung with the mouse (the right stick on a
+--      controller, a thumb on a touch screen), locking on, a jab, a kick, their new move, a grab,
 --   3. an advanced move: run, jump and kick in the air to fly at the dummy leg first.
+-- Each step names the buttons of the device in use (client/Device) and changes when it does.
 -- It plays in its own ring (MapBuilder's tutorial ring: dummies, no hazards); the server moves
 -- the player in when it starts and back to the arena when it ends. Each step waits for the player
 -- to do it. It plays by itself for a player who hasn't finished or skipped it (a new player
--- spawns in the ring), and Menu > Codes or the menu's "?" replays it. Finishing pays
--- Config.TutorialCash once (server/ShopService).
+-- spawns in the ring), and Menu > Codes or the menu's "?" replays it (Menu > Codes skips it while
+-- it plays). Finishing pays Config.TutorialCash once (server/ShopService).
+-- While the card shows, the menu keeps clear of it (Menu.Reserve). On a touch screen it sits at
+-- the top, off the thumbstick. With a controller, the card's button is selected when there's
+-- one to press, and stays selected until it's pressed. It pops up and shuts with a sound and
+-- ticks off each step.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -20,6 +27,7 @@ local Config = require(Shared.Config)
 local Remotes = require(Shared.Remotes)
 
 local CameraController = require(script.Parent.CameraController)
+local Device = require(script.Parent.Device)
 local FighterController = require(script.Parent.FighterController)
 local Menu = require(script.Parent.Menu)
 local MovesPanel = require(script.Parent.MovesPanel)
@@ -32,9 +40,11 @@ local Tutorial = {}
 local player = Players.LocalPlayer
 local T = UI.Theme
 
+type Says = { [string]: string } -- what a step says for each kind of input (Device.Kind())
+
 type Step = {
 	title: string,
-	text: string,
+	text: Says,
 	enter: (() -> ())?,
 	done: () -> boolean,
 }
@@ -100,17 +110,44 @@ local function invoke(action: string): { [string]: any }
 	return if ok and type(r) == "table" then r else { ok = false }
 end
 
+-- The same words whatever the input.
+local function same(text: string): Says
+	return { Keyboard = text, Gamepad = text, Touch = text }
+end
+
+-- A button's name on the keyboard and on a controller.
+local function K(action: string): string
+	return Device.Label(action, "Keyboard")
+end
+
+local function P(action: string): string
+	return Device.Label(action, "Gamepad")
+end
+
+-- The four move keys, "R, T, C or X".
+local function slots(kind: string): string
+	return `{Device.Label("Slot1", kind)}, {Device.Label("Slot2", kind)}, {Device.Label("Slot3", kind)} or {Device.Label("Slot4", kind)}`
+end
+
 local STEPS: { Step } = {
 	{
 		title = "Open your Moves",
-		text = "Press M (or the Moves button at the top) to open your moves.",
+		text = {
+			Keyboard = `Press {K("Menu")} (or the Moves button on the left) to open your moves.`,
+			Gamepad = `Press {P("Menu")} to open the menu on Moves (LB / RB switch tabs).`,
+			Touch = "Tap the Moves button on the left to open your moves.",
+		},
 		done = function()
 			return Menu.IsOpen() and Menu.Tab() == "Moves"
 		end,
 	},
 	{
 		title = "Spin for starter moves",
-		text = "Press SPIN to win a move. Use the spins you have: your first ones are on us.",
+		text = {
+			Keyboard = "Press SPIN to win a move. Use the spins you have: your first ones are on us.",
+			Gamepad = `Select SPIN and press {P("Jump")} to win a move. Use the spins you have: your first ones are on us.`,
+			Touch = "Tap SPIN to win a move. Use the spins you have: your first ones are on us.",
+		},
 		enter = function()
 			if not Menu.IsOpen() then
 				Menu.Open("Moves")
@@ -123,14 +160,22 @@ local STEPS: { Step } = {
 	},
 	{
 		title = "Equip a move",
-		text = "Click a move you won, then a key under the preview (R, T, C or X). Equipping is free.",
+		text = {
+			Keyboard = `Click a move you won, then a key under the preview ({slots("Keyboard")}). Equipping is free.`,
+			Gamepad = `Pick a move you won, then a button under the preview ({slots("Gamepad")}). Equipping is free.`,
+			Touch = "Tap a move you won, then a slot under the preview (1 to 4): your hotbar's slots. Equipping is free.",
+		},
 		done = function()
 			return seen.equipped or anyEquipped()
 		end,
 	},
 	{
 		title = "Swing a fist",
-		text = "Walk up to a dummy. Hold the LEFT or RIGHT mouse button and move the mouse: that fist follows it. Hit the dummy twice.",
+		text = {
+			Keyboard = "Walk up to a dummy. Hold the LEFT or RIGHT mouse button and move the mouse: that fist follows it. Hit the dummy twice.",
+			Gamepad = `Walk up to a dummy. Hold {P("LeftFist")} or {P("RightFist")} and move the right stick: that fist follows it. Hit the dummy twice.`,
+			Touch = "Walk up to a dummy. Hold the L or R fist pad and drag your thumb: that fist follows it. Hit the dummy twice.",
+		},
 		enter = function()
 			if Menu.IsOpen() then
 				Menu.Close() -- (the moves are done: on to the fighting)
@@ -142,42 +187,66 @@ local STEPS: { Step } = {
 	},
 	{
 		title = "Lock on",
-		text = "Hold a mouse button while facing the dummy: a red dot marks who you're locked onto, and you keep facing them until you let go.",
+		text = {
+			Keyboard = "Hold a mouse button while facing the dummy: a red dot marks who you're locked onto, and you keep facing them until you let go.",
+			Gamepad = `Hold {P("LeftFist")} or {P("RightFist")} while facing the dummy: a red dot marks who you're locked onto, and you keep facing them until you let go.`,
+			Touch = "Hold a fist pad while facing the dummy: a red dot marks who you're locked onto, and you keep facing them until you let go.",
+		},
 		done = function()
 			return seen.locked
 		end,
 	},
 	{
 		title = "Jab",
-		text = "Double-click a mouse button for a quick jab.",
+		text = {
+			Keyboard = "Double-click a mouse button for a quick jab.",
+			Gamepad = `Tap {P("LeftFist")} or {P("RightFist")} for a quick jab.`,
+			Touch = "Tap a fist pad for a quick jab.",
+		},
 		done = function()
 			return seen.jab
 		end,
 	},
 	{
 		title = "Kick",
-		text = "Press Z to kick.",
+		text = {
+			Keyboard = `Press {K("Kick")} to kick.`,
+			Gamepad = `Press {P("Kick")} to kick.`,
+			Touch = "Tap Kick to kick.",
+		},
 		done = function()
 			return seen.kick
 		end,
 	},
 	{
 		title = "Your new move",
-		text = "Press the key you put your move on (R, T, C or X) to use it.",
+		text = {
+			Keyboard = `Press the key you put your move on ({slots("Keyboard")}) to use it.`,
+			Gamepad = `Press the button you put your move on ({slots("Gamepad")}) to use it.`,
+			Touch = "Tap your move on the hotbar to use it.",
+		},
 		done = function()
 			return seen.slot or not anyEquipped()
 		end,
 	},
 	{
 		title = "Grab",
-		text = "Get close and press Q (left hand) or E (right hand) to grab the dummy. Press it again to let go.",
+		text = {
+			Keyboard = `Get close and press {K("GrabLeft")} (left hand) or {K("GrabRight")} (right hand) to grab the dummy. Press it again to let go.`,
+			Gamepad = `Get close and press {P("GrabLeft")} (left hand) or {P("GrabRight")} (right hand) to grab the dummy. Press it again to let go.`,
+			Touch = "Get close and tap Grab to grab the dummy with both hands. Tap it again to let go.",
+		},
 		done = function()
 			return FighterController.Gripping("Left") or FighterController.Gripping("Right")
 		end,
 	},
 	{
 		title = "Advanced: flying kick",
-		text = "Back off a few steps. Run at the dummy (hold Shift), jump (Space), then press Z in the air: you fly at them leg first. Land it!",
+		text = {
+			Keyboard = `Back off a few steps. Run at the dummy (hold {K("Run")}), jump ({K("Jump")}), then press {K("Kick")} in the air: you fly at them leg first. Land it!`,
+			Gamepad = `Back off a few steps. Run at the dummy ({P("Run")} turns running on), jump ({P("Jump")}), then press {P("Kick")} in the air: you fly at them leg first. Land it!`,
+			Touch = "Back off a few steps. Switch Run on and run at the dummy, tap Jump, then Kick in the air: you fly at them leg first. Land it!",
+		},
 		done = function()
 			return seen.flyingHit or seen.airKicks >= 4 -- (four tries: good enough)
 		end,
@@ -186,11 +255,24 @@ local STEPS: { Step } = {
 
 -- The card --------------------------------------------------------------------------------
 
+local CARD_W = 300
+local PAD = 18 -- inside the card's steel border
+local LEFT = 82 -- px from the left edge: clear of the HUD's rail (client/HUD)
+local LEFT_TOUCH = 64
+
 local stepLabel: TextLabel
 local titleLabel: TextLabel
 local bodyLabel: TextLabel
+local barTrack: Frame
 local barFill: Frame
 local mainButton: TextButton
+local skipButton: TextButton
+local pop: UIScale
+
+-- What the card shows now (its text is picked for the device when it's laid out).
+type Shown = { step: string, title: string, says: Says, progress: number, button: string? }
+local shown: Shown? = nil
+local mainAction: (() -> ())? = nil
 
 local function build()
 	if gui then
@@ -204,77 +286,119 @@ local function build()
 		Enabled = false,
 		Parent = player:WaitForChild("PlayerGui"),
 	})
+	UI.autoScale(g)
 	gui = g
-	local c = UI.panel({
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 14, 0.5, 0),
-		Size = UDim2.fromOffset(320, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
+	local c = UI.new("Frame", {
+		Name = "Card",
+		BackgroundColor3 = T.Panel,
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(CARD_W, 200),
 		Parent = g,
 	})
-	UI.goldFrame(c, 2)
-	UI.pad(14).Parent = c
-	UI.list(Enum.FillDirection.Vertical, 6).Parent = c
+	UI.steelFrame(c, "Panel", 0.6)
+	UI.pad(PAD).Parent = c
+	pop = UI.new("UIScale", { Name = "Pop", Parent = c })
 	card = c
-	stepLabel = UI.label("TUTORIAL", { Font = T.Bold, TextSize = 12, TextColor3 = T.Sub, LayoutOrder = 1, Parent = c })
-	titleLabel = UI.label("", { Font = T.Fancy, TextSize = 24, Size = UDim2.new(1, 0, 0, 28), LayoutOrder = 2, Parent = c })
+	stepLabel = UI.label("TUTORIAL", { Font = T.Bold, TextSize = 12, TextColor3 = T.Accent, Size = UDim2.new(1, -30, 0, 16), Parent = c })
+	UI.icon("Training", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(26, 26), Parent = c })
+	titleLabel = UI.label("", { Font = T.Title, TextSize = 24, TextWrapped = true, Parent = c })
 	UI.goldText(titleLabel)
-	bodyLabel = UI.label("", {
-		TextSize = 15,
-		TextWrapped = true,
-		AutomaticSize = Enum.AutomaticSize.Y,
-		Size = UDim2.new(1, 0, 0, 20),
-		TextYAlignment = Enum.TextYAlignment.Top,
-		LayoutOrder = 3,
-		Parent = c,
-	})
-	local bar = UI.new("Frame", {
-		BackgroundColor3 = T.Bg,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 6),
-		LayoutOrder = 4,
-		Parent = c,
-	}, { UI.corner(3) :: Instance })
-	barFill = UI.new("Frame", { BackgroundColor3 = T.Accent, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = bar }, { UI.corner(3) :: Instance })
-	local row = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 5, Parent = c })
-	mainButton = UI.button("", { Size = UDim2.new(0.55, -4, 1, 0), Font = T.Title, Parent = row })
+	bodyLabel = UI.label("", { TextSize = 15, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, Parent = c })
+	barTrack, barFill = UI.track({ Size = UDim2.new(1, 0, 0, 10), Parent = c })
+	-- (built with words, so the icon sits beside them; fill() sets what it says)
+	mainButton = UI.iconButton("Play", "Fight!", { Name = "Go", Size = UDim2.new(0.55, -4, 0, 34), Font = T.Title, Parent = c })
 	UI.accent(mainButton)
-	UI.button("Skip tutorial", {
+	skipButton = UI.iconButton("GiveUp", "Skip tutorial", {
+		Name = "Skip",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(1, 0),
-		Size = UDim2.new(0.45, -4, 1, 0),
+		Size = UDim2.new(0.45, -4, 0, 34),
 		TextSize = 13,
-		Parent = row,
+		Parent = c,
 	}, function()
 		Tutorial.Skip()
 	end)
 end
 
-local mainAction: (() -> ())? = nil
-local function show(step: string, title: string, text: string, progress: number, button: string?, action: (() -> ())?)
+-- Fit the card to its words (measured: the steel frame can't size itself to its contents), and
+-- put it where it goes for the device: right of the rail half way down, or at the top on a touch
+-- screen, where a thumb on the stick won't cover it.
+local function layout()
+	local c = card :: Frame
+	local touch = Device.Kind() == "Touch"
+	local btnH = if touch then 68 else 34
+	local inner = CARD_W - 2 * PAD
+	local titleH = math.ceil(UI.textSize(titleLabel.Text, 24, T.Title, inner).Y)
+	local bodyH = math.ceil(UI.textSize(bodyLabel.Text, 15, T.Body, inner).Y)
+	local y = 20
+	titleLabel.Position = UDim2.fromOffset(0, y)
+	titleLabel.Size = UDim2.new(1, 0, 0, titleH)
+	y += titleH + 6
+	bodyLabel.Position = UDim2.fromOffset(0, y)
+	bodyLabel.Size = UDim2.new(1, 0, 0, bodyH)
+	y += bodyH + 12
+	barTrack.Position = UDim2.fromOffset(0, y)
+	y += 10 + 12
+	mainButton.Position = UDim2.fromOffset(0, y)
+	mainButton.Size = UDim2.new(0.55, -4, 0, btnH)
+	skipButton.Position = UDim2.new(1, 0, 0, y)
+	skipButton.Size = UDim2.new(0.45, -4, 0, btnH)
+	y += btnH
+	c.Size = UDim2.fromOffset(CARD_W, y + 2 * PAD)
+	if touch then
+		c.AnchorPoint = Vector2.new(0, 0)
+		c.Position = UDim2.fromOffset(LEFT_TOUCH, 8)
+	else
+		c.AnchorPoint = Vector2.new(0, 0.5)
+		c.Position = UDim2.new(0, LEFT, 0.5, 0)
+	end
+	Menu.Reserve((if touch then LEFT_TOUCH else LEFT) + CARD_W + 8)
+end
+
+-- Put what's shown on the card in the words for the device in use.
+local function fill()
+	local s = shown
+	if not s then
+		return
+	end
+	stepLabel.Text = s.step
+	titleLabel.Text = s.title
+	bodyLabel.Text = s.says[Device.Kind()] or s.says.Keyboard or ""
+	mainButton.Visible = s.button ~= nil
+	mainButton.Text = s.button or ""
+	layout()
+	-- a button to press: a controller's selection goes onto it
+	if s.button ~= nil and Device.Kind() == "Gamepad" then
+		GuiService.SelectedObject = mainButton
+	end
+end
+
+local function show(step: string, title: string, says: Says, progress: number, button: string?, action: (() -> ())?)
 	build()
-	stepLabel.Text = step
-	titleLabel.Text = title
-	bodyLabel.Text = text
-	TweenService:Create(barFill, TweenInfo.new(0.3), { Size = UDim2.fromScale(math.clamp(progress, 0, 1), 1) }):Play()
-	mainButton.Visible = button ~= nil
-	mainButton.Text = button or ""
+	shown = { step = step, title = title, says = says, progress = progress, button = button }
 	mainAction = action
+	fill()
+	TweenService:Create(barFill, TweenInfo.new(0.3), { Size = UDim2.fromScale(math.clamp(progress, 0, 1), 1) }):Play()
 	local g = gui :: ScreenGui
 	if not g.Enabled then
 		g.Enabled = true
 		Sfx.Play("Open")
 	end
-	local c = card :: Frame
-	local scale = c:FindFirstChildOfClass("UIScale") or UI.new("UIScale", { Parent = c })
-	scale.Scale = 0.92
-	TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	pop.Scale = 0.92
+	TweenService:Create(pop, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 end
 
 local function hide()
-	if gui and gui.Enabled then
-		gui.Enabled = false
+	shown = nil -- (first: with nothing shown, the selection isn't held on the card's button)
+	local g = gui
+	if g and g.Enabled then
+		g.Enabled = false
+		Sfx.Play("Close")
+		local sel = GuiService.SelectedObject
+		if sel and sel:IsDescendantOf(g) then
+			GuiService.SelectedObject = nil
+		end
 	end
+	Menu.Reserve(0)
 end
 
 -- Running it ------------------------------------------------------------------------------
@@ -293,7 +417,7 @@ end
 local function run(id: number)
 	-- welcome (no button: it just plays), and into the tutorial ring (spins to spin with, the
 	-- first time)
-	show("TUTORIAL", "Welcome, fighter", "Win your first moves, then learn to fight. It takes about two minutes and pays " .. Config.TutorialCash .. " Cash.", 0, nil, nil)
+	show("TUTORIAL", "Welcome, fighter", same("Win your first moves, then learn to fight. It takes about two minutes and pays " .. Config.TutorialCash .. " Cash."), 0, nil, nil)
 	invoke("Start")
 	local shownAt = os.clock()
 	if not waitUntil(id, function()
@@ -320,7 +444,7 @@ local function run(id: number)
 	Sfx.Reward("Legendary")
 	local paid = if r.ok and r.cash then ` +{r.cash} Cash.` else ""
 	local finished = false
-	show("TUTORIAL COMPLETE", "You're ready!", `Now go win some fights.{paid} Level up and go on killstreaks for more Move spins; the Training gym is open whenever you want to practise.`, 1, "Fight!", function()
+	show("TUTORIAL COMPLETE", "You're ready!", same(`Now go win some fights.{paid} Level up and go on killstreaks for more Move spins; the Training gym is open whenever you want to practise.`), 1, "Fight!", function()
 		finished = true
 	end)
 	waitUntil(id, function()
@@ -357,6 +481,28 @@ function Tutorial.Begin()
 		if action then
 			action()
 		end
+	end)
+	Menu.OnSkipTutorial = Tutorial.Skip
+	Menu.TutorialRunning = Tutorial.Running
+	-- a new device: the card's words (and its place) for it
+	Device.Changed:Connect(function()
+		if shown then
+			fill()
+		end
+	end)
+	-- With a controller, the selection stays on the card's button while it shows one: it's the only
+	-- way on (B, or a menu closing, lets go of it, and it comes straight back).
+	GuiService:GetPropertyChangedSignal("SelectedObject"):Connect(function()
+		if GuiService.SelectedObject ~= nil then
+			return
+		end
+		task.defer(function()
+			local s, g = shown, gui
+			local up = s ~= nil and s.button ~= nil and g ~= nil and g.Enabled
+			if up and GuiService.SelectedObject == nil and Device.Kind() == "Gamepad" and not Menu.IsOpen() then
+				GuiService.SelectedObject = mainButton
+			end
+		end)
 	end)
 	MovesPanel.Won.Event:Connect(function()
 		seen.won += 1

@@ -120,7 +120,7 @@ local function buildScene(id: string): Model?
 	floor.Shape = Enum.PartType.Cylinder
 	floor.Size = Vector3.new(0.2, 7, 7)
 	floor.CFrame = CFrame.new(0, -0.1, -dist / 2) * CFrame.Angles(0, 0, math.rad(90))
-	floor.Color = Color3.fromRGB(70, 74, 86)
+	floor.Color = Color3.fromRGB(86, 90, 98) -- (brushed steel)
 	floor.Material = Enum.Material.SmoothPlastic
 	floor.Transparency = 0.3
 	floor.Parent = scene
@@ -130,13 +130,14 @@ end
 
 local function sceneFor(id: string): Model?
 	local s = scenes[id]
-	if not s then
-		s = buildScene(id)
-		if s then
-			scenes[id] = s
-		end
+	if s then
+		return s
 	end
-	return s
+	local built = buildScene(id)
+	if built then
+		scenes[id] = built
+	end
+	return built
 end
 
 -- Shows `iconId` in `vp` (replaces whatever it showed).
@@ -188,7 +189,7 @@ IconRenderer.SilhouettePose = SILHOUETTE_POSE
 -- A ready-to-parent icon frame.
 function IconRenderer.Create(iconId: string?, props: { [string]: any }?): ViewportFrame
 	local vp = Instance.new("ViewportFrame")
-	vp.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
+	vp.BackgroundColor3 = Color3.fromRGB(30, 32, 37) -- (the dark of the menu's steel wells)
 	vp.BackgroundTransparency = 0
 	vp.Ambient = Color3.fromRGB(170, 170, 180)
 	vp.LightColor = Color3.fromRGB(255, 250, 240)

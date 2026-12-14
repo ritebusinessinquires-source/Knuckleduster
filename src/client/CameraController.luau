@@ -1,10 +1,12 @@
 --!strict
 -- Over-the-shoulder fight camera. Mouse (locked to centre), right stick and touch-drag rotate
 -- it, and the fighter turns toward where it looks at a limited rate (FighterController). While
--- a fist is held the mouse moves the fist instead (MouseSink), so the camera stays put.
+-- a fist is held the mouse moves the fist instead (MouseSink), and so does the right stick while
+-- a trigger is held (StickSink), so the camera stays put. A touch drag turns it unless it began
+-- on a button, on Roblox's movement thumbstick, or on a fist pad (IgnoreTouch).
 -- Lock-on pulls the camera (and so the body) toward an opponent, marked with a dot at the middle
--- of their body: hold either mouse button to lock onto whoever you face until you let go, or
--- press L to toggle it.
+-- of their body: hold either mouse button (or trigger, or touch fist pad) to lock onto whoever
+-- you face until you let go, or press L (R3, the touch Lock-on button) to toggle it.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -36,6 +38,9 @@ end
 
 -- Set by FighterController: gets mouse movement first and returns true if it used it.
 CameraController.MouseSink = nil :: ((delta: Vector2) -> boolean)?
+-- Set by InputController: gets the right stick (raw, -1..1, +Y up) every frame first and returns
+-- true if it used it (a trigger is held: the stick swings the fist).
+CameraController.StickSink = nil :: ((stick: Vector2, dt: number) -> boolean)?
 
 -- Lock-on ----------------------------------------------------------------------------------
 local LOCK_RANGE = 35
@@ -133,7 +138,7 @@ local function pick(look: Vector3): Model?
 	return best
 end
 
--- Toggles lock-on (L); returns whether it is now on.
+-- Toggles lock-on (L, R3, the touch Lock-on button); returns whether it is now on.
 function CameraController.ToggleLock(): boolean
 	if lockTarget then
 		held = false
@@ -145,8 +150,8 @@ function CameraController.ToggleLock(): boolean
 	return best ~= nil
 end
 
--- A mouse button held (true) / both let go (false): lock onto the fighter you're facing for as
--- long as one is down. A lock L already made stays.
+-- A mouse button (trigger, fist pad) held (true) / all let go (false): lock onto the fighter
+-- you're facing for as long as one is down. A lock L already made stays.
 function CameraController.HoldLock(on: boolean)
 	if on then
 		if lockTarget then
@@ -169,12 +174,41 @@ function CameraController.LockTarget(): Model?
 	return lockTarget
 end
 
--- Gamepad right stick is "attack direction" while a trigger is held (see InputController).
-CameraController.StickLocked = false
 CameraController.Shake = 0
 
 local padStick = Vector2.zero
 local cameraTouches: { [InputObject]: Vector2 } = {}
+local ignoredTouches: { [InputObject]: boolean } = {} -- touches the camera must never take (a thumb on a fist pad)
+local thumbstickTouch: InputObject? = nil -- the finger on Roblox's movement thumbstick
+
+-- A touch that drives something else (a fist pad): the camera lets it go and never takes it.
+function CameraController.IgnoreTouch(input: InputObject)
+	ignoredTouches[input] = true
+	cameraTouches[input] = nil
+end
+
+-- Whether a touch starts on Roblox's movement thumbstick (the dynamic one takes the lower left of
+-- the screen and doesn't sink its touches, so the camera has to leave them alone itself, as
+-- Roblox's own camera does).
+local function onThumbstick(pos: Vector3): boolean
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	local touchGui = playerGui and playerGui:FindFirstChild("TouchGui")
+	local frame = touchGui and touchGui:FindFirstChild("TouchControlFrame")
+	if not (touchGui and touchGui:IsA("ScreenGui") and touchGui.Enabled and frame and frame:IsA("GuiObject") and frame.Visible) then
+		return false
+	end
+	for _, name in { "DynamicThumbstickFrame", "ThumbstickFrame" } do
+		local stick = frame:FindFirstChild(name)
+		if stick and stick:IsA("GuiObject") and stick.Visible then
+			local a = stick.AbsolutePosition
+			local b = a + stick.AbsoluteSize
+			if pos.X >= a.X and pos.Y >= a.Y and pos.X <= b.X and pos.Y <= b.Y then
+				return true
+			end
+		end
+	end
+	return false
+end
 
 local function focusPart(): BasePart?
 	local char = player.Character
@@ -213,7 +247,7 @@ function CameraController.Start()
 			padStick = Vector2.new(input.Position.X, input.Position.Y)
 		elseif input.UserInputType == Enum.UserInputType.Touch then
 			local last = cameraTouches[input]
-			if last then
+			if last and not ignoredTouches[input] then
 				local pos = Vector2.new(input.Position.X, input.Position.Y)
 				local d = pos - last
 				cameraTouches[input] = pos
@@ -223,12 +257,31 @@ function CameraController.Start()
 		end
 	end)
 	UserInputService.InputBegan:Connect(function(input, processed)
-		if input.UserInputType == Enum.UserInputType.Touch and not processed and not State.UIOpen then
-			cameraTouches[input] = Vector2.new(input.Position.X, input.Position.Y)
+		if input.UserInputType ~= Enum.UserInputType.Touch or processed or State.UIOpen or ignoredTouches[input] then
+			return
 		end
+		local stick = thumbstickTouch
+		if stick and stick.UserInputState ~= Enum.UserInputState.Begin and stick.UserInputState ~= Enum.UserInputState.Change then
+			thumbstickTouch = nil -- (its end went missing)
+		end
+		if thumbstickTouch == nil and onThumbstick(input.Position) then
+			thumbstickTouch = input -- (moving, not looking)
+			return
+		end
+		cameraTouches[input] = Vector2.new(input.Position.X, input.Position.Y)
 	end)
 	UserInputService.InputEnded:Connect(function(input)
 		cameraTouches[input] = nil
+		ignoredTouches[input] = nil
+		if input == thumbstickTouch then
+			thumbstickTouch = nil
+		end
+		if input.KeyCode == Enum.KeyCode.Thumbstick2 then
+			padStick = Vector2.zero
+		end
+	end)
+	UserInputService.GamepadDisconnected:Connect(function()
+		padStick = Vector2.zero
 	end)
 
 	RunService:BindToRenderStep("KD_Camera", Enum.RenderPriority.Camera.Value + 1, function(dt)
@@ -236,9 +289,13 @@ function CameraController.Start()
 		local mouseLocked = not State.UIOpen and not State.MouseFree and not UserInputService.TouchEnabled
 		UserInputService.MouseBehavior = if mouseLocked then Enum.MouseBehavior.LockCenter else Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = not mouseLocked
-		if not CameraController.StickLocked and padStick.Magnitude > 0.15 and not State.UIOpen then
-			yaw -= padStick.X * SENS_PAD * dt
-			pitch = math.clamp(pitch + padStick.Y * SENS_PAD * 0.6 * dt, -65, 50)
+		if not State.UIOpen then
+			-- a held trigger gives the right stick to the fist (StickSink); otherwise it looks
+			local sink = CameraController.StickSink
+			if not (sink and sink(padStick, dt)) and padStick.Magnitude > 0.15 then
+				yaw -= padStick.X * SENS_PAD * dt
+				pitch = math.clamp(pitch + padStick.Y * SENS_PAD * 0.6 * dt, -65, 50)
+			end
 		end
 		local focus = focusPart()
 		if not focus then

@@ -1,20 +1,24 @@
 --!strict
--- Sound effects. Most are a slice of one uploaded "sound sprite" (tools/make_sfx.py made it from
+-- Sound effects. Many are a slice of one uploaded "sound sprite" (tools/make_sfx.py made it from
 -- scratch): a Sound plays its slice through Sound.PlaybackRegion, so forty-odd effects cost one
--- audio asset. Hits are recordings from Roblox's sound library (CLIPS), a few variants each.
+-- audio asset. The rest are recordings from Roblox's sound library (CLIPS): the hits, the steel
+-- menu sounds and the dust off punches, a few variants each where repeats would show. An effect
+-- with recordings plays them, and its sprite slice (if it has one) only when they won't load.
 -- Sfx.Play is heard flat (the interface), Sfx.At from a spot in the world and Sfx.On from a part
--- (it moves with it).
+-- (it moves with it). An unknown name plays nothing.
 
 local ContentProvider = game:GetService("ContentProvider")
 local Debris = game:GetService("Debris")
 local SoundService = game:GetService("SoundService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Sfx = {}
 
 Sfx.Asset = "rbxassetid://98166790582221"
 
--- name -> { start (s), length (s), volume }. Starts and lengths are tools/make_sfx.py's manifest.
+-- name -> { start (s), length (s), volume }. Starts and lengths are tools/make_sfx.py's manifest
+-- (the whole sprite, so it stays one list; names that also have CLIPS play those instead).
 local LIST: { [string]: { number } } = {
 	SwingLight = { 0.3, 0.1727, 0.35 },
 	SwingHeavy = { 0.8227, 0.2933, 0.45 },
@@ -63,10 +67,60 @@ local LIST: { [string]: { number } } = {
 }
 Sfx.List = LIST
 
--- Recorded hits from Roblox's own licensed sound library (the ProSoundEffects uploads, free to use
--- in any experience): name -> variants { asset id, start (s), length (s), volume }. Each play picks
--- one at random; starts skip the silence before the impact, volumes even the recordings out.
+-- Recordings from Roblox's own licensed sound library (the ProSoundEffects uploads, free to use in
+-- any experience): name -> variants { asset id, start (s), length (s), volume }. Each play picks
+-- one at random; starts sit just before the attack, lengths cut the tail once it has died away
+-- (the last moment fades: go), and volumes even them out: the menu sounds sit about as loud as the
+-- sprite slices they replace, the dust about 9 dB under a punch.
 local CLIPS: { [string]: { { number } } } = {
+	-- The interface, in steel: switches, latches, lockers and an anvil.
+	Hover = { -- one tooth of a small ratchet (every mouse-over, so barely there)
+		{ 9116785547, 0.193, 0.03, 0.67 },
+	},
+	Select = { -- the tap of a small metal lid (a controller moving between buttons)
+		{ 9116741873, 0.001, 0.08, 0.41 },
+	},
+	Click = { -- a big metal switch flipped
+		{ 9119727134, 0.033, 0.13, 0.25 },
+	},
+	Tab = { -- a lighter industrial toggle
+		{ 9120104199, 0.008, 0.12, 0.51 },
+	},
+	Open = { -- a door latch lifting, then catching
+		{ 9116728376, 0.001, 0.36, 0.67 },
+	},
+	Close = { -- a steel locker door shutting
+		{ 9116742347, 0.03, 0.3, 0.29 },
+	},
+	Back = { -- a mailbox's metal flap snapping shut (backing out with a controller)
+		{ 9116436656, 0.641, 0.19, 0.37 },
+	},
+	Error = { -- a dull knock on a steel panel
+		{ 9116703981, 0.175, 0.24, 0.86 },
+	},
+	Toast = { -- a small muted clink on an anvil
+		{ 9125361862, 0, 0.23, 0.37 },
+	},
+	Equip = { -- a door latch dropping into place
+		{ 9116605231, 0.576, 0.18, 0.55 },
+	},
+	Tick = { -- crank clicks (the spin reel passing a card; three so a fast run doesn't buzz)
+		{ 9125626281, 0.262, 0.03, 1.14 },
+		{ 9125626281, 0.689, 0.03, 0.92 },
+		{ 9125626211, 0.757, 0.03, 0.86 },
+	},
+	Roll = { -- a lever cranked over until it clunks home (the spin starting)
+		{ 9125626211, 0.227, 1.05, 0.75 },
+	},
+	-- Dry dirt and grit bursting and pattering down: laid over a punch that lands, so it is all
+	-- hiss (nearly everything above 2 kHz, nothing ringing) and leaves the thump to the hit itself.
+	Dust = {
+		{ 9118675035, 0.128, 0.32, 0.88 },
+		{ 9118675148, 0.526, 0.29, 1.26 },
+		{ 9118675276, 0.63, 0.29, 0.95 },
+		{ 9118675813, 0.352, 0.3, 1.66 },
+	},
+	-- Hits.
 	PunchLight = { -- bare fist slaps
 		{ 9113512867, 0, 0.6, 2.8 },
 		{ 9113485307, 0.011, 0.5, 2.3 },
@@ -114,12 +168,14 @@ export type Options = {
 }
 
 local MAX_PLAYING = 28 -- (a brawl can't drown everything in a wall of sound)
+local FADE = 0.06 -- (s) a recording cut off mid-ring fades over its last moment instead of clicking
 local playing = 0
 local template: Sound
 local group: SoundGroup
 local uiGroup: SoundGroup
 local holder: Folder
 local lastPlayed: { [string]: number } = {}
+local failed: { [number]: boolean } = {} -- recordings Roblox wouldn't give us
 local rng = Random.new()
 local ready = false
 
@@ -146,39 +202,68 @@ local function ensure()
 	template.Parent = holder
 end
 
--- Client, once: makes the sound template and starts loading the sprite and the recorded hits.
+-- Client, once: makes the sound template and starts loading the sprite and every recording (once
+-- each, however many variants share it). One that fails for good is noted, so its effect falls
+-- back to the sprite instead of playing silence.
 function Sfx.Start()
 	ensure()
 	local load: { Instance } = { template }
+	local seen: { [number]: boolean } = {}
 	for _, set in CLIPS do
 		for _, clip in set do
-			local s = Instance.new("Sound")
-			s.Name = `KD_Clip{clip[1]}`
-			s.SoundId = `rbxassetid://{clip[1]}`
-			s.Parent = holder
-			table.insert(load, s)
+			local id = clip[1]
+			if not seen[id] then
+				seen[id] = true
+				local s = Instance.new("Sound")
+				s.Name = `KD_Clip{id}`
+				s.SoundId = `rbxassetid://{id}`
+				s.Parent = holder
+				table.insert(load, s)
+			end
 		end
 	end
 	task.spawn(function()
 		pcall(function()
-			ContentProvider:PreloadAsync(load)
+			ContentProvider:PreloadAsync(load, function(contentId: string, status: Enum.AssetFetchStatus)
+				-- (only an outright failure: a slow load may still arrive)
+				if status == Enum.AssetFetchStatus.Failure then
+					local id = tonumber(string.match(contentId, "%d+$"))
+					if id then
+						failed[id] = true
+					end
+				end
+			end)
 		end)
 	end)
 end
 
-local function make(name: string, opts: Options?, ui: boolean): (Sound?, number)
+-- One of an effect's recordings at random, skipping any that failed to load.
+local function pick(set: { { number } }): { number }?
+	local n = #set
+	local first = rng:NextInteger(1, n)
+	for k = 0, n - 1 do
+		local clip = set[(first + k - 1) % n + 1]
+		if not failed[clip[1]] then
+			return clip
+		end
+	end
+	return nil
+end
+
+-- The Sound for an effect, how long it plays (s) and whether it is a recording (cut off mid-sound).
+local function make(name: string, opts: Options?, ui: boolean): (Sound?, number, boolean)
 	ensure()
-	-- a slice of the sprite, or one of a recorded hit's variants
-	local e = LIST[name]
+	-- one of its recordings, else its slice of the sprite
 	local set = CLIPS[name]
-	local clip = if not e and set then set[rng:NextInteger(1, #set)] else nil
+	local clip = if set then pick(set) else nil
+	local e = if clip then nil else LIST[name]
 	if not (e or clip) or playing >= MAX_PLAYING then
-		return nil, 0
+		return nil, 0, false
 	end
 	-- the same effect twice within 30 ms is one sound (a burst of hits in one frame)
 	local t = os.clock()
 	if t - (lastPlayed[name] or -1) < 0.03 then
-		return nil, 0
+		return nil, 0, false
 	end
 	lastPlayed[name] = t
 	local o: Options = opts or {}
@@ -188,7 +273,7 @@ local function make(name: string, opts: Options?, ui: boolean): (Sound?, number)
 	elseif e then
 		start, length, volume = e[1], e[2], e[3]
 	else
-		return nil, 0
+		return nil, 0, false
 	end
 	local s = template:Clone()
 	s.Name = name
@@ -200,12 +285,18 @@ local function make(name: string, opts: Options?, ui: boolean): (Sound?, number)
 	local vary = o.vary or 0
 	s.PlaybackSpeed = math.clamp((o.pitch or 1) * (1 + (if vary > 0 then rng:NextNumber(-vary, vary) else 0)), 0.3, 3)
 	s.SoundGroup = if ui then uiGroup else group
-	return s, length / s.PlaybackSpeed
+	return s, length / s.PlaybackSpeed, clip ~= nil
 end
 
-local function go(s: Sound, length: number, parent: Instance, extra: Instance?)
+local function go(s: Sound, length: number, cut: boolean, parent: Instance, extra: Instance?)
 	s.Parent = parent
 	s:Play()
+	if cut and length >= 0.1 then
+		-- (the sprite's slices end in silence; a recording's tail is still ringing where it stops)
+		local fade = math.min(FADE, length * 0.3)
+		local info = TweenInfo.new(fade, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, 0, false, length - fade)
+		TweenService:Create(s, info, { Volume = 0 }):Play()
+	end
 	playing += 1
 	task.delay(length + 0.05, function()
 		playing -= 1
@@ -215,9 +306,9 @@ end
 
 -- An interface sound (heard flat, wherever the camera is).
 function Sfx.Play(name: string, opts: Options?)
-	local s, length = make(name, opts, true)
+	local s, length, cut = make(name, opts, true)
 	if s then
-		go(s, length, holder)
+		go(s, length, cut, holder)
 	end
 end
 
@@ -233,7 +324,7 @@ function Sfx.At(name: string, pos: Vector3, opts: Options?)
 	if cam and (cam.CFrame.Position - pos).Magnitude > 200 then
 		return -- (too far away to hear anyway)
 	end
-	local s, length = make(name, opts, false)
+	local s, length, cut = make(name, opts, false)
 	if not s then
 		return
 	end
@@ -243,7 +334,7 @@ function Sfx.At(name: string, pos: Vector3, opts: Options?)
 	a.WorldPosition = pos
 	a.Parent = Workspace.Terrain
 	s.Parent = a
-	go(s, length, a, a)
+	go(s, length, cut, a, a)
 end
 
 -- A sound from a part (it travels with it).
@@ -252,12 +343,12 @@ function Sfx.On(name: string, part: BasePart, opts: Options?)
 	if cam and (cam.CFrame.Position - part.Position).Magnitude > 200 then
 		return
 	end
-	local s, length = make(name, opts, false)
+	local s, length, cut = make(name, opts, false)
 	if not s then
 		return
 	end
 	spatial(s)
-	go(s, length, part)
+	go(s, length, cut, part)
 end
 
 -- The reward sound for a rarity ("Common", "Rare", "Epic", "Legendary").

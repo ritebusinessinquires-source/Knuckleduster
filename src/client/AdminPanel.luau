@@ -1,12 +1,14 @@
 --!strict
--- Admin menu (F2 or the "Admin" buttons; admins only, see server/AdminService): the admin test
--- room (an empty room with dummies; while you're in it a hit log shows each hit's punch speed,
--- damage and knockback) and the physics tuning sliders. Every slider changes the physics for
--- everyone in the server at once; you can keep walking and fighting with the keys while it is
--- open (the mouse works the panel). The box at the bottom lists every value that differs from
--- the defaults, ready to copy and send back. The sliders sit under category tabs (Combat, Body,
--- Balance, Moving, Hands, Grabs, World: Tuning.Categories), each tab showing how many of its
--- values are changed.
+-- Admin menu (F2 or the rail's Admin button; admins only, see server/AdminService): the admin
+-- test room (an empty room with dummies; while you're in it a hit log shows each hit's punch
+-- speed, damage and knockback) and the physics tuning sliders. Every slider changes the physics
+-- for everyone in the server at once; you can keep walking and fighting with the keys while it is
+-- open (it frees the mouse to work the panel but doesn't count as a menu: State.SetMouseFree, not
+-- SetUIOpen). The box at the bottom lists every value that differs from the defaults, ready to
+-- copy and send back. The sliders sit under category tabs (Combat, Body, Balance, Moving, Hands,
+-- Grabs, World: Tuning.Categories), each tab showing how many of its values are changed.
+-- A riveted steel panel down the right side (client/UI): steel tabs and buttons, sunken slider
+-- tracks with a rivet for a knob; it opens and shuts with a sound and shrinks to fit a phone.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,8 +19,11 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Remotes)
 local Tuning = require(Shared.Tuning)
 
+local Device = require(script.Parent.Device)
+local Sfx = require(script.Parent.Sfx)
 local State = require(script.Parent.State)
 local UI = require(script.Parent.UI)
+local UIAssets = require(script.Parent.UIAssets)
 
 local T = UI.Theme
 local player = Players.LocalPlayer
@@ -31,7 +36,6 @@ type Row = { knob: Tuning.Knob, frame: Frame, show: (number) -> (), fromX: (numb
 
 local gui: ScreenGui
 local panel: Frame
-local toggleButton: TextButton
 local copyBox: TextBox
 local roomButton: TextButton
 local resetDummiesButton: TextButton
@@ -121,12 +125,12 @@ local function showCategory(name: string)
 end
 
 local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
-	local f = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 46), LayoutOrder = order, Parent = parent })
-	local label = UI.label(k.label, { Size = UDim2.new(1, -112, 0, 18), TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd, Parent = f })
+	local f = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 48), LayoutOrder = order, Parent = parent })
+	local label = UI.label(k.label, { Size = UDim2.new(1, -118, 0, 20), TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd, Parent = f })
 	local box = UI.new("TextBox", {
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -32, 0, 0),
-		Size = UDim2.fromOffset(72, 20),
+		Position = UDim2.new(1, -34, 0, 0),
+		Size = UDim2.fromOffset(72, 22),
 		BackgroundColor3 = T.Bg,
 		BorderSizePixel = 0,
 		ClearTextOnFocus = false,
@@ -135,53 +139,63 @@ local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
 		TextColor3 = T.Text,
 		Text = "",
 		Parent = f,
-	}, { UI.corner(5) :: Instance })
-	UI.button("↺", {
+	}, { UI.corner(4) :: Instance })
+	UI.steelFrame(box, "Inset") -- (a text box gets the bevelled edge: the image would hide its typing)
+	UI.iconButton("Respawn", "", {
+		Name = "Reset",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(26, 20),
-		TextSize = 14,
+		Size = UDim2.fromOffset(28, 22),
 		Parent = f,
 	}, function()
 		reset(k)
 	end)
 	-- the bar, inside a taller invisible strip that takes the clicks
 	local hit = UI.new("Frame", {
-		Position = UDim2.new(0, 0, 0, 22),
-		Size = UDim2.new(1, 0, 0, 22),
+		Position = UDim2.new(0, 0, 0, 24),
+		Size = UDim2.new(1, 0, 0, 24),
 		BackgroundTransparency = 1,
 		Active = true,
 		Parent = f,
 	})
 	local track = UI.new("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 7, 0.5, 0),
-		Size = UDim2.new(1, -14, 0, 8),
-		BackgroundColor3 = T.Panel2,
+		Position = UDim2.new(0, 10, 0.5, 0),
+		Size = UDim2.new(1, -20, 0, 10),
+		BackgroundColor3 = T.Bg,
 		BorderSizePixel = 0,
 		Parent = hit,
-	}, { UI.corner(4) :: Instance })
-	local fill = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = T.Accent, BorderSizePixel = 0, Parent = track }, { UI.corner(4) :: Instance })
+	})
+	UI.steelFrame(track, "Inset", 0.3)
+	local inner = UI.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(2, 2), Size = UDim2.new(1, -4, 1, -4), Parent = track })
+	local fill = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = T.Accent, BorderSizePixel = 0, Parent = inner }, { UI.corner(3) :: Instance })
 	local span = k.max - k.min
 	-- a tick where the default sits
 	UI.new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(math.clamp((Tuning.Default(k.id) - k.min) / span, 0, 1), 0.5),
 		Size = UDim2.new(0, 2, 1, 8),
-		BackgroundColor3 = T.Sub,
+		BackgroundColor3 = T.Steel,
 		BorderSizePixel = 0,
 		ZIndex = 2,
 		Parent = track,
 	})
-	local dot = UI.new("Frame", {
+	-- the knob: a steel rivet (an amber dot if the art is missing)
+	local dot = UI.new("ImageLabel", {
+		Name = "Knob",
+		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0, 0.5),
-		Size = UDim2.fromOffset(14, 14),
-		BackgroundColor3 = T.Accent2,
-		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(20, 20),
 		ZIndex = 3,
 		Parent = track,
-	}, { UI.corner(7) :: Instance })
+	})
+	if not UIAssets.SetFrame(dot, "Rivet") then
+		dot.BackgroundTransparency = 0
+		dot.BackgroundColor3 = T.Accent2
+		dot.Size = UDim2.fromOffset(14, 14)
+		UI.corner(7).Parent = dot
+	end
 
 	local row: Row
 	local function show(v: number)
@@ -221,43 +235,71 @@ local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
 	return row
 end
 
-local function build()
-	gui = UI.new("ScreenGui", { Name = "KD_Admin", ResetOnSpawn = false, DisplayOrder = 40, Enabled = true, Parent = player:WaitForChild("PlayerGui") })
-	toggleButton = UI.button("Admin [F2]", {
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -24, 1, -28),
-		Size = UDim2.fromOffset(110, 26),
-		TextSize = 13,
-		Visible = false,
-		Parent = gui,
-	}, function()
-		AdminPanel.Toggle()
-	end)
-	UI.accent(toggleButton)
+-- A sunken steel well (lists and the copy box sit in one).
+local function well(props: { [string]: any }): Frame
+	local w = UI.new("Frame", { BackgroundColor3 = T.Bg, BorderSizePixel = 0 })
+	for key, v in props do
+		if key ~= "Parent" then
+			(w :: any)[key] = v
+		end
+	end
+	UI.steelFrame(w, "Inset", 0.6)
+	w.Parent = props.Parent
+	return w
+end
 
-	panel = UI.panel({
+local function build()
+	gui = UI.new("ScreenGui", {
+		Name = "KD_Admin",
+		ResetOnSpawn = false,
+		DisplayOrder = 40,
+		Enabled = true,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		Parent = player:WaitForChild("PlayerGui"),
+	})
+	UI.autoScale(gui)
+
+	panel = UI.new("Frame", {
+		Name = "Admin",
+		BackgroundColor3 = T.Panel,
+		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -16, 0.5, 0),
-		Size = UDim2.new(0, 400, 0.86, 0),
+		Size = UDim2.new(0, 420, 0.9, 0),
 		Visible = false,
 		Active = true,
 		Parent = gui,
 	})
-	UI.pad(12).Parent = panel
-	UI.label("Admin", { Font = T.Title, TextSize = 20, Size = UDim2.new(1, -40, 0, 24), Parent = panel })
-	UI.button("✕", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(28, 24), Parent = panel }, function()
+	UI.steelFrame(panel, "Panel", 0.7)
+	UI.pad(20).Parent = panel
+	UI.icon("Admin", { Size = UDim2.fromOffset(30, 30), Parent = panel })
+	local title = UI.plate("ADMIN", { Position = UDim2.fromOffset(38, 0), Size = UDim2.fromOffset(170, 32), TextSize = 18, Parent = panel }, "Header")
+	UI.goldText(title)
+	UI.iconButton("Close", "", {
+		Name = "Close",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(34, 32),
+		Sound = false, -- (closing plays its own)
+		Parent = panel,
+	}, function()
 		AdminPanel.Toggle(false)
 	end)
 	-- the admin test room
-	roomButton = UI.button("Admin Room", { Position = UDim2.fromOffset(0, 30), Size = UDim2.new(0.5, -4, 0, 30), Parent = panel }, function()
+	roomButton = UI.iconButton("Admin", "Admin Room", { Position = UDim2.fromOffset(0, 40), Size = UDim2.new(0.5, -4, 0, 32), Parent = panel }, function()
 		Remotes.Event("AdminRoom"):FireServer(player:GetAttribute("InAdminRoom") ~= true)
 	end)
 	UI.accent(roomButton)
-	resetDummiesButton = UI.button("Reset dummies", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 30), Size = UDim2.new(0.5, -4, 0, 30), Parent = panel }, function()
+	resetDummiesButton = UI.iconButton("Respawn", "Reset dummies", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 40),
+		Size = UDim2.new(0.5, -4, 0, 32),
+		Parent = panel,
+	}, function()
 		Remotes.Event("AdminAction"):FireServer("ResetDummies")
 	end)
-	UI.label("Physics: changes apply to everyone in this server right away; keep walking and fighting with the keys. Nothing is saved: copy the box at the bottom and send it. Orange = changed; the grey tick is the default.", {
-		Position = UDim2.fromOffset(0, 66),
+	UI.label("Physics: changes apply to everyone in this server right away; keep walking and fighting with the keys. Nothing is saved: copy the box at the bottom and send it. Amber = changed; the grey tick is the default.", {
+		Position = UDim2.fromOffset(0, 78),
 		Size = UDim2.new(1, 0, 0, 44),
 		TextSize = 12,
 		TextColor3 = T.Sub,
@@ -267,28 +309,29 @@ local function build()
 	})
 
 	-- category tabs, then the open category's sliders (each section under its own heading)
-	local FOOT = 178
-	local TABS_TOP = 114
+	local FOOT = 180
+	local TABS_TOP = 126
 	local TAB_ROWS = math.ceil(#Tuning.Categories / 4)
 	local tabBar = UI.new("Frame", {
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(0, TABS_TOP),
-		Size = UDim2.new(1, 0, 0, TAB_ROWS * 30),
+		Size = UDim2.new(1, 0, 0, TAB_ROWS * 32),
 		Parent = panel,
 	})
 	UI.new("UIGridLayout", {
-		CellSize = UDim2.new(0.25, -4, 0, 26),
+		CellSize = UDim2.new(0.25, -4, 0, 28),
 		CellPadding = UDim2.fromOffset(4, 4),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = tabBar,
 	})
 	for i, c in Tuning.Categories do
-		tabs[c.name] = UI.button(c.name, { TextSize = 13, LayoutOrder = i, Parent = tabBar }, function()
+		tabs[c.name] = UI.button(c.name, { TextSize = 13, LayoutOrder = i, Sound = "Tab", Parent = tabBar }, function()
 			showCategory(c.name)
 		end)
 	end
-	local TOP = TABS_TOP + TAB_ROWS * 30 + 4
-	local list = UI.scroll({ Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP - FOOT), Parent = panel })
+	local TOP = TABS_TOP + TAB_ROWS * 32 + 6
+	local listWell = well({ Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP - FOOT), Parent = panel })
+	local list = UI.scroll({ Position = UDim2.fromOffset(8, 6), Size = UDim2.new(1, -12, 1, -12), Parent = listWell })
 	listFrame = list
 	UI.list(Enum.FillDirection.Vertical, 2).Parent = list
 	local order = 0
@@ -300,7 +343,15 @@ local function build()
 					if not header then
 						header = true
 						order += 1
-						local l = UI.label(section, { Font = T.Bold, TextSize = 15, TextColor3 = T.Accent, Size = UDim2.new(1, -8, 0, 24), LayoutOrder = order, Parent = list })
+						local l = UI.label(section:upper(), {
+							Font = T.Title,
+							TextSize = 16,
+							TextColor3 = T.Accent,
+							TextYAlignment = Enum.TextYAlignment.Bottom,
+							Size = UDim2.new(1, -8, 0, 26),
+							LayoutOrder = order,
+							Parent = list,
+						})
 						table.insert(items, { cat = c.name, obj = l :: GuiObject })
 					end
 					order += 1
@@ -313,12 +364,13 @@ local function build()
 	end
 	showCategory(Tuning.Categories[1].name)
 
-	local foot = UI.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, FOOT - 6), Parent = panel })
+	local foot = UI.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, FOOT - 8), Parent = panel })
 	UI.label("Changed values: click the box, Ctrl+A, Ctrl+C", { Size = UDim2.new(1, 0, 0, 18), TextSize = 13, TextColor3 = T.Sub, Parent = foot })
+	local copyWell = well({ Position = UDim2.fromOffset(0, 20), Size = UDim2.new(1, 0, 1, -62), Parent = foot })
 	copyBox = UI.new("TextBox", {
-		Position = UDim2.fromOffset(0, 20),
-		Size = UDim2.new(1, 0, 1, -58),
-		BackgroundColor3 = T.Bg,
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.new(1, -8, 1, -8),
+		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ClearTextOnFocus = false,
 		TextEditable = false,
@@ -331,9 +383,9 @@ local function build()
 		TextSize = 12,
 		TextColor3 = T.Text,
 		Text = "",
-		Parent = foot,
-	}, { UI.corner(6) :: Instance, UI.pad(6) })
-	UI.button("Reset all", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromOffset(110, 30), Parent = foot }, function()
+		Parent = copyWell,
+	}, { UI.pad(6) :: Instance })
+	UI.iconButton("Respawn", "Reset all", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromOffset(130, 34), Parent = foot }, function()
 		for _, k in Tuning.Knobs do
 			if not Tuning.IsDefault(k.id) then
 				Tuning.Apply(k.id, Tuning.Default(k.id))
@@ -342,21 +394,31 @@ local function build()
 		table.clear(queued)
 		Remotes.Event("Tune"):FireServer("*reset")
 	end)
-	UI.button("Close [F2]", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(110, 30), Parent = foot }, function()
+	UI.iconButton("Close", if Device.Kind() == "Keyboard" then "Close [F2]" else "Close", {
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.fromScale(1, 1),
+		Size = UDim2.fromOffset(130, 34),
+		Sound = false, -- (closing plays its own)
+		Parent = foot,
+	}, function()
 		AdminPanel.Toggle(false)
 	end)
 	refreshCopy()
 
-	-- hit log (left side, while in the admin room): what each of your hits measured
-	hitLog = UI.panel({
+	-- hit log (left side, right of the HUD's rail, while in the admin room): what each of your
+	-- hits measured
+	hitLog = UI.new("Frame", {
+		Name = "HitLog",
+		BackgroundColor3 = T.Panel,
+		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 16, 0.5, 0),
-		Size = UDim2.fromOffset(330, 40 + HIT_LOG_LINES * 20),
-		BackgroundTransparency = 0.25,
+		Position = UDim2.new(0, 82, 0.5, 0),
+		Size = UDim2.fromOffset(350, 56 + HIT_LOG_LINES * 20),
 		Visible = false,
 		Parent = gui,
 	})
-	UI.pad(10).Parent = hitLog
+	UI.steelFrame(hitLog, "Panel", 0.5)
+	UI.pad(16).Parent = hitLog
 	UI.label("Your hits: punch speed → damage, knockback", { Font = T.Bold, TextSize = 14, TextColor3 = T.Accent, Size = UDim2.new(1, 0, 0, 20), Parent = hitLog })
 	for i = 1, HIT_LOG_LINES do
 		hitLines[i] = UI.label("", {
@@ -388,6 +450,10 @@ local function refreshRoom()
 	local inRoom = player:GetAttribute("InAdminRoom") == true
 	local admin = player:GetAttribute("KD_Admin") == true
 	roomButton.Text = if inRoom then "Back to Arena" else "Admin Room"
+	local icon = roomButton:FindFirstChild("Icon")
+	if icon and icon:IsA("ImageLabel") then
+		UI.setIcon(icon, if inRoom then "Arena" else "Admin")
+	end
 	resetDummiesButton.Visible = inRoom
 	hitLog.Visible = inRoom and admin
 end
@@ -396,9 +462,13 @@ function AdminPanel.Toggle(want: boolean?)
 	if player:GetAttribute("KD_Admin") ~= true then
 		return
 	end
+	local was = open
 	open = if want == nil then not open else want
 	panel.Visible = open
 	State.SetMouseFree(open)
+	if open ~= was then
+		Sfx.Play(if open then "Open" else "Close")
+	end
 	if not open then
 		dragging = nil
 		flush()
@@ -409,7 +479,6 @@ function AdminPanel.Start()
 	build()
 	local function refreshAdmin()
 		local admin = player:GetAttribute("KD_Admin") == true
-		toggleButton.Visible = admin
 		if not admin and open then
 			AdminPanel.Toggle(false)
 		end
