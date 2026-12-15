@@ -1,11 +1,11 @@
 # Knuckledust launch checklist
 
-Build 57 · Dec 14, 2026 · Experience 10784154856, start place 115902839804555, group 1104976471
+Build 60 · Dec 15, 2026 · Experience 10784154856, start place 115902839804555, group 1104976471
 
-The experience is still **private**. Everything below the first table is for you to do on the
+The experience is **public** (checked Dec 15). Everything below the first table is for you to do on the
 Creator Dashboard, because Open Cloud can't do it or because it is your decision.
 
-## Already done (build 57)
+## Already done (checked against the live settings, build 60)
 
 | What | Where | State |
 |---|---|---|
@@ -15,12 +15,14 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 | Controls panel hidden at the start | `client/HUD` | H or the rail's Controls button opens it |
 | Tutorial pointers | `client/Spotlight`, `client/Tutorial` | The screen dims round the button to press; the dummy to hit is outlined |
 | Funnels | `server/Analytics`, `shared/Funnels` | Onboarding (14 steps), Shop, Moves, Skip Spin |
-| Devices | Experience settings | Computer, phone, tablet and console on; VR off |
+| Devices | Experience settings | Computer, phone, tablet and console on; VR off. These are exactly the devices the game has controls for (mouse and keyboard, touch, controller); it has no VR support, so VR players aren't shown it |
+| Console rules | `client/Main` | Roblox's console guidelines: a content rating (done) and no chat window. Since build 60 the chat window and its input bar are off on a console (bubbles still show); the Shop tells console players the VIP tag is for chat elsewhere |
 | Server size | Place settings | 8 players (`Config.MaxPlayers`) |
-| Description | Place settings | Set (499 characters, below) |
-| Age rating | Experience settings | 13+ (already set) |
+| Description | Place settings | Live text is only the first and last lines of the one below; the middle lines are gone |
+| Maturity label | Audience → Maturity & Compliance | Questionnaire done: **Mild, ages 16+** (Violence: repeated, mild; Blood: light, unrealistic). Open Cloud's old `ageRating` field reads "unspecified"; that field is separate and doesn't matter |
+| Genre | Game details | Action → Battlegrounds & Fighting |
 
-## To do before going public
+## Still to do (the game is already public)
 
 1. **Thumbnails.** Upload `docs/store/thumb_1.jpg` and `docs/store/thumb_2.jpg` (1920 × 1080)
    on the experience's Thumbnails page in the Creator Dashboard. It shows only Roblox's placeholder now. Open Cloud has no route for experience thumbnails, so this one is manual.
@@ -29,11 +31,13 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 3. **Name.** The title is still "[NEW STYLES🔥] Knuckledust". Styles were removed in build 45, so the
    tag points at something that isn't in the game. Something like "[NEW] Knuckledust" or
    "Knuckledust 🥊 Ragdoll Brawler" fits what's there.
-4. **Genre.** Publish Settings → Game Details: **Action**, subgenre **Battlegrounds & Fighting**.
-   It can only be changed once every 30 days, so set it once, before going public.
-5. **Content questionnaire.** The age rating already reads 13+. Check that its answers still cover
-   what's in the game now: fistfights, knockouts, deaths, fire that burns fighters, falls off the roof.
-6. **Description.** Check that it shows on the experience page. If it doesn't, paste it in:
+4. **Genre.** Done: **Action**, subgenre **Battlegrounds & Fighting**.
+5. **Content questionnaire.** Done; the label is Mild, ages 16+. It declares **light, unrealistic
+   blood**, but the game has no blood (punches knock out sand). If you answer "no blood", the label
+   may come down and the game reach younger players. Your call: check the other answers still
+   cover fistfights, knockouts, deaths, fire that burns fighters and falls off the roof.
+6. **Description.** The live one is only "Knuckledust is a physics brawler." and the tutorial line.
+   If you want the full one, paste it in:
 
    > Knuckledust is a physics brawler. Every fighter is an active ragdoll: hold a mouse button and your fist follows the mouse, so a punch lands as hard as you swing it.
    >
@@ -58,7 +62,7 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 10. **Prices (optional).** You can change them on the Dashboard. If you do, also update
    `Config.GamePassPrices` / the spin products' `robux` in `src/shared/Config.luau`. Those numbers
    are only what the shop shows.
-11. **Make it public.** Experience settings → Visibility → Public, when you're ready.
+11. **Make it public.** Done.
 
 ## After launch
 

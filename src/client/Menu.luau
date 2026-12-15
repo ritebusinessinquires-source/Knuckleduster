@@ -398,7 +398,14 @@ renderers.Shop = function(frame)
 		end, { image = Config.GamePassIcons[name], icon = "Star" })
 	end
 	pass("SkipSpin", "Skip Spin", "A Skip button on the Move spin: see what you won straight away")
-	pass("VIP", "VIP", "A gold [VIP] tag on your chat messages (cosmetic)")
+	-- (a console has no chat window, so its players are told the tag is for chat elsewhere)
+	pass(
+		"VIP",
+		"VIP",
+		if GuiService:IsTenFootInterface()
+			then "Gold [VIP] chat tag (cosmetic; no chat on console)"
+			else "A gold [VIP] tag on your chat messages (cosmetic)"
+	)
 
 	section("Cosmetics · purely visual")
 	local tauntKey = Device.Label("Taunt")

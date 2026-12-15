@@ -29,6 +29,24 @@ pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, true) -- (Level and Knockdowns: leaderstats)
 end)
 
+-- No chat window on a console (Roblox's console guidelines): the window and its input bar are
+-- shut, and Roblox's chat button with them. Bubbles over heads still show.
+if GuiService:IsTenFootInterface() then
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, false)
+	end)
+	task.spawn(function()
+		for _, name in { "ChatWindowConfiguration", "ChatInputBarConfiguration" } do
+			local config: any = TextChatService:WaitForChild(name, 10)
+			if config then
+				pcall(function()
+					config.Enabled = false
+				end)
+			end
+		end
+	end)
+end
+
 require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tuning")).Follow() -- live physics tuning (admins)
 State.Start()
 task.spawn(Sfx.Start) -- (preloads the sound sheet without holding anything up)
