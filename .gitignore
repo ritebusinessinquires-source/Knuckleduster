@@ -4,3 +4,4 @@
 Packages/
 build/
 roblox.yml
+__pycache__/

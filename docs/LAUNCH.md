@@ -29,9 +29,11 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 3. **Name.** The title is still "[NEW STYLES🔥] Knuckledust". Styles were removed in build 45, so the
    tag points at something that isn't in the game. Something like "[NEW] Knuckledust" or
    "Knuckledust 🥊 Ragdoll Brawler" fits what's there.
-4. **Content questionnaire.** The age rating already reads 13+. Check that its answers still cover
+4. **Genre.** Publish Settings → Game Details: **Action**, subgenre **Battlegrounds & Fighting**.
+   It can only be changed once every 30 days, so set it once, before going public.
+5. **Content questionnaire.** The age rating already reads 13+. Check that its answers still cover
    what's in the game now: fistfights, knockouts, deaths, fire that burns fighters, falls off the roof.
-5. **Description.** Check that it shows on the experience page. If it doesn't, paste it in:
+6. **Description.** Check that it shows on the experience page. If it doesn't, paste it in:
 
    > Knuckledust is a physics brawler. Every fighter is an active ragdoll: hold a mouse button and your fist follows the mouse, so a punch lands as hard as you swing it.
    >
@@ -43,20 +45,20 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
    >
    > New here? The tutorial teaches you everything in about two minutes.
 
-6. **Test a purchase of each item.** In Studio a purchase is only simulated (no Robux), so test the
+7. **Test a purchase of each item.** In Studio a purchase is only simulated (no Robux), so test the
    logic there first, then buy once for real in a live server.
    Buy Skip Spin from the padlocked Skip button during a spin: the reel should stop on your move at once.
    Then buy it from Menu → Shop on a second account. Also buy a 1-spin pack and VIP.
-7. **Play it on real devices.** Test a phone, a tablet and a console, or at least a controller on PC.
+8. **Play it on real devices.** Test a phone, a tablet and a console, or at least a controller on PC.
    The touch and controller controls, the tutorial pointers and the Skip button have only run against
    a mock of Roblox's API, never in a Roblox client.
-8. **Play the tutorial once as a new player** on a fresh account (or reset your profile). Each step
+9. **Play the tutorial once as a new player** on a fresh account (or reset your profile). Each step
    should dim the screen round the right button: the rail's Moves button, then Spin, then a key
    button, then the fight steps with the dummy outlined in amber, then Fight!.
-9. **Prices (optional).** You can change them on the Dashboard. If you do, also update
+10. **Prices (optional).** You can change them on the Dashboard. If you do, also update
    `Config.GamePassPrices` / the spin products' `robux` in `src/shared/Config.luau`. Those numbers
    are only what the shop shows.
-10. **Make it public.** Experience settings → Visibility → Public, when you're ready.
+11. **Make it public.** Experience settings → Visibility → Public, when you're ready.
 
 ## After launch
 
