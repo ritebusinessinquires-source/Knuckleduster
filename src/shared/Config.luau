@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 61 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 62 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -443,6 +443,19 @@ Config.Codes = {
 	FIRSTPUNCH = { spins = 1 },
 	SOUNDCHECK = { cash = 250 },
 } :: { [string]: { spins: number?, cash: number?, expires: number? } }
+
+-- Daily reward (shared/Daily, ShopService.ClaimDaily, client/DailyReward): one claim a day (days
+-- turn over at midnight UTC). Claiming the next day carries the streak on; missing a day starts it
+-- again at day 1. After day 7 the week starts over (the streak keeps counting).
+Config.DailyRewards = {
+	{ cash = 50 },
+	{ cash = 75 },
+	{ spins = 1 },
+	{ cash = 100 },
+	{ cash = 150 },
+	{ spins = 1 },
+	{ spins = 2, cash = 250 },
+} :: { { spins: number?, cash: number? } }
 
 -- The tutorial (client/Tutorial): Move spins it makes sure you have to spin your starter moves,
 -- and the Cash for finishing it (both once).

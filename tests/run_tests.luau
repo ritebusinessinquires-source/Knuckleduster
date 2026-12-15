@@ -1312,7 +1312,7 @@ do
 		end
 	end
 	-- the server logs these steps by name
-	for funnel, names in { Fight = { "In the arena", "Landed a hit", "Knocked someone down", "Knocked someone out", "Killstreak of 3" }, MapVote = { "Shown", "Voted" }, Build = { "Opened", "Rolled", "Rolled again" }, Codes = { "Opened", "Redeemed" } } do
+	for funnel, names in { Fight = { "In the arena", "Landed a hit", "Knocked someone down", "Knocked someone out", "Killstreak of 3" }, MapVote = { "Shown", "Voted" }, Build = { "Opened", "Rolled", "Rolled again" }, Codes = { "Opened", "Redeemed" }, Daily = { "Offered", "Shown", "Claimed" } } do
 		local all = Funnels.Recurring[funnel]
 		if not all or table.concat(all, "|") ~= table.concat(names, "|") then
 			print(`funnels: {funnel}'s steps have moved from where the server logs them`)
@@ -1326,6 +1326,86 @@ do
 			n += 1
 		end
 		print(`funnels ok ({#O} onboarding steps, {n} recurring funnels, {#P} playtime steps)`)
+	end
+end
+
+-- the daily reward (shared/Daily, Config.DailyRewards): the streak goes up a day at a time, a
+-- missed day starts it over, a second claim the same day is refused, and Day 7 comes round again
+do
+	local Daily = shim.require("Daily")
+	local bad = 0
+	local function expect(what: string, got: any, want: any)
+		if got ~= want then
+			print(`daily: {what}: got {tostring(got)}, want {tostring(want)}`)
+			bad += 1
+		end
+	end
+	local R = Config.DailyRewards
+	expect("seven days", #R, 7)
+	for i, r in R do
+		local spins, cash = r.spins or 0, r.cash or 0
+		if spins < 0 or cash < 0 or spins + cash <= 0 or spins ~= math.floor(spins) or cash ~= math.floor(cash) then
+			print(`daily: day {i} pays nothing (or a fraction)`)
+			bad += 1
+		end
+	end
+	if (R[7].spins or 0) < (R[3].spins or 0) or (R[7].cash or 0) < (R[1].cash or 0) then
+		print("daily: Day 7 isn't the best day")
+		bad += 1
+	end
+	local T0 = 20000 -- a day number
+	-- never claimed: Day 1, due
+	local s, ok = Daily.Status(0, 0, T0)
+	expect("first ever: streak", s, 1)
+	expect("first ever: due", ok, true)
+	-- claimed yesterday on Day 3: Day 4, due
+	s, ok = Daily.Status(T0 - 1, 3, T0)
+	expect("next day: streak", s, 4)
+	expect("next day: due", ok, true)
+	-- claimed today already: not due, the streak as it is
+	s, ok = Daily.Status(T0, 4, T0)
+	expect("same day: streak", s, 4)
+	expect("same day: due", ok, false)
+	-- missed a day: back to Day 1
+	s, ok = Daily.Status(T0 - 2, 6, T0)
+	expect("missed a day: streak", s, 1)
+	expect("missed a day: due", ok, true)
+	-- a last claim in the future (a clock that jumped): treated as had today, nothing paid twice
+	s, ok = Daily.Status(T0 + 3, 2, T0)
+	expect("future claim: due", ok, false)
+	-- the week goes round
+	expect("index of day 1", Daily.Index(1), 1)
+	expect("index of day 7", Daily.Index(7), 7)
+	expect("index of day 8", Daily.Index(8), 1)
+	expect("index of day 15", Daily.Index(15), 1)
+	expect("index of streak 0", Daily.Index(0), 1)
+	expect("reward of day 9", Daily.Reward(9), R[2])
+	-- UTC days and the countdown
+	expect("today", Daily.Today(T0 * 86400 + 5), T0)
+	expect("today at the last second", Daily.Today(T0 * 86400 + 86399), T0)
+	expect("seconds left at midnight", Daily.SecondsLeft(T0 * 86400), 86400)
+	expect("seconds left a second before", Daily.SecondsLeft(T0 * 86400 + 86399), 1)
+	-- a week of claims, one a day, then a missed day
+	local last, streak, paid = 0, 0, 0
+	for day = T0, T0 + 8 do
+		local st, due = Daily.Status(last, streak, day)
+		if due then
+			last, streak = day, st
+			local r = Daily.Reward(st)
+			paid += (r.cash or 0)
+		end
+		local _, again = Daily.Status(last, streak, day)
+		if again then
+			print(`daily: day {day - T0 + 1} could be claimed twice`)
+			bad += 1
+		end
+	end
+	expect("nine days in a row: streak", streak, 9)
+	local st2 = Daily.Status(last, streak, T0 + 10)
+	expect("after a missed day", st2, 1)
+	failures += bad
+	if bad == 0 then
+		print(`daily ok ({#R} days, {paid} cash over nine days in a row)`)
 	end
 end
 

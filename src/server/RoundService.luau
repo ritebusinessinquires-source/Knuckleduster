@@ -2,8 +2,8 @@
 -- The arena never stops: no rounds, scores or winners. Every Config.MapCycle seconds a map vote
 -- opens for Config.VoteTime seconds while the fighting carries on; when it closes the arena moves
 -- to the most-voted map (nobody moves if the current map wins). Downing someone pays Cash and XP
--- (not for bots) and points toward Move spins (shared/Points.luau). Training is a separate area
--- players can enter and leave whenever they like; new players start in the tutorial ring.
+-- (not for bots) and points toward Move spins (shared/Points.luau). New players start in the
+-- tutorial ring. (The training gym is still built, but since build 62 no button leads there.)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -290,11 +290,6 @@ function RoundService.Start()
 			state.votes[player] = map
 			broadcast()
 			Analytics.Step(player, "MapVote", "Voted")
-		end
-	end)
-	Remotes.Event("Training").OnServerEvent:Connect(function(player, on)
-		if type(on) == "boolean" and RateLimiter.Allow(player, "Training", 0.5, 2) then
-			setTraining(player, on)
 		end
 	end)
 	-- the admin test room: admins only (KD_Admin is set by the server, AdminService)

@@ -728,5 +728,65 @@ step("analytics funnels: order, sessions, playtime and what a client may report"
 		return table.concat(n, ", ")
 	end)()}`)
 end)
+step("daily reward: once a day, the streak carries on, a missed day starts over", function()
+	local A = require(Server.Analytics)
+	local Daily = require(Shared.Daily)
+	local R = require(Shared.Config).DailyRewards
+	local S, P = M.ShopService, M.ProfileService
+	-- (a stand-in player with a profile in hand: ClaimDaily goes through ProfileService as ever)
+	local p = {} :: any
+	local data: any = { daily = { day = 0, streak = 0 }, spins = 0, cash = 0 }
+	local get, update = P.Get, P.Update
+	P.Get = function(who)
+		return if who == p then data else get(who)
+	end
+	P.Update = function(who, fn)
+		if who == p then
+			fn(data)
+		else
+			update(who, fn)
+		end
+	end
+	A.Record = true
+	table.clear(A.Log)
+	local ok, err = pcall(function()
+		local today = Daily.Today(os.time())
+		A.Step(p, "Daily", "Offered")
+		A.FromClient(p, "Daily", "Shown")
+		A.FromClient(p, "Daily", "Claimed") -- (a client can't say it claimed)
+		local r = S.ClaimDaily(p)
+		assert(r.ok and r.streak == 1, `first claim: {r.reason}`)
+		assert(data.cash == (R[1].cash or 0) and data.spins == (R[1].spins or 0), "Day 1 paid wrong")
+		assert(data.daily.day == today and data.daily.streak == 1, "the claim wasn't saved")
+		local again = S.ClaimDaily(p)
+		assert(not again.ok and data.cash == (R[1].cash or 0), "claimed twice in a day")
+		-- claimed yesterday on Day 6: today is Day 7
+		task.wait(1.2) -- (the rate limit)
+		data.daily = { day = today - 1, streak = 6 }
+		local spins0, cash0 = data.spins, data.cash
+		local r7 = S.ClaimDaily(p)
+		assert(r7.ok and r7.streak == 7, "the streak didn't carry on")
+		assert(data.spins - spins0 == (R[7].spins or 0) and data.cash - cash0 == (R[7].cash or 0), "Day 7 paid wrong")
+		-- missed two days: back to Day 1
+		task.wait(1.2)
+		data.daily = { day = today - 3, streak = 5 }
+		local r1 = S.ClaimDaily(p)
+		assert(r1.ok and r1.streak == 1 and data.daily.streak == 1, "a missed day didn't start the streak over")
+		local log = {}
+		for _, e in A.Log do
+			if e.player == p and e.funnel == "Daily" then
+				table.insert(log, e.name)
+			end
+		end
+		assert(table.concat(log, "|") == "Offered|Shown|Claimed", `daily funnel: {table.concat(log, ", ")}`)
+		print(`  Day 1 {R[1].cash or 0} Cash, Day 7 {R[7].spins or 0} spins + {R[7].cash or 0} Cash; next day in {Daily.SecondsLeft(os.time())} s`)
+	end)
+	P.Get, P.Update = get, update
+	A.Record = false
+	table.clear(A.Log)
+	if not ok then
+		error(err, 0)
+	end
+end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

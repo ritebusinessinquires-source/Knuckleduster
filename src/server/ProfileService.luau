@@ -36,6 +36,7 @@ export type Data = {
 	stats: { knockdowns: number, wins: number, rounds: number },
 	codes: { [string]: boolean }, -- codes redeemed (Config.Codes)
 	tutorial: string, -- "" not yet, "started" (its spins were given), "done" / "skipped"
+	daily: { day: number, streak: number }, -- the daily reward: the day of the last claim (shared/Daily) and its streak
 }
 
 local function defaults(): Data
@@ -56,6 +57,7 @@ local function defaults(): Data
 		stats = { knockdowns = 0, wins = 0, rounds = 0 },
 		codes = {},
 		tutorial = "",
+		daily = { day = 0, streak = 0 },
 	}
 end
 
@@ -94,6 +96,9 @@ local function migrate(data: any): Data
 	end
 	if type(data.cosmetics.equipped) ~= "table" then
 		data.cosmetics.equipped = {}
+	end
+	if type(data.daily.day) ~= "number" or type(data.daily.streak) ~= "number" then
+		data.daily = { day = 0, streak = 0 }
 	end
 	-- version 1 is current; future migrations go here: if data.version < 2 then ... end
 	data.version = Config.SchemaVersion

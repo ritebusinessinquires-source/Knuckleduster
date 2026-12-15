@@ -686,6 +686,16 @@ def g_star(g):
     g.poly(star_pts(50, 55, 52, 23))
 
 
+def g_daily(g):
+    """A calendar page with its two rings and a star on today: the daily reward."""
+    g.rect(8, 20, 92, 96, r=10)
+    g.cut_rect(14, 37, 86, 41.5, r=2)
+    for x in (31, 69):
+        g.cut_rect(x - 9, 14, x + 9, 33, r=6)
+        g.rect(x - 5.5, 5, x + 5.5, 29, r=5)
+    g.cut_poly(star_pts(50, 70, 22, 9.5))
+
+
 def g_settings(g):
     for i in range(8):
         def tooth(s):
@@ -809,6 +819,7 @@ ICONS = [
     ("Help", g_help, True),
     ("Coin", g_coin, True),
     ("Star", g_star, True),
+    ("Daily", g_daily, True),
     ("Settings", g_settings, True),
     ("Sound", g_sound, True),
     ("Mute", g_mute, True),
@@ -843,7 +854,8 @@ ICON_COLORS = {
     "Admin": STEELY, "Build": WHITE_ICON, "Shop": GREEN, "Codes": PINK, "Close": WHITE_ICON,
     "Back": WHITE_ICON, "Next": WHITE_ICON, "Punch": ORANGE, "Kick": ORANGE, "Grab": SKIN,
     "Jump": CYAN, "Lock": RED, "Run": CYAN, "Crouch": CYAN, "Respawn": GREEN, "GiveUp": WHITE_ICON,
-    "Taunt": GOLD, "Spin": PINK, "Help": WHITE_ICON, "Coin": GOLD, "Star": GOLD, "Settings": STEELY,
+    "Taunt": GOLD, "Spin": PINK, "Help": WHITE_ICON, "Coin": GOLD, "Star": GOLD, "Daily": GOLD,
+    "Settings": STEELY,
     "Sound": WHITE_ICON, "Mute": WHITE_ICON, "Check": GREEN, "Plus": GREEN, "Minus": RED,
     "Padlock": GOLD, "Trophy": GOLD, "Play": GREEN, "Info": CYAN, "Shield": BLUE, "Person": WHITE_ICON,
     "Bolt": GOLD, "Eye": WHITE_ICON,

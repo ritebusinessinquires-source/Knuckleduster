@@ -14,7 +14,8 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 | Admin tuning off for players | `Config.TuningForEveryone = false` | Only admins (group rank 254+, `Config.AdminUserIds`) see F2 |
 | Controls panel hidden at the start | `client/HUD` | H or the rail's Controls button opens it |
 | Tutorial pointers | `client/Spotlight`, `client/Tutorial` | The screen dims round the button to press; the dummy to hit is outlined |
-| Funnels | `server/Analytics`, `shared/Funnels` | Onboarding (14 steps), Shop, Moves, Skip Spin; since build 61 also Playtime, Fight, MapVote, Build, Codes |
+| Funnels | `server/Analytics`, `shared/Funnels` | Onboarding (14 steps), Shop, Moves, Skip Spin; since build 61 also Playtime, Fight, MapVote, Build, Codes; since build 62 Daily |
+| Daily reward | `shared/Daily`, `client/DailyReward`, `Config.DailyRewards` | Since build 62: a seven-day streak (Cash and Move spins), once a UTC day; the rail's Daily button (a red "!" while one waits) replaced Training. The gym is still built but nothing leads there |
 | Devices | Experience settings | Computer, phone, tablet and console on; VR off. These are exactly the devices the game has controls for (mouse and keyboard, touch, controller); it has no VR support, so VR players aren't shown it |
 | Console rules | `client/Main` | Roblox's console guidelines: a content rating (done) and no chat window. Since build 60 the chat window and its input bar are off on a console (bubbles still show); the Shop tells console players the VIP tag is for chat elsewhere |
 | Server size | Place settings | 8 players (`Config.MaxPlayers`) |
@@ -56,13 +57,17 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 8. **Play it on real devices.** Test a phone, a tablet and a console, or at least a controller on PC.
    The touch and controller controls, the tutorial pointers and the Skip button have only run against
    a mock of Roblox's API, never in a Roblox client.
-9. **Play the tutorial once as a new player** on a fresh account (or reset your profile). Each step
+9. **Claim a daily reward.** Join a new server: the Daily window should open by itself a few
+   seconds in (after the tutorial for a new account), with today's card pulsing. Press CLAIM:
+   the reward toast shows, the card gets a tick and a countdown replaces the button. Leave and
+   rejoin: no pop-up, and the window says come back tomorrow. The next day, Day 2 should wait.
+10. **Play the tutorial once as a new player** on a fresh account (or reset your profile). Each step
    should dim the screen round the right button: the rail's Moves button, then Spin, then a key
    button, then the fight steps with the dummy outlined in amber, then Fight!.
-10. **Prices (optional).** You can change them on the Dashboard. If you do, also update
+11. **Prices (optional).** You can change them on the Dashboard. If you do, also update
    `Config.GamePassPrices` / the spin products' `robux` in `src/shared/Config.luau`. Those numbers
    are only what the shop shows.
-11. **Make it public.** Done.
+12. **Make it public.** Done.
 
 ## After launch
 
@@ -78,6 +83,9 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
   killstreak of 3. A big drop after "In the arena" means new players can't land hits.
 - **MapVote** (shown, voted), **Build** (opened, rolled, rolled again) and **Codes** (opened,
   redeemed) show how much those features are used.
+- **Daily** (offered, shown, claimed): Offered counts a visit with a reward waiting, so Offered per
+  day against Playtime's Joined is roughly how many players come back on a new day. Shown without
+  Claimed means the window opened but they shut it.
 - The Launch KPIs in `docs/GDD.md` are the targets: D1 ≥ 25 %, D7 ≥ 8 %, average session ≥ 12 min,
   ≥ 60 % of new players spin at least once.
 - Music isn't in the game yet.

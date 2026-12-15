@@ -581,7 +581,7 @@ local function run(id: number)
 	Sfx.Reward("Legendary")
 	local paid = if r.ok and r.cash then ` +{r.cash} Cash.` else ""
 	local finished = false
-	show("TUTORIAL COMPLETE", "You're ready!", same(`Now go win some fights.{paid} Level up and go on killstreaks for more Move spins; the Training gym is open whenever you want to practise.`), 1, "Fight!", function()
+	show("TUTORIAL COMPLETE", "You're ready!", same(`Now go win some fights.{paid} Level up and go on killstreaks for more Move spins, and come back every day for your Daily reward.`), 1, "Fight!", function()
 		finished = true
 	end)
 	Spotlight.Set(function()

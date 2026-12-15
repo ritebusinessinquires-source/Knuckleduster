@@ -10,6 +10,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local AdminPanel = require(script.Parent.AdminPanel)
 local CameraController = require(script.Parent.CameraController)
+local DailyReward = require(script.Parent.DailyReward)
 local Device = require(script.Parent.Device)
 local Dust = require(script.Parent.Dust)
 local FighterController = require(script.Parent.FighterController)
@@ -67,12 +68,28 @@ FighterSounds.Start()
 task.spawn(Dust.Start) -- (dust off punches)
 Menu.OnTutorial = Tutorial.Start
 Tutorial.Begin() -- (offers itself to a player who hasn't seen it)
+-- the daily reward: its window opens by itself once a visit when one's waiting (not over the
+-- tutorial), and shuts the menu when it opens; the rail's Daily button wears its "!"
+DailyReward.Toast = HUD.Toast
+DailyReward.OnBadge = function(on: boolean)
+	HUD.SetDailyBadge(on)
+end
+DailyReward.Blocked = Tutorial.Running
+DailyReward.OnOpen = function()
+	if Menu.IsOpen() then
+		Menu.Close()
+	end
+end
+DailyReward.Start()
+HUD.OnDaily = DailyReward.Toggle
 
 local function toggleMenu()
+	DailyReward.Close()
 	Menu.Toggle()
 end
 
 local function toggleMoves()
+	DailyReward.Close()
 	if Menu.IsOpen() then
 		Menu.Close()
 	else
@@ -91,7 +108,9 @@ InputController.OnHelp = HUD.ToggleHelp
 -- Back (controller B with a menu open or a button selected): close what's open, or let go of
 -- the selection (the map vote, say) so the buttons are the fight's again.
 InputController.OnBack = function()
-	if Menu.IsOpen() then
+	if DailyReward.IsOpen() then
+		DailyReward.Close("Back")
+	elseif Menu.IsOpen() then
 		Menu.Close("Back")
 	else
 		GuiService.SelectedObject = nil

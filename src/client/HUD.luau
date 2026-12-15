@@ -1,6 +1,6 @@
 --!strict
 -- In-fight HUD, in the cartoon look (client/UI): a rail of icon buttons centred on the left edge
--- (Menu, Moves, Training or Back to Arena, Controls, and Admin for admins), each with its key on
+-- (Menu, Moves, Daily (a red "!" while today's reward waits), Controls, and Admin for admins), each with its key on
 -- the device in use (client/Device); a controls panel listing that device's controls (H or the
 -- Controls button hides it); kill feed; your level and XP bar with the time left on this map (top
 -- right); the map vote that pops up for the last seconds of every map cycle (play never stops: no
@@ -47,6 +47,8 @@ local T = UI.Theme
 HUD.OnMenu = function() end
 HUD.OnMoves = function() end
 HUD.OnAdmin = function() end -- opens the admin menu (client/AdminPanel)
+HUD.OnDaily = function() end -- opens the daily reward (client/DailyReward)
+HUD.SetDailyBadge = function(_on: boolean) end -- (set once the rail is built)
 
 local gui: ScreenGui
 local toastHolder: Frame
@@ -443,23 +445,43 @@ local function buildRail()
 	local moves = railButton(rail, "Moves", "Moves", "", 2, function()
 		HUD.OnMoves()
 	end)
-	local train = railButton(rail, "Training", "Training", "", 3, function()
-		Remotes.Event("Training"):FireServer(player:GetAttribute("InTraining") ~= true)
+	local daily = railButton(rail, "Daily", "Daily", "", 3, function()
+		HUD.OnDaily()
 	end)
+	-- a red "!" on its corner while today's reward is waiting
+	local badge = UI.new("Frame", {
+		Name = "Badge",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.fromOffset(24, 24),
+		BackgroundColor3 = T.Bad,
+		BorderSizePixel = 0,
+		ZIndex = 4,
+		Visible = false,
+		Parent = daily.button,
+	}, {
+		UI.new("UICorner", { CornerRadius = UDim.new(1, 0) }) :: Instance,
+		UI.new("UIStroke", { Color = T.Ink, Thickness = 2 }) :: Instance,
+	})
+	UI.outline(UI.label("!", {
+		Size = UDim2.fromScale(1, 1),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = T.Title,
+		TextSize = 17,
+		ZIndex = 5,
+		Parent = badge,
+	}), 2)
+	local pulse = UI.new("UIScale", { Parent = badge })
+	TweenService:Create(pulse, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.2 }):Play()
+	HUD.SetDailyBadge = function(on: boolean)
+		badge.Visible = on
+	end
 	local controls = railButton(rail, "Controls", "Controls", "Help", 4, HUD.ToggleHelp)
 	-- admins: the admin menu (test room with dummies, physics tuning)
 	local admin = railButton(rail, "Admin", "Admin", "Admin", 5, function()
 		HUD.OnAdmin()
 	end)
-	local buttons = { menu, moves, train, controls, admin }
-
-	local function refreshTrain()
-		local inTraining = player:GetAttribute("InTraining") == true
-		UI.setIcon(train.icon, if inTraining then "Arena" else "Training")
-		train.name.Text = if inTraining then "Back to Arena" else "Training"
-	end
-	player:GetAttributeChangedSignal("InTraining"):Connect(refreshTrain)
-	refreshTrain()
+	local buttons = { menu, moves, daily, controls, admin }
 	local function refreshAdmin()
 		admin.button.Visible = player:GetAttribute("KD_Admin") == true
 		layRail(rail, buttons)

@@ -11,6 +11,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Builds = require(Shared.Builds)
 local Config = require(Shared.Config)
 local Cosmetics = require(Shared.Cosmetics)
+local Daily = require(Shared.Daily)
 local Funnels = require(Shared.Funnels)
 local Remotes = require(Shared.Remotes)
 
@@ -21,6 +22,8 @@ local RateLimiter = require(script.Parent.RateLimiter)
 
 local ShopService = {}
 
+local offered: { [Player]: number } = {} -- the day a daily reward was last offered (analytics)
+
 local function view(player: Player): { [string]: any }?
 	local d = ProfileService.Get(player)
 	if not d then
@@ -29,6 +32,15 @@ local function view(player: Player): { [string]: any }?
 	local passes = {}
 	for name in Config.GamePasses :: { [string]: number } do
 		passes[name] = MoveService.OwnsPass(player, name)
+	end
+	local now = os.time()
+	local today = Daily.Today(now)
+	local streak, claimable = Daily.Status(d.daily.day, d.daily.streak, today)
+	-- (analytics: the first view of a day with a reward waiting offers it: on joining, or when the
+	-- day turns over while they play)
+	if claimable and offered[player] ~= today then
+		offered[player] = today
+		Analytics.Step(player, "Daily", "Offered")
 	end
 	return {
 		cash = d.cash,
@@ -47,6 +59,9 @@ local function view(player: Player): { [string]: any }?
 		tutorial = d.tutorial,
 		passes = passes, -- name -> owned, for every pass in Config.GamePasses (VIP, SkipSpin)
 		passIds = Config.GamePasses,
+		-- the daily reward: the streak today's claim makes (or made), whether it's waiting, and
+		-- the seconds until the next day starts (then the next one is)
+		daily = { streak = streak, claimable = claimable, nextIn = Daily.SecondsLeft(now) },
 	}
 end
 ShopService.View = view
@@ -231,7 +246,7 @@ function ShopService.Start()
 			end
 		end)
 	end)
-	ProfileService.OnLoaded(function(player)
+	ProfileService.OnLoaded(function(player, _d)
 		task.wait(0.5)
 		local v = view(player)
 		if v and player.Parent then
@@ -260,11 +275,15 @@ function ShopService.Start()
 	Remotes.Function("RedeemCode").OnServerInvoke = function(player, code)
 		return ShopService.Redeem(player, code)
 	end
+	Remotes.Function("ClaimDaily").OnServerInvoke = function(player)
+		return ShopService.ClaimDaily(player)
+	end
 	Remotes.Function("Tutorial").OnServerInvoke = function(player, action)
 		return ShopService.Tutorial(player, action)
 	end
 	Players.PlayerRemoving:Connect(function(player)
 		pending[player] = nil
+		offered[player] = nil
 	end)
 end
 
@@ -304,6 +323,31 @@ function ShopService.Redeem(player: Player, code: any): { [string]: any }
 	end)
 	Analytics.Step(player, "Codes", "Redeemed")
 	return { ok = true, spins = spins, cash = cash }
+end
+
+-- Today's daily reward (Config.DailyRewards by the streak, shared/Daily): once a day.
+function ShopService.ClaimDaily(player: Player): { [string]: any }
+	if not RateLimiter.Allow(player, "ClaimDaily", 1, 2) then
+		return result(false, "Slow down a little.")
+	end
+	local d = ProfileService.Get(player)
+	if not d then
+		return result(false, "Profile not loaded.")
+	end
+	local today = Daily.Today(os.time())
+	local streak, claimable = Daily.Status(d.daily.day, d.daily.streak, today)
+	if not claimable then
+		return result(false, "You've had today's reward. Come back tomorrow!")
+	end
+	local reward = Daily.Reward(streak)
+	local spins, cash = reward.spins or 0, reward.cash or 0
+	ProfileService.Update(player, function(data)
+		data.daily = { day = today, streak = streak }
+		data.spins += spins
+		data.cash += cash
+	end)
+	Analytics.Step(player, "Daily", "Claimed")
+	return { ok = true, streak = streak, spins = spins, cash = cash }
 end
 
 -- Moves a player into the tutorial ring (true) or back to the arena (false). Main.server sets it

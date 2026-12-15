@@ -9,7 +9,8 @@
 --               stay, which is what makes a "highly engaged" player for Roblox's Kids and Select
 --               evaluation), Fight (one life in the arena: in it, a hit landed, a knockdown, a
 --               knockout, a killstreak of 3), MapVote (shown, voted), Build (opened, rolled, rolled
---               again) and Codes (opened, redeemed).
+--               again) and Codes (opened, redeemed); since build 62 Daily (a reward waiting, on
+--               joining or as the day turns over; the window shown; claimed).
 -- A step is logged once per session and only after the ones before it (it may skip some: a
 -- Cash purchase has no prompt). FromClient lists the
 -- steps a client may report; the server logs the others itself.
@@ -47,6 +48,7 @@ Funnels.Recurring = {
 	MapVote = { "Shown", "Voted" },
 	Build = { "Opened", "Rolled", "Rolled again" },
 	Codes = { "Opened", "Redeemed" },
+	Daily = { "Offered", "Shown", "Claimed" },
 }
 
 Funnels.FromClient = {
@@ -55,6 +57,7 @@ Funnels.FromClient = {
 	SkipSpin = { Offered = true, Prompted = true },
 	Build = { Opened = true },
 	Codes = { Opened = true },
+	Daily = { Shown = true },
 }
 
 -- A session left this long (s) without a step is over: a later step starts nothing.
