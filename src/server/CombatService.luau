@@ -30,6 +30,7 @@ local Styles = require(Shared.Styles)
 local Tuning = require(Shared.Tuning)
 local Types = require(Shared.Types)
 
+local Analytics = require(script.Parent.Analytics)
 local MoveService = require(script.Parent.MoveService)
 local ProfileService = require(script.Parent.ProfileService)
 local RateLimiter = require(script.Parent.RateLimiter)
@@ -896,6 +897,9 @@ function CombatService.ApplyDamage(victim: Fighter, damage: number, attacker: Fi
 	Injury.Add(victim.injury, partName, damage)
 	victim.health = math.max(0, victim.health - damage)
 	victim.lastHitPart = partName
+	if attacker and attacker.player and attacker ~= victim and not victim.isDummy and not attacker.inTraining then
+		Analytics.Step(attacker.player, "Fight", "Landed a hit")
+	end
 	if push then
 		push *= victim.fx.knockTaken -- (a heavy build is knocked back less)
 	end

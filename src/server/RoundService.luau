@@ -131,6 +131,9 @@ local function openVote()
 	state.voting = true
 	state.votes = {}
 	broadcast()
+	for _, player in arenaPlayers() do
+		Analytics.Step(player, "MapVote", "Shown")
+	end
 end
 
 local function closeVote()
@@ -172,6 +175,10 @@ local function onDown(attacker: CombatService.Fighter?, victim: CombatService.Fi
 	end
 	local player = attacker.player :: Player
 	Analytics.Onboarding(player, Funnels.FirstKnockout) -- (new players only, once)
+	Analytics.Step(player, "Fight", "Knocked someone down")
+	if victim.out then
+		Analytics.Step(player, "Fight", "Knocked someone out")
+	end
 	local key = `{player.UserId}:{victim.model.Name}`
 	local n = (state.farm[key] or 0) + 1
 	state.farm[key] = n
@@ -194,6 +201,9 @@ local function onDown(attacker: CombatService.Fighter?, victim: CombatService.Fi
 		victim.streakCounted = true
 		attacker.streak += 1
 		streak = attacker.streak
+		if streak >= 3 then
+			Analytics.Step(player, "Fight", "Killstreak of 3")
+		end
 		spins = Points.StreakSpins(streak)
 		if spins > 0 then
 			attacker.lifeSpins += spins
@@ -244,6 +254,9 @@ local function setArea(player: Player, area: Area, force: boolean?)
 		f.inTraining = on
 		CombatService.Reset(f)
 	end
+	if area == "Arena" then
+		Analytics.Step(player, "Fight", "In the arena") -- (out of the tutorial or the gym: a fresh start)
+	end
 	local admin = MapBuilder.Admin
 	local tutorial = MapBuilder.Tutorial
 	if area == "Admin" and admin then
@@ -276,6 +289,7 @@ function RoundService.Start()
 		if RateLimiter.Allow(player, "Vote", 2, 3) then
 			state.votes[player] = map
 			broadcast()
+			Analytics.Step(player, "MapVote", "Voted")
 		end
 	end)
 	Remotes.Event("Training").OnServerEvent:Connect(function(player, on)

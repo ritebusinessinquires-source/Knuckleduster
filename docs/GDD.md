@@ -1,6 +1,6 @@
 # Knuckledust — Game Design Document (complete)
 
-Dec 15, 2026 · v2.22 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
+Dec 15, 2026 · v2.23 · Status: **playable vertical slice built and published** (see [Implementation status](#implementation-status))
 
 ## Overview
 
@@ -366,13 +366,17 @@ Build the feel first: each phase ends with a playtest gate.
 | Players who spin at least once | ≥ 60% of new players |
 | Spins earned in fights per DAU | ≥ 1 |
 
-### Funnels (build 57)
+### Funnels (build 57; five more in build 61)
 
 `server/Analytics` sends Roblox's funnel events through `AnalyticsService` (Creator Dashboard → Analytics → Funnels); the step names live in `shared/Funnels`.
 
 - **Onboarding** (each new player once; a player counts as new while their profile has never finished or skipped the tutorial): 1 Joined, 2 Tutorial started, 3–12 the ten tutorial steps (Opened Moves, Spun starter moves, Equipped a move, Swung a fist, Locked on, Jabbed, Kicked, Used their move, Grabbed, Flying kick), 13 Tutorial finished, 14 First knockout.
-- **Recurring**, one session per run through, closed after 15 minutes: **Shop** (Opened, Prompted, Bought), **Moves** (Opened, Spun, Equipped), **Skip Spin** (Offered, Prompted, Bought).
-- Steps only go forwards and each is sent once per session. The server sends the ones it can see (tutorial start and finish, first knockout, spins, equips, purchases); the client reports only the ones only it can see (a tab opened, a purchase prompt shown, a tutorial step done, the Skip button offered), through one rate-limited remote that accepts only those names.
+- **Recurring**, one session per run through, closed after 15 minutes without a step: **Shop** (Opened, Prompted, Bought), **Moves** (Opened, Spun, Equipped), **Skip Spin** (Offered, Prompted, Bought); since build 61 also:
+  - **Playtime** (one per visit, by the server's clock): Joined, then 1, 3, 5, 10, 15, 20, 30, 40, 50 and 60 min in the server. Where players leave, minute by minute. Time in the game is what makes a "highly engaged" player for Roblox's Kids and Select evaluation (100 unique plays by highly engaged, age-checked players in 60 days opens the game to under-16s; until then only age-checked players 16 and over see it).
+  - **Fight** (one per life in the arena; not the tutorial or the gym, not against dummies): In the arena (a new life there, or back from the tutorial or the gym), Landed a hit, Knocked someone down, Knocked someone out (out cold or dead), Killstreak of 3. Bots count.
+  - **MapVote** (one per vote, for each player in the arena when it opens): Shown, Voted.
+  - **Build** (Opened the tab, Rolled, Rolled again: the second roll in a run costs Cash) and **Codes** (Opened the tab, Redeemed a code).
+- Steps only go forwards and each is sent once per session. The server sends the ones it can see (tutorial start and finish, first knockout, spins, equips, purchases, playtime, hits, knockdowns, votes, rolls, codes); the client reports only the ones only it can see (a tab opened, a purchase prompt shown, a tutorial step done, the Skip button offered), through one rate-limited remote that accepts only those names.
 
 ## Risks and open questions
 

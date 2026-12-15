@@ -5,8 +5,13 @@
 --               in the same order) are reported by the client, by number; the rest the server sees.
 --   Recurring   one session from each first step to its last: the Shop (opened, a purchase prompt,
 --               bought), Moves (opened, spun, equipped) and the Skip Spin pass (offered on the spin
---               reel, prompted, bought).
--- A step is logged once per session and only after the ones before it. FromClient lists the
+--               reel, prompted, bought); since build 61 also Playtime (one visit: how long players
+--               stay, which is what makes a "highly engaged" player for Roblox's Kids and Select
+--               evaluation), Fight (one life in the arena: in it, a hit landed, a knockdown, a
+--               knockout, a killstreak of 3), MapVote (shown, voted), Build (opened, rolled, rolled
+--               again) and Codes (opened, redeemed).
+-- A step is logged once per session and only after the ones before it (it may skip some: a
+-- Cash purchase has no prompt). FromClient lists the
 -- steps a client may report; the server logs the others itself.
 
 local Funnels = {}
@@ -37,15 +42,30 @@ Funnels.Recurring = {
 	Shop = { "Opened", "Prompted", "Bought" },
 	Moves = { "Opened", "Spun", "Equipped" },
 	SkipSpin = { "Offered", "Prompted", "Bought" },
+	Playtime = {}, -- (filled in below from PlaytimeMinutes)
+	Fight = { "In the arena", "Landed a hit", "Knocked someone down", "Knocked someone out", "Killstreak of 3" },
+	MapVote = { "Shown", "Voted" },
+	Build = { "Opened", "Rolled", "Rolled again" },
+	Codes = { "Opened", "Redeemed" },
 }
 
 Funnels.FromClient = {
 	Shop = { Opened = true, Prompted = true },
 	Moves = { Opened = true },
 	SkipSpin = { Offered = true, Prompted = true },
+	Build = { Opened = true },
+	Codes = { Opened = true },
 }
 
 -- A session left this long (s) without a step is over: a later step starts nothing.
 Funnels.SessionTime = 15 * 60
+
+-- Playtime's steps: "Joined", then each of these many minutes in the server (no two further apart
+-- than SessionTime, or the visit's session would close between them).
+Funnels.PlaytimeMinutes = { 1, 3, 5, 10, 15, 20, 30, 40, 50, 60 }
+Funnels.Recurring.Playtime = { "Joined" }
+for _, m in Funnels.PlaytimeMinutes do
+	table.insert(Funnels.Recurring.Playtime, `{m} min`)
+end
 
 return Funnels

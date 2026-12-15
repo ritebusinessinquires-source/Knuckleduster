@@ -658,5 +658,75 @@ step("punches, a body run into it and a hit's knockback break the Office's glass
 		assert(WS.Is(p), "the reset didn't mend the north wall")
 	end
 end)
+step("analytics funnels: order, sessions, playtime and what a client may report", function()
+	local A = require(Server.Analytics)
+	local F = require(Shared.Funnels)
+	A.Record = true
+	table.clear(A.Log)
+	-- (stand-in players: logging to Roblox fails for them, and is caught)
+	local p, q = {} :: any, {} :: any
+	local function names(who: any, funnel: string): { string }
+		local out = {}
+		for _, e in A.Log do
+			if e.player == who and e.funnel == funnel then
+				table.insert(out, e.name)
+			end
+		end
+		return out
+	end
+	local function same(a: { string }, b: { string }, what: string)
+		assert(table.concat(a, "|") == table.concat(b, "|"), `{what}: {table.concat(a, ", ")}`)
+	end
+	-- a later step without its session's first counts for nothing
+	assert(not A.Step(p, "Fight", "Landed a hit"), "a hit counted before the fighter was in the arena")
+	assert(A.Step(p, "Fight", "In the arena"), "the arena didn't open a Fight session")
+	A.Step(p, "Fight", "Landed a hit")
+	A.Step(p, "Fight", "Landed a hit")
+	A.Step(p, "Fight", "Knocked someone down")
+	A.Step(p, "Fight", "Knocked someone out")
+	A.Step(p, "Fight", "Knocked someone down") -- (a second knockdown: already counted)
+	same(names(p, "Fight"), { "In the arena", "Landed a hit", "Knocked someone down", "Knocked someone out" }, "fight")
+	-- a new life is a new session
+	A.Step(p, "Fight", "In the arena")
+	local ids = {}
+	for _, e in A.Log do
+		if e.player == p and e.funnel == "Fight" and e.step == 1 then
+			table.insert(ids, e.session)
+		end
+	end
+	assert(#ids == 2 and ids[1] ~= ids[2], "a new life didn't start a new Fight session")
+	-- build: the first roll of a session is Rolled, the second Rolled again, then nothing
+	A.Step(q, "Build", "Opened")
+	for _ = 1, 3 do
+		if not A.Step(q, "Build", "Rolled") then
+			A.Step(q, "Build", "Rolled again")
+		end
+	end
+	same(names(q, "Build"), { "Opened", "Rolled", "Rolled again" }, "build")
+	-- playtime: each minute mark once, in order, up to the time given
+	A.Step(q, "Playtime", "Joined")
+	A.Playtime(q, 4 * 60)
+	A.Playtime(q, 4 * 60)
+	same(names(q, "Playtime"), { "Joined", "1 min", "3 min" }, "playtime at 4 min")
+	A.Playtime(q, 61 * 60)
+	assert(#names(q, "Playtime") == #F.Recurring.Playtime, "playtime past the last mark")
+	-- a client may open Build and Codes, but not report a roll, a code, a fight or playtime
+	A.FromClient(p, "Codes", "Opened")
+	A.FromClient(p, "Codes", "Redeemed")
+	A.FromClient(p, "Fight", "In the arena")
+	A.FromClient(p, "Playtime", "Joined")
+	same(names(p, "Codes"), { "Opened" }, "codes from a client")
+	assert(#names(p, "Playtime") == 0, "a client reported playtime")
+	A.Record = false
+	table.clear(A.Log)
+	print(`  {#F.Recurring.Playtime} playtime steps, funnels: {(function()
+		local n = {}
+		for k in F.Recurring do
+			table.insert(n, k)
+		end
+		table.sort(n)
+		return table.concat(n, ", ")
+	end)()}`)
+end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

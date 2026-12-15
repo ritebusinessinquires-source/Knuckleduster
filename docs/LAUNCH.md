@@ -14,7 +14,7 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 | Admin tuning off for players | `Config.TuningForEveryone = false` | Only admins (group rank 254+, `Config.AdminUserIds`) see F2 |
 | Controls panel hidden at the start | `client/HUD` | H or the rail's Controls button opens it |
 | Tutorial pointers | `client/Spotlight`, `client/Tutorial` | The screen dims round the button to press; the dummy to hit is outlined |
-| Funnels | `server/Analytics`, `shared/Funnels` | Onboarding (14 steps), Shop, Moves, Skip Spin |
+| Funnels | `server/Analytics`, `shared/Funnels` | Onboarding (14 steps), Shop, Moves, Skip Spin; since build 61 also Playtime, Fight, MapVote, Build, Codes |
 | Devices | Experience settings | Computer, phone, tablet and console on; VR off. These are exactly the devices the game has controls for (mouse and keyboard, touch, controller); it has no VR support, so VR players aren't shown it |
 | Console rules | `client/Main` | Roblox's console guidelines: a content rating (done) and no chat window. Since build 60 the chat window and its input bar are off on a console (bubbles still show); the Shop tells console players the VIP tag is for chat elsewhere |
 | Server size | Place settings | 8 players (`Config.MaxPlayers`) |
@@ -68,7 +68,16 @@ Creator Dashboard, because Open Cloud can't do it or because it is your decision
 
 - **Analytics → Funnels** on the Dashboard. The Onboarding funnel shows where new players drop out
   of the tutorial (steps 3–12 are its ten steps). Step 14 is a new player's first knockout.
-  Shop, Moves and Skip Spin are recurring funnels, one per run through. A run closes after 15 minutes.
+  Shop, Moves and Skip Spin are recurring funnels, one per run through. A run closes after 15 minutes
+  without a step.
+- **Playtime** shows how long a visit lasts (Joined, then 1 to 60 minutes). It's the one to watch for
+  Kids and Select: Roblox counts a player as highly engaged partly by playtime in your game, and
+  the game reaches players under 16 only after 100 unique plays by highly engaged, age-checked
+  players in 60 days (progress: Creator Hub → your game → Publish Settings → Manage Audience).
+- **Fight** follows one life in the arena: in it, a hit landed, a knockdown, a knockout, a
+  killstreak of 3. A big drop after "In the arena" means new players can't land hits.
+- **MapVote** (shown, voted), **Build** (opened, rolled, rolled again) and **Codes** (opened,
+  redeemed) show how much those features are used.
 - The Launch KPIs in `docs/GDD.md` are the targets: D1 ≥ 25 %, D7 ≥ 8 %, average session ≥ 12 min,
   ≥ 60 % of new players spin at least once.
 - Music isn't in the game yet.

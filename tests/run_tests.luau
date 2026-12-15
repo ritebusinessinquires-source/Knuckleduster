@@ -1290,9 +1290,42 @@ do
 			bad += 1
 		end
 	end
+	-- Playtime: Joined, then a step per minute mark, none further apart than a session lasts
+	local P = Funnels.Recurring.Playtime
+	local last = 0
+	for i, m in Funnels.PlaytimeMinutes do
+		if m <= last or (m - last) * 60 >= Funnels.SessionTime or P[i + 1] ~= `{m} min` then
+			print(`funnels: playtime's {m} min mark is out of order, too far after the last or misnamed`)
+			bad += 1
+		end
+		last = m
+	end
+	if P[1] ~= "Joined" or #P ~= #Funnels.PlaytimeMinutes + 1 then
+		print("funnels: playtime doesn't start at Joined")
+		bad += 1
+	end
+	-- the server-only funnels: a client reports none of their steps
+	for _, funnel in { "Playtime", "Fight", "MapVote" } do
+		if Funnels.FromClient[funnel] then
+			print(`funnels: a client may report {funnel}, which only the server sees`)
+			bad += 1
+		end
+	end
+	-- the server logs these steps by name
+	for funnel, names in { Fight = { "In the arena", "Landed a hit", "Knocked someone down", "Knocked someone out", "Killstreak of 3" }, MapVote = { "Shown", "Voted" }, Build = { "Opened", "Rolled", "Rolled again" }, Codes = { "Opened", "Redeemed" } } do
+		local all = Funnels.Recurring[funnel]
+		if not all or table.concat(all, "|") ~= table.concat(names, "|") then
+			print(`funnels: {funnel}'s steps have moved from where the server logs them`)
+			bad += 1
+		end
+	end
 	failures += bad
 	if bad == 0 then
-		print(`funnels ok ({#O} onboarding steps)`)
+		local n = 0
+		for _ in Funnels.Recurring do
+			n += 1
+		end
+		print(`funnels ok ({#O} onboarding steps, {n} recurring funnels, {#P} playtime steps)`)
 	end
 end
 

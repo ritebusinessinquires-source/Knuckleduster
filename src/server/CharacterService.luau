@@ -17,6 +17,7 @@ local Rig = require(Shared.Rig)
 local Styles = require(Shared.Styles)
 local Tuning = require(Shared.Tuning)
 
+local Analytics = require(script.Parent.Analytics)
 local CombatService = require(script.Parent.CombatService)
 local MoveService = require(script.Parent.MoveService)
 local ProfileService = require(script.Parent.ProfileService)
@@ -157,6 +158,9 @@ spawnInner = function(player: Player, carry: Carry?)
 			f.streak = carry.streak
 		end
 		CombatService.Teleported(f)
+		if not carry and not f.inTraining then
+			Analytics.Step(player, "Fight", "In the arena") -- (a new life in the arena)
+		end
 	end
 	CharacterService.ApplyCosmetics(model, player)
 	humanoid.Died:Connect(function()

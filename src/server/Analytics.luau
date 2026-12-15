@@ -2,7 +2,8 @@
 -- Analytics funnels (shared/Funnels): logs them to Roblox's AnalyticsService, for the Creator
 -- Dashboard's Funnels page. The onboarding funnel follows new players only (a profile with no
 -- tutorial record), once per visit and always forwards; each recurring funnel runs one session at
--- a time per player, opened by its first step. The client reports what only it sees through the
+-- a time per player, opened by its first step. Playtime is logged here, by the clock: a session
+-- per visit, a step at each of Funnels.PlaytimeMinutes. The client reports what only it sees through the
 -- Funnel remote: checked against Funnels.FromClient (or a tutorial step number), rate-limited, and
 -- never able to go backwards or skip a session's first step. Logging never errors out of here.
 
@@ -24,6 +25,7 @@ type Session = { id: string, step: number, at: number }
 
 local onboarding: { [Player]: number } = {} -- new players: the last onboarding step logged
 local sessions: { [Player]: { [string]: Session } } = {}
+local joinedAt: { [Player]: number } = {} -- (os.clock() when they joined: Playtime)
 local warned = false
 
 -- (for tests: what was logged, in order)
@@ -56,12 +58,12 @@ function Analytics.Onboarding(player: Player, step: number)
 end
 
 -- A recurring funnel's step by name. The first step opens a new session; a later one counts only
--- inside an open session, once, after the steps before it.
-function Analytics.Step(player: Player, funnel: string, stepName: string)
+-- inside an open session, once, after the steps before it. True if it was logged.
+function Analytics.Step(player: Player, funnel: string, stepName: string): boolean
 	local steps = Funnels.Recurring[funnel]
 	local step = if steps then table.find(steps, stepName) else nil
 	if not step then
-		return
+		return false
 	end
 	local per = sessions[player]
 	if not per then
@@ -74,7 +76,7 @@ function Analytics.Step(player: Player, funnel: string, stepName: string)
 		s = { id = HttpService:GenerateGUID(false), step = 0, at = now }
 		per[funnel] = s
 	elseif not s or step <= s.step or now - s.at > Funnels.SessionTime then
-		return
+		return false
 	end
 	local open = s :: Session
 	open.step = step
@@ -85,6 +87,25 @@ function Analytics.Step(player: Player, funnel: string, stepName: string)
 	send(function()
 		AnalyticsService:LogFunnelStepEvent(player, funnel, open.id, step, stepName)
 	end)
+	return true
+end
+
+-- Playtime: `seconds` in the server so far. Each minute mark passed is logged once, in order.
+function Analytics.Playtime(player: Player, seconds: number)
+	local steps = Funnels.Recurring.Playtime
+	for i, m in Funnels.PlaytimeMinutes do
+		if seconds < m * 60 then
+			break
+		end
+		Analytics.Step(player, "Playtime", steps[i + 1])
+	end
+end
+
+local function joined(player: Player)
+	if joinedAt[player] == nil then
+		joinedAt[player] = os.clock()
+		Analytics.Step(player, "Playtime", "Joined")
+	end
 end
 
 -- What a client reported (the Funnel remote), if it's a step a client may report.
@@ -119,9 +140,23 @@ function Analytics.Start()
 		end
 	end)
 	Remotes.Event("Funnel").OnServerEvent:Connect(Analytics.FromClient)
+	Players.PlayerAdded:Connect(joined)
+	for _, player in Players:GetPlayers() do
+		joined(player)
+	end
 	Players.PlayerRemoving:Connect(function(player)
 		onboarding[player] = nil
 		sessions[player] = nil
+		joinedAt[player] = nil
+	end)
+	task.spawn(function()
+		while true do
+			task.wait(10)
+			local now = os.clock()
+			for player, at in joinedAt do
+				Analytics.Playtime(player, now - at)
+			end
+		end
 	end)
 end
 

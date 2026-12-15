@@ -855,11 +855,9 @@ render = function()
 	renderers[currentTab](f)
 	reselect(was)
 	if currentTab ~= shownTab then
-		-- (analytics: the Shop and Moves funnels start where their tab is opened)
+		-- (analytics: each tab's funnel (Moves, Build, Shop, Codes) starts where the tab is opened)
 		shownTab = currentTab
-		if currentTab == "Shop" or currentTab == "Moves" then
-			Funnel.Step(currentTab, "Opened")
-		end
+		Funnel.Step(currentTab, "Opened")
 	end
 	Menu.TabChanged:Fire(currentTab)
 end

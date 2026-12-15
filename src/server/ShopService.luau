@@ -137,6 +137,9 @@ function ShopService.RollBuild(player: Player): { [string]: any }
 		data.buildRolls += 1
 	end)
 	local r = result(ok, why)
+	if ok and not Analytics.Step(player, "Build", "Rolled") then
+		Analytics.Step(player, "Build", "Rolled again") -- (the second roll this session: it costs Cash)
+	end
 	if ok then
 		r.build = build
 	end
@@ -299,6 +302,7 @@ function ShopService.Redeem(player: Player, code: any): { [string]: any }
 		data.spins += spins
 		data.cash += cash
 	end)
+	Analytics.Step(player, "Codes", "Redeemed")
 	return { ok = true, spins = spins, cash = cash }
 end
 
