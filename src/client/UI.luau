@@ -1,20 +1,23 @@
 --!strict
--- Tiny UI toolkit: one riveted-steel theme and a declarative constructor so every screen looks
--- consistent. Windows, buttons, wells and title plates wear the steel frames in UIAssets (9-sliced
--- images; a stroked bevel stands in for any that never uploaded). Buttons light up amber under the
--- mouse or a controller's selection, sink in while pressed, tick on hover and click when used
--- (Sfx), and swell a touch under the mouse; moving a controller's selection from one button to
--- another ticks too. Icons come off UIAssets' sheet, and UI.autoScale shrinks a whole screen to
--- fit a phone (and grows it on a console's TV).
+-- Tiny UI toolkit: one bright cartoon theme and a declarative constructor so every screen looks
+-- consistent. Windows, buttons, wells and title banners wear the chunky frames in UIAssets
+-- (9-sliced slabs with thick navy outlines and cut corners; a navy stroke stands in for any that
+-- never uploaded), and lettering is white with a navy outline. Buttons come in roles (slate
+-- "Button", green "Go" for buying and confirming, red "Bad" for closing, purple "Tile" for the
+-- HUD's rail); they light up under the mouse or a controller's selection, sink in while pressed,
+-- tick on hover and click when used (Sfx), and swell a touch under the mouse; moving a
+-- controller's selection from one button to another ticks too. Icons come off UIAssets' sheet,
+-- and UI.autoScale shrinks a whole screen to fit a phone (and grows it on a console's TV).
 --
--- How the steel goes on (UI.steelFrame): the frame image is a child of the element, drawn under
+-- How a frame goes on (UI.steelFrame): the frame image is a child of the element, drawn under
 -- its other children and stretched out over its padding. A list or grid layout would take that
 -- image for one of its items, so in an element with a layout it sits in a Folder instead (layouts
 -- only arrange their direct siblings). Children always draw over their parent, so on a text label
 -- or button the image would hide the element's own text: a caption child draws the text again,
 -- copying every text property as it changes, and the element's own letters are hidden with
 -- MaxVisibleGraphemes 0 (which keeps its text size and layout). Callers go on setting Text,
--- TextColor3 and the rest on the element itself.
+-- TextColor3 and the rest on the element itself. The caption wears the navy outline (a UIStroke,
+-- as thick as its text size calls for).
 
 local GuiService = game:GetService("GuiService")
 local TextService = game:GetService("TextService")
@@ -28,29 +31,33 @@ local UIAssets = require(script.Parent.UIAssets)
 local UI = {}
 
 UI.Theme = {
-	Bg = Color3.fromRGB(17, 19, 22), -- gunmetal, the darkest
-	Panel = Color3.fromRGB(35, 38, 43), -- the window floor in the steel art
-	Panel2 = Color3.fromRGB(54, 58, 65),
-	Accent = Color3.fromRGB(255, 178, 56), -- amber: the one colour for whatever is on, chosen or lit
-	Accent2 = Color3.fromRGB(255, 210, 130),
-	Text = Color3.fromRGB(232, 235, 238),
-	Sub = Color3.fromRGB(148, 154, 162),
-	Good = Color3.fromRGB(110, 210, 120),
-	Bad = Color3.fromRGB(235, 85, 70),
-	Blue = Color3.fromRGB(100, 180, 255),
-	Steel = Color3.fromRGB(176, 181, 189), -- brushed steel: rules, glyphs
-	Ink = Color3.fromRGB(10, 11, 13), -- the dark outline round text on steel
-	Title = Enum.Font.Oswald, -- condensed industrial lettering: headings, prompts, big numbers
+	Bg = Color3.fromRGB(16, 28, 50), -- deep navy: wells, slots and the darkest fills
+	Panel = Color3.fromRGB(54, 162, 210), -- the teal of a window
+	Panel2 = Color3.fromRGB(84, 104, 158), -- slate blue: plain buttons and cards
+	Accent = Color3.fromRGB(255, 204, 51), -- sunny yellow: whatever is on, chosen or lit
+	Accent2 = Color3.fromRGB(255, 226, 122),
+	Text = Color3.fromRGB(255, 255, 255),
+	Sub = Color3.fromRGB(184, 210, 236), -- pale blue: second lines and hints
+	Good = Color3.fromRGB(124, 228, 92),
+	Bad = Color3.fromRGB(255, 98, 82),
+	Blue = Color3.fromRGB(104, 204, 255),
+	Steel = Color3.fromRGB(196, 212, 236), -- pale slate: rules, stand-in glyphs, scroll bars
+	Ink = Color3.fromRGB(16, 24, 46), -- navy: the outline round frames, icons and lettering
+	-- small lettering straight on a teal window (white or pale blue would fade into it; words in a
+	-- navy well or on a slate card stay Text and Sub)
+	OnPanel = Color3.fromRGB(16, 44, 78),
+	OnPanelSub = Color3.fromRGB(22, 64, 104),
+	Title = Enum.Font.FredokaOne, -- chunky rounded lettering: headings, prompts, buttons, big numbers
 	Body = Enum.Font.GothamMedium,
 	Bold = Enum.Font.GothamBold,
-	Button = Enum.Font.Oswald,
-	-- The old gold-and-wood keys are steel now, so older call sites turn steel too.
-	Gold = Color3.fromRGB(184, 189, 197),
-	GoldLight = Color3.fromRGB(228, 231, 236),
-	GoldDark = Color3.fromRGB(88, 93, 101),
-	Wood = Color3.fromRGB(38, 41, 46),
-	WoodLight = Color3.fromRGB(52, 56, 62),
-	Fancy = Enum.Font.Michroma, -- wide stamped-plate capitals for show titles (keep them short)
+	Button = Enum.Font.FredokaOne,
+	-- (older keys from the earlier themes, mapped onto this one)
+	Gold = Color3.fromRGB(255, 204, 51),
+	GoldLight = Color3.fromRGB(255, 226, 122),
+	GoldDark = Color3.fromRGB(196, 132, 20),
+	Wood = Color3.fromRGB(54, 162, 210),
+	WoodLight = Color3.fromRGB(86, 196, 232),
+	Fancy = Enum.Font.FredokaOne, -- show titles
 }
 
 local T = UI.Theme
@@ -80,12 +87,12 @@ function UI.new(class: string, props: Props?, children: { Instance }?): any
 	return inst
 end
 
--- Set every prop but Parent (and the "Sound" pseudo-prop): callers parent last, once the
--- object is finished.
+-- Set every prop but Parent (and the "Sound" and "Role" pseudo-props): callers parent last, once
+-- the object is finished.
 local function apply(inst: Instance, props: Props?)
 	if props then
 		for k, v in props do
-			if k ~= "Parent" and k ~= "Sound" then
+			if k ~= "Parent" and k ~= "Sound" and k ~= "Role" then
 				(inst :: any)[k] = v
 			end
 		end
@@ -105,20 +112,10 @@ function UI.stroke(color: Color3?, thickness: number?, transparency: number?): U
 	})
 end
 
--- A stroked steel bevel, light at the top left and dark at the bottom right: the edge of a plain
--- plate, and the stand-in frame wherever the steel art is missing.
+-- A navy outline: the edge of a plain plate, and the stand-in frame wherever the art is missing.
 local function bevel(thickness: number): UIStroke
-	local s = UI.stroke(Color3.new(1, 1, 1), thickness)
+	local s = UI.stroke(T.Ink, thickness)
 	s.Name = "KD_Bevel"
-	UI.new("UIGradient", {
-		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(214, 219, 226)),
-			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(122, 127, 135)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(44, 47, 52)),
-		}),
-		Rotation = 45,
-		Parent = s,
-	})
 	return s
 end
 
@@ -128,18 +125,18 @@ local function touching(): boolean
 	return UserInputService:GetLastInputType() == Enum.UserInputType.Touch
 end
 
--- Steel skins ------------------------------------------------------------------------------
+-- Frame skins ------------------------------------------------------------------------------
 
 type Skin = {
 	g: GuiObject,
-	kind: string, -- the UIAssets frame it wears (a Button swaps to ButtonHot / ButtonDown by itself)
+	kind: string, -- the UIAssets frame it wears (a button swaps to its Hot / Down art by itself)
 	maxScale: number,
-	img: ImageLabel?, -- nil: the art is missing (or it's a text box) and a bevel stands in
+	img: ImageLabel?, -- nil: the art is missing (or it's a text box) and an outline stands in
 	bevel: UIStroke?,
 	home: Folder?, -- where the image and caption sit while the element lays out its children
 	caption: TextLabel?,
-	rivets: { ImageLabel },
-	rivetKey: string,
+	outline: UIStroke?, -- the caption's navy outline
+	tint: Color3?, -- UI.tint: the colour a white frame (Rarity, Burst) is dyed
 	scale: number, -- the SliceScale in use
 	out: number, -- px the image reaches past the element on every side
 	hover: boolean,
@@ -153,20 +150,32 @@ local skins: { [GuiObject]: Skin } = {}
 -- and the biggest SliceScale it gets: past that, corners meet or look clumsy. Bar and Header are
 -- drawn to fill their height exactly (y = corner / art height).
 type Fit = { x: number, y: number, max: number }
+local BUTTON_FIT: Fit = { x = 0.28, y = 0.28, max = 0.75 }
 local FIT: { [string]: Fit } = {
 	Panel = { x = 0.45, y = 0.45, max = 1 },
 	PanelFrame = { x = 0.45, y = 0.45, max = 1 },
-	Button = { x = 0.28, y = 0.28, max = 0.75 },
+	Button = BUTTON_FIT,
+	Go = BUTTON_FIT,
+	Bad = BUTTON_FIT,
+	Tile = BUTTON_FIT,
+	Card = { x = 0.3, y = 0.3, max = 0.6 },
+	Rarity = BUTTON_FIT,
+	Burst = { x = 0.25, y = 0.25, max = 0.6 },
 	Inset = { x = 0.25, y = 0.25, max = 1 },
 	Bar = { x = 0.45, y = 48 / 128, max = 1 },
 	Header = { x = 0.45, y = 40 / 96, max = 1 },
 }
 
-local RIVET_IN = 13 -- px in the Panel art from its outer edge to the middle of the border plate
-local RIVET_SIZE = 20 -- px: the Rivet image at this size matches the Panel's own corner rivets
-local RIVET_GAP = 200 -- px: about this far apart along a long edge
-local HOT_TINT = Color3.fromRGB(255, 226, 186) -- frames with no lit image warm up instead
-local DOWN_TINT = Color3.fromRGB(196, 198, 202)
+-- The button roles: each has a lit look (Hot) for hover, selection and UI.accent; only the plain
+-- Button has its own pressed art, the others darken while pressed.
+local ROLES: { [string]: boolean } = { Button = true, Go = true, Bad = true, Tile = true }
+local HOT_TINT = Color3.fromRGB(226, 246, 255) -- frames with no lit image brighten instead
+local DOWN_TINT = Color3.fromRGB(200, 204, 214)
+local WHITE = Color3.new(1, 1, 1)
+
+local function times(a: Color3, b: Color3): Color3
+	return Color3.new(a.R * b.R, a.G * b.G, a.B * b.B)
+end
 
 local function sizeOf(g: GuiObject): Vector2
 	local a = g.AbsoluteSize
@@ -188,9 +197,6 @@ local function stack(skin: Skin)
 	local img = skin.img
 	if img then
 		img.ZIndex = z
-		for _, r in skin.rivets do
-			r.ZIndex = z
-		end
 	end
 	local cap = skin.caption
 	if cap then
@@ -240,58 +246,6 @@ local function place(skin: Skin)
 	end
 end
 
--- Extra rivets along the long edges of a big window, evenly spaced between its corner brackets.
-local function rivets(skin: Skin, size: Vector2)
-	local img = skin.img
-	local frame = UIAssets.Frames[skin.kind]
-	local art = UIAssets.Frames.Rivet
-	if not img or not frame or not art or art.image == "" or (skin.kind ~= "Panel" and skin.kind ~= "PanelFrame") then
-		return
-	end
-	local s = skin.scale
-	local corner = frame.slice.Min.X * s
-	local w, h = size.X + 2 * skin.out, size.Y + 2 * skin.out
-	local nx = math.max(0, math.floor((w - 2 * corner) / RIVET_GAP))
-	local ny = math.max(0, math.floor((h - 2 * corner) / RIVET_GAP))
-	local key = `{nx}:{ny}:{s}`
-	if key == skin.rivetKey then
-		return
-	end
-	skin.rivetKey = key
-	for _, r in skin.rivets do
-		r:Destroy()
-	end
-	table.clear(skin.rivets)
-	local d = math.max(6, math.floor(RIVET_SIZE * s + 0.5))
-	local inset = RIVET_IN * s
-	local function add(pos: UDim2)
-		local r = Instance.new("ImageLabel")
-		r.Name = "Rivet"
-		r.BackgroundTransparency = 1
-		r.AnchorPoint = Vector2.new(0.5, 0.5)
-		r.Position = pos
-		r.Size = UDim2.fromOffset(d, d)
-		r.ZIndex = img.ZIndex
-		UIAssets.SetFrame(r, "Rivet")
-		r.Parent = img
-		table.insert(skin.rivets, r)
-	end
-	-- (a point a share f of the way along, between the corners: f of the whole edge, pulled in
-	-- by the corners at the ends)
-	for i = 1, nx do
-		local f = i / (nx + 1)
-		local off = corner * (1 - 2 * f)
-		add(UDim2.new(f, off, 0, inset))
-		add(UDim2.new(f, off, 1, -inset))
-	end
-	for i = 1, ny do
-		local f = i / (ny + 1)
-		local off = corner * (1 - 2 * f)
-		add(UDim2.new(0, inset, f, off))
-		add(UDim2.new(1, -inset, f, off))
-	end
-end
-
 -- Size the corners to the element: as big as the art allows, never so big they meet.
 local function fit(skin: Skin)
 	local img = skin.img
@@ -323,34 +277,43 @@ local function fit(skin: Skin)
 		skin.out = math.max(1, math.floor(2 * s + 0.5))
 		place(skin)
 	end
-	rivets(skin, size)
 end
 
--- Dark lettering was for the old flat gold buttons: on steel it would sink into the shadows, so
--- it turns light (amber on a lit button).
+-- Dark lettering would sink into the navy outline (and UI.accent sets it on a lit button): it
+-- turns white.
 local function captionColor(skin: Skin): Color3
 	local c: Color3 = (skin.g :: any).TextColor3
 	if c.R * 0.3 + c.G * 0.59 + c.B * 0.11 < 0.35 then
-		return if skin.g.BackgroundColor3 == T.Accent then T.Accent2 else T.Text
+		return T.Text
 	end
 	return c
 end
 
--- Show the state: a Button's image swaps (lit for hover, selection or UI.accent, sunk while
--- pressed); other frames warm or dim their tint; a stand-in bevel turns amber when lit.
+-- Show the state: a button's image swaps (its Hot art for hover, selection or UI.accent; the
+-- plain Button sinks in while pressed, the other roles darken); other frames brighten or dim
+-- (a dyed one, UI.tint, pales towards white when lit); a stand-in outline turns yellow when lit.
 local function render(skin: Skin)
 	local g = skin.g
 	local lit = skin.hover or skin.selected or g.BackgroundColor3 == T.Accent
 	local img = skin.img
 	if img then
 		local name = skin.kind
-		local tint = Color3.new(1, 1, 1)
-		if name == "Button" then
-			name = if skin.down then "ButtonDown" elseif lit then "ButtonHot" else "Button"
+		local dye = skin.tint
+		local tint = WHITE
+		if ROLES[name] then
+			if skin.down and name == "Button" then
+				name = "ButtonDown"
+			elseif skin.down then
+				tint = DOWN_TINT
+			elseif lit then
+				name ..= "Hot"
+			end
 		elseif skin.down then
-			tint = DOWN_TINT
+			tint = times(dye or WHITE, DOWN_TINT)
 		elseif lit then
-			tint = HOT_TINT
+			tint = if dye then dye:Lerp(WHITE, 0.35) else HOT_TINT
+		elseif dye then
+			tint = dye
 		end
 		local art = UIAssets.Frames[name]
 		if art and art.image ~= "" then
@@ -360,11 +323,7 @@ local function render(skin: Skin)
 	end
 	local edge = skin.bevel
 	if edge then
-		edge.Color = if lit then T.Accent else Color3.new(1, 1, 1)
-		local grad = edge:FindFirstChildOfClass("UIGradient")
-		if grad then
-			grad.Enabled = not lit
-		end
+		edge.Color = if lit then T.Accent else T.Ink
 	end
 	local cap = skin.caption
 	if cap then
@@ -389,7 +348,13 @@ local MIRRORED = {
 	"LineHeight",
 }
 
--- Draw a text element's text again above its frame (see the top of the file).
+-- How thick the navy outline round lettering is: about a tenth of its size, 1.5 to 3 px.
+function UI.outlineFor(textSize: number): number
+	return math.clamp(math.floor(textSize / 8 + 0.5), 1.5, 3)
+end
+
+-- Draw a text element's text again above its frame, with a navy outline (see the top of the
+-- file).
 local function lift(skin: Skin)
 	local g = skin.g
 	if not (g:IsA("TextLabel") or g:IsA("TextButton")) then
@@ -412,6 +377,17 @@ local function lift(skin: Skin)
 	g:GetPropertyChangedSignal("TextColor3"):Connect(function()
 		cap.TextColor3 = captionColor(skin)
 	end)
+	local outline = UI.new("UIStroke", {
+		Name = "KD_Outline",
+		Color = T.Ink,
+		Thickness = UI.outlineFor(src.TextSize),
+		LineJoinMode = Enum.LineJoinMode.Round,
+		Parent = cap,
+	})
+	skin.outline = outline
+	g:GetPropertyChangedSignal("TextSize"):Connect(function()
+		outline.Thickness = UI.outlineFor(src.TextSize)
+	end)
 	-- (a gradient only colours its own parent: lettering gradients move to the caption)
 	for _, c in g:GetChildren() do
 		if c:IsA("UIGradient") then
@@ -422,7 +398,7 @@ local function lift(skin: Skin)
 	cap.Parent = skin.home or g
 end
 
--- The controller's selection: a lit amber outline (the button itself turns to ButtonHot too).
+-- The controller's selection: a lit yellow outline (the button itself shows its Hot art too).
 local selectionLook: Frame? = nil
 local function selection(): Frame
 	local f = selectionLook
@@ -503,20 +479,23 @@ local function hookButton(skin: Skin, b: GuiButton)
 	end)
 end
 
--- Dress a GuiObject in a steel frame from UIAssets.Frames: "Panel" (a riveted window; the
--- default for anything but a button), "PanelFrame", "Button" (the default for buttons: lights up
--- and sinks in by itself), "Inset" (a sunken well), "Bar", "Header" (a title plate) or "Round".
--- The frame is sized to the element (SliceScale from its size, at most `maxScale`), a little
--- outset, drawn under the element's children, and never takes clicks. Big windows get extra
--- rivets along their long edges. Calling it again changes the kind. Returns the frame image (nil
--- if a bevelled stroke stood in: the art is missing, or the element is a TextBox, whose typing
--- an image on top would hide). An ImageLabel's or ImageButton's own image would be hidden too:
--- put icons on a child (UI.icon) instead. A UICorner of half the button's size or more added
--- to a steel button turns it into the Round button.
+-- Dress a GuiObject in a frame from UIAssets.Frames: "Panel" (a teal window; the default for
+-- anything but a button), "PanelFrame", "Card" (a raised slate card in a well), a button role
+-- ("Button", the default for buttons; "Go", "Bad" or "Tile": each lights up and sinks in by
+-- itself), "Inset" (a sunken well), "Bar", "Header" (a title banner), "Round", or a white one to
+-- dye with UI.tint: "Rarity" (a card in a rarity's colour) or "Burst" (a sunburst). The frame is
+-- sized to the element (SliceScale from its size, at most `maxScale`), a little outset, drawn
+-- under the element's children, and never takes clicks. Calling it again changes the kind.
+-- Returns the frame image (nil if a stroke stood in: the art is missing, or the element is a
+-- TextBox, whose typing an image on top would hide). An ImageLabel's or ImageButton's own image
+-- would be hidden too: put icons on a child (UI.icon) instead. A UICorner of half the button's
+-- size or more added to a framed button turns it into the Round button.
 function UI.steelFrame(g: GuiObject, kind: string?, maxScale: number?): ImageLabel?
 	local want = kind or (if g:IsA("GuiButton") then "Button" else "Panel")
-	if want == "ButtonHot" or want == "ButtonDown" then
+	if want == "ButtonDown" then
 		want = "Button"
+	elseif string.sub(want, -3) == "Hot" and ROLES[string.sub(want, 1, -4)] then
+		want = string.sub(want, 1, -4)
 	end
 	local had = skins[g]
 	if had then
@@ -526,11 +505,6 @@ function UI.steelFrame(g: GuiObject, kind: string?, maxScale: number?): ImageLab
 		local img = had.img
 		if had.kind ~= want then
 			had.kind = want
-			had.rivetKey = ""
-			for _, r in had.rivets do
-				r:Destroy()
-			end
-			table.clear(had.rivets)
 			if img then
 				UIAssets.SetFrame(img, want, 1)
 			end
@@ -549,8 +523,8 @@ function UI.steelFrame(g: GuiObject, kind: string?, maxScale: number?): ImageLab
 		bevel = nil,
 		home = nil,
 		caption = nil,
-		rivets = {},
-		rivetKey = "",
+		outline = nil,
+		tint = nil,
 		scale = -1,
 		out = 1,
 		hover = false,
@@ -558,7 +532,7 @@ function UI.steelFrame(g: GuiObject, kind: string?, maxScale: number?): ImageLab
 		selected = false,
 	}
 	skins[g] = skin
-	-- (an older border stroke would draw round the outside of the steel)
+	-- (an older border stroke would draw round the outside of the frame)
 	for _, c in g:GetChildren() do
 		if c:IsA("UIStroke") and c.ApplyStrokeMode == Enum.ApplyStrokeMode.Border then
 			c.Enabled = false
@@ -611,7 +585,7 @@ function UI.steelFrame(g: GuiObject, kind: string?, maxScale: number?): ImageLab
 			place(skin)
 		elseif c:IsA("UILayout") then
 			place(skin)
-		elseif c:IsA("UICorner") and skin.kind == "Button" and isRound(g, c) then
+		elseif c:IsA("UICorner") and ROLES[skin.kind] and isRound(g, c) then
 			UI.steelFrame(g, "Round")
 		end
 	end)
@@ -629,21 +603,29 @@ function UI.steelFrame(g: GuiObject, kind: string?, maxScale: number?): ImageLab
 	return skin.img
 end
 
--- The old gold frame is now the riveted steel window frame. (`_thickness` isn't needed any more:
--- the frame sizes itself to the element; `wood` colours the plate only if the art is missing.)
+-- Dye a framed element's art (white frames, Rarity and Burst, take the colour as it is); nil
+-- takes the dye off. A stand-in outline (no art) is left as it is.
+function UI.tint(g: GuiObject, color: Color3?)
+	local skin = skins[g]
+	if skin then
+		skin.tint = color
+		render(skin)
+	end
+end
+
+-- The old gold frame is now the window frame. (`_thickness` isn't needed any more: the frame
+-- sizes itself to the element; `wood` colours the plate only if the art is missing.)
 function UI.goldFrame(g: GuiObject, _thickness: number?, wood: Color3?)
 	g.BackgroundColor3 = wood or T.Wood
 	g.BackgroundTransparency = 0.05
 	UI.steelFrame(g, "Panel")
 end
 
--- Engraved steel lettering: near-white, through a darker band at the middle, to light grey, like
--- light on polished metal, with a dark outline.
-local ENGRAVE = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(250, 251, 253)),
-	ColorSequenceKeypoint.new(0.48, Color3.fromRGB(208, 213, 220)),
-	ColorSequenceKeypoint.new(0.52, Color3.fromRGB(166, 172, 181)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(224, 228, 233)),
+-- Title lettering: white with a touch of sky blue at the foot, in a thick navy outline.
+local TITLE_SHADE = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(206, 236, 255)),
 })
 function UI.goldText(l: GuiObject)
 	local t = l :: any
@@ -657,7 +639,18 @@ function UI.goldText(l: GuiObject)
 			c:Destroy()
 		end
 	end
-	UI.new("UIGradient", { Color = ENGRAVE, Rotation = 90, Parent = target })
+	UI.new("UIGradient", { Color = TITLE_SHADE, Rotation = 90, Parent = target })
+	UI.outline(target, math.max(2, UI.outlineFor(t.TextSize)))
+end
+
+-- A navy outline round some lettering (once; again changes its thickness).
+function UI.outline(l: Instance, thickness: number?): UIStroke
+	local had = l:FindFirstChild("KD_Outline")
+	local s: UIStroke = if had and had:IsA("UIStroke")
+		then had
+		else UI.new("UIStroke", { Name = "KD_Outline", Color = T.Ink, LineJoinMode = Enum.LineJoinMode.Round, Parent = l })
+	s.Thickness = thickness or UI.outlineFor((l :: any).TextSize)
+	return s
 end
 
 function UI.pad(px: number): UIPadding
@@ -674,18 +667,17 @@ function UI.list(dir: Enum.FillDirection?, gap: number?, align: Enum.HorizontalA
 	})
 end
 
--- A plain dark steel plate with a bevelled edge: cards and rows inside a window (UI.goldFrame or
--- UI.steelFrame makes one a riveted window).
+-- A plain slate plate with a navy edge: cards and rows inside a window (UI.steelFrame gives one
+-- the Card art).
 function UI.panel(props: Props): Frame
 	local f = UI.new("Frame", {
-		BackgroundColor3 = T.Panel,
+		BackgroundColor3 = T.Panel2,
 		BackgroundTransparency = 0.04,
 		BorderSizePixel = 0,
 	})
 	apply(f, props)
 	UI.corner(4).Parent = f
-	local edge = bevel(1)
-	edge.Transparency = 0.2
+	local edge = bevel(2)
 	edge.Parent = f
 	if props.Parent then
 		f.Parent = props.Parent
@@ -755,8 +747,10 @@ function UI.feel(b: GuiButton, click: (string | false)?)
 	end
 end
 
--- A steel button (see UI.steelFrame) with light lettering. Props as for UI.new, plus Sound: the
--- sound it makes when used ("Click" by default, false for none).
+-- A cartoon button (see UI.steelFrame) with white outlined lettering. Props as for UI.new, plus
+-- Sound: the sound it makes when used ("Click" by default, false for none), and Role: "Go" (green:
+-- buy, play, confirm), "Bad" (red: close, give up) or "Tile" (purple), the slate Button if not
+-- given.
 function UI.button(text: string, props: Props?, onClick: (() -> ())?): TextButton
 	local b = UI.new("TextButton", {
 		AutoButtonColor = false,
@@ -772,11 +766,13 @@ function UI.button(text: string, props: Props?, onClick: (() -> ())?): TextButto
 	})
 	UI.corner(4).Parent = b
 	local click: (string | false)? = nil
+	local role = "Button"
 	if props then
 		click = props.Sound
+		role = props.Role or role
 		apply(b, props)
 	end
-	UI.steelFrame(b, "Button")
+	UI.steelFrame(b, role)
 	UI.feel(b, click)
 	if onClick then
 		b.Activated:Connect(onClick)
@@ -787,9 +783,9 @@ function UI.button(text: string, props: Props?, onClick: (() -> ())?): TextButto
 	return b
 end
 
--- Light a button up as the chosen one (the tab that's open, the button that matters). On steel it
--- shows the amber-edged image with amber lettering; UI.setAccent(b, false) (or setting its
--- BackgroundColor3 back to Panel2) puts it out again.
+-- Light a button up as the chosen one (the tab that's open, the option picked): it shows its Hot
+-- art; UI.setAccent(b, false) (or setting its BackgroundColor3 back to Panel2) puts it out again.
+-- (For the button that matters, the one that buys or goes, give it the "Go" role instead.)
 function UI.accent(b: GuiObject)
 	b.BackgroundColor3 = T.Accent
 	if b:IsA("TextButton") then
@@ -829,7 +825,7 @@ function UI.scroll(props: Props): ScrollingFrame
 	return s
 end
 
--- Empty a container. A steel frame's own parts (named KD_...) stay: they're the container's,
+-- Empty a container. A frame's own parts (named KD_...) stay: they're the container's,
 -- not its contents.
 function UI.clear(parent: Instance, keepLayouts: boolean?)
 	for _, c in parent:GetChildren() do
@@ -897,7 +893,7 @@ function UI.setIcon(img: ImageLabel, name: string)
 	})
 end
 
--- A stamped-steel icon (32 px unless props say otherwise; they read best at 28-48).
+-- A cartoon icon (32 px unless props say otherwise; they read best at 28-48).
 function UI.icon(name: string, props: Props?): ImageLabel
 	local img: ImageLabel = UI.new("ImageLabel", {
 		Name = "Icon",
@@ -918,7 +914,7 @@ function UI.textSize(text: string, size: number, font: Enum.Font, width: number?
 	return TextService:GetTextSize(text, size, font, Vector2.new(width or 4000, 4000))
 end
 
--- A key hint: amber lettering on a small dark plate ("M", "F2", "RB"), as wide as its text.
+-- A key hint: yellow lettering in a small navy well ("M", "F2", "RB"), as wide as its text.
 function UI.keycap(text: string, props: Props?): TextLabel
 	local l: TextLabel = UI.new("TextLabel", {
 		Name = "Key",
@@ -947,8 +943,8 @@ function UI.keycap(text: string, props: Props?): TextLabel
 	return l
 end
 
--- A sunken steel track with an amber fill (XP, progress): returns the track and the fill; set
--- the fill's Size to UDim2.fromScale(share, 1).
+-- A sunken navy track with a yellow-to-orange fill (XP, progress): returns the track and the
+-- fill; set the fill's Size to UDim2.fromScale(share, 1).
 function UI.track(props: Props?): (Frame, Frame)
 	local track: Frame = UI.new("Frame", {
 		Name = "Track",
@@ -974,7 +970,7 @@ function UI.track(props: Props?): (Frame, Frame)
 		Parent = inner,
 	}, {
 		UI.corner(2) :: Instance,
-		UI.new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(176, 166, 156)), Rotation = 90 }),
+		UI.new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(246, 168, 120)), Rotation = 90 }),
 	})
 	if props and props.Parent then
 		track.Parent = props.Parent
@@ -982,17 +978,17 @@ function UI.track(props: Props?): (Frame, Frame)
 	return track, fill
 end
 
--- How far in from each end a plate's text starts, at `height` px, clear of the bolted caps
--- (Header and Bar; an Inset well has none).
+-- How far in from each end a plate's text starts, at `height` px, clear of the cut ends (Header
+-- and Bar; an Inset well has none).
 function UI.plateEnds(height: number, kind: string?): number
 	if kind == "Inset" then
 		return 6
 	end
-	return math.floor(height * 0.85 + 0.5)
+	return math.floor(height * 0.5 + 0.5)
 end
 
--- Text on a steel plate: a window's title, a toast, a feed line. Header (dark, bolted ends) by
--- default; "Bar" is the light bolted bar, "Inset" a dark well. Give it a fixed Size (240 x 36 by
+-- Text on a banner: a window's title, a toast, a feed line. Header (deep teal, cut ends) by
+-- default; "Bar" is the long green bar, "Inset" a navy well. Give it a fixed Size (240 x 36 by
 -- default): the padding that keeps the text off the ends is set from its height.
 function UI.plate(text: string, props: Props?, kind: string?): TextLabel
 	local k = kind or "Header"
@@ -1018,7 +1014,7 @@ function UI.plate(text: string, props: Props?, kind: string?): TextLabel
 	return l
 end
 
--- A steel button with an icon, and its text beside the icon (or the icon alone if `text` is "").
+-- A button with an icon, and its text beside the icon (or the icon alone if `text` is "").
 function UI.iconButton(icon: string, text: string, props: Props?, onClick: (() -> ())?): TextButton
 	local b = UI.button(text, props, onClick)
 	local h = b.Size.Y.Offset
@@ -1059,9 +1055,9 @@ end
 -- Screen scale ------------------------------------------------------------------------------
 
 -- Everything is laid out for a 1280 x 720 screen; smaller screens (phones) shrink it to fit, down
--- to 0.6, and bigger ones keep it at 1 (more room, not bigger buttons). A console's TV is the
--- exception: it's read from across the room, so the layout grows with the screen (up to 1.5: a
--- 1080p TV shows it just as a 720p screen would).
+-- to 0.6, and bigger ones grow it a little, up to 1.25 (a 1080p monitor: more room, and buttons
+-- and lettering that aren't tiny). A console's TV grows it all the way, up to 1.5: it's read from
+-- across the room, so a 1080p TV shows it just as a 720p screen would.
 local TEN_FOOT = GuiService:IsTenFootInterface()
 local function screenFactor(): number
 	local cam = Workspace.CurrentCamera
@@ -1069,11 +1065,13 @@ local function screenFactor(): number
 	if v.X < 2 or v.Y < 2 then
 		return 1
 	end
-	return math.clamp(math.min(v.X / 1280, v.Y / 720), 0.6, if TEN_FOOT then 1.5 else 1)
+	return math.clamp(math.min(v.X / 1280, v.Y / 720), 0.6, if TEN_FOOT then 1.5 else 1.25)
 end
 
 local autoScales: { UIScale } = {}
+local scaleWatchers: { (number) -> () } = {}
 local followingCamera = false
+local lastFactor = -1
 
 local function rescale()
 	local f = screenFactor()
@@ -1083,6 +1081,12 @@ local function rescale()
 			s.Scale = f
 		else
 			table.remove(autoScales, i)
+		end
+	end
+	if f ~= lastFactor then
+		lastFactor = f
+		for _, fn in scaleWatchers do
+			fn(f)
 		end
 	end
 end
@@ -1108,8 +1112,22 @@ function UI.screenScale(): number
 	return screenFactor()
 end
 
+-- Call `fn` with the screen scale now and whenever it changes. A UIScale on a ScreenGui shrinks
+-- each of its frames about its anchor point but leaves its Position be: a frame placed some
+-- design px from an edge or from another frame scales that offset itself, here.
+function UI.onScale(fn: (number) -> ())
+	table.insert(scaleWatchers, fn)
+	fn(screenFactor())
+	if not followingCamera then
+		followingCamera = true
+		followCamera()
+	end
+end
+
 -- Scale a whole screen to the viewport (a UIScale on it, kept up to date). Keep full-screen
--- overlays in a ScreenGui of their own: a scaled one may not reach the edges.
+-- overlays in a ScreenGui of their own: a scaled one may not reach the edges; and size a frame
+-- that should fill the screen in design px from the screen's size (as client/Menu does), not as
+-- a share of it, which shrinks with the scale.
 function UI.autoScale(gui: LayerCollector): UIScale
 	local had = gui:FindFirstChild("KD_AutoScale")
 	if had and had:IsA("UIScale") then

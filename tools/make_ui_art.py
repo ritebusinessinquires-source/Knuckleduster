@@ -1,15 +1,17 @@
-"""Draws Knuckledust's riveted-steel interface art: frames for windows and buttons, and an icon sheet.
+"""Draws Knuckledust's cartoon interface art: frames for windows and buttons, and an icon sheet.
 
-Everything is made from scratch here: each frame is a height map (bevels, plate seams, rivet
-domes) lit from the top left over brushed-metal noise, and each icon is a vector glyph stamped
-out of steel (light-to-mid gradient, dark outline, drop shadow). Nothing is traced or sampled.
-Frames are drawn at 4x and averaged down, so every edge is antialiased.
+Everything is made from scratch here: each frame is a chunky slab (a chamfered face lit at its
+top-left rim and shaded at its bottom-right one, a darker side showing below it, a thick navy
+outline round both), and each icon is a vector glyph filled with a glossy two-tone colour inside
+a thick navy outline with a hard shadow underneath. Nothing is traced or sampled. Everything is
+drawn at 4x and averaged down, so every edge is antialiased.
 
     python3 tools/make_ui_art.py OUT_DIR [--upload] [--luau PATH]
 
-writes OUT_DIR/<Frame>.png for every frame (Panel, PanelFrame, Button, ButtonDown, ButtonHot,
-Round, Bar, Inset, Rivet, Header), OUT_DIR/Icons.png (the icon sheet, 128 px cells) and
-OUT_DIR/preview.png (everything 9-sliced the way Roblox draws it, for checking by eye).
+writes OUT_DIR/<Frame>.png for every frame (Panel, PanelFrame, Button, ButtonDown, ButtonHot, Go,
+GoHot, Bad, BadHot, Tile, TileHot, Card, Rarity, Burst, Round, Bar, Inset, Rivet, Header),
+OUT_DIR/Icons.png (the icon sheet, 128 px cells) and OUT_DIR/preview.png (everything 9-sliced
+the way Roblox draws it, for checking by eye).
 
 --upload    uploads every PNG whose bytes changed since the last run as a Decal owned by the
             game's group (Open Cloud; key in the ROBLOX_API_KEY environment variable), waits for
@@ -19,7 +21,7 @@ OUT_DIR/preview.png (everything 9-sliced the way Roblox draws it, for checking b
             or icon whose upload never finished gets "" so the interface falls back to plain
             frames and text.
 
-The random seed is fixed, so the same script draws the same pixels. Needs numpy, scipy, Pillow.
+Same script, same pixels (nothing random). Needs numpy, scipy, Pillow.
 """
 
 import gzip
@@ -42,17 +44,14 @@ SS = 4  # supersampling: everything is drawn at 4x and averaged down
 GROUP_ID = "1104976471"
 API = "https://apis.roblox.com"
 
-# a low light from the top left, so bevels facing it shine and those facing away go dark
-LIGHT = np.array([-0.5, -0.68, 0.6])
-LIGHT = LIGHT / np.linalg.norm(LIGHT)
-HALF = LIGHT + np.array([0.0, 0.0, 1.0])
-HALF = HALF / np.linalg.norm(HALF)
+NAVY = np.array([16, 24, 46]) / 255  # the thick outline round every frame and icon
+WHITE = np.array([1.0, 1.0, 1.0])
+LIGHT2 = np.array([-0.55, -0.83])  # (in the picture plane) rims facing up and left catch the light
+LIGHT2 = LIGHT2 / np.linalg.norm(LIGHT2)
 
-STEEL = np.array([0.52, 0.54, 0.57])  # albedo of bare steel plate
-FILL_TOP = np.array([46, 48, 52]) / 255  # window fill, lit from above...
-FILL_BOTTOM = np.array([35, 37, 40]) / 255  # ...to a touch darker at the bottom
-OUTLINE = np.array([14, 15, 17]) / 255
-AMBER = np.array([255, 178, 56]) / 255
+
+def rgb8(*c):
+    return np.array(c, dtype=np.float64) / 255
 
 
 # Geometry on the supersampled grid (all lengths in final pixels) ----------------------------
@@ -62,127 +61,52 @@ def grid(w, h):
     return (xs + 0.5) / SS, (ys + 0.5) / SS
 
 
-def sd_box(x, y, x0, y0, x1, y1, r):
-    """Signed distance to a rounded rectangle (negative inside)."""
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    qx = np.abs(x - cx) - ((x1 - x0) / 2 - r)
-    qy = np.abs(y - cy) - ((y1 - y0) / 2 - r)
-    outside = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0))
-    return outside + np.minimum(np.maximum(qx, qy), 0) - r
-
-
-def ramp(d, w):
-    """0 at d <= 0 rising to 1 at d >= w: a chamfer, eased a little at both ends."""
-    t = np.clip(d / w, 0, 1)
-    return 0.75 * t + 0.25 * t * t * (3 - 2 * t)
-
-
 def blur(a, sigma_px):
     return ndimage.gaussian_filter(a, sigma_px * SS, mode="nearest")
 
 
-# Brushed metal --------------------------------------------------------------------------------
-
-rng = np.random.default_rng(1977)
-
-
-def _unit(a):
-    a = a - a.mean()
-    return a / (a.std() + 1e-9)
+def chamfer_pts(x0, y0, x1, y1, tl, br, tr=0.0, bl=0.0):
+    """A box with its top-left and bottom-right corners cut off at 45 degrees (the cartoon slab)."""
+    return [(x0 + tl, y0), (x1 - tr, y0), (x1, y0 + tr), (x1, y1 - br), (x1 - br, y1), (x0 + bl, y1),
+            (x0, y1 - bl), (x0, y0 + tl)]
 
 
-def brushed(shape, along):
-    """Brushing streaks running along 'x' or 'y': fine scratches plus a slow sheen."""
-    long_, fine = 45 * SS, 0.45 * SS
-    sig = (fine, long_) if along == "x" else (long_, fine)
-    a = _unit(ndimage.gaussian_filter(rng.standard_normal(shape), sig, mode="wrap"))
-    sig2 = (fine * 3, long_ / 3) if along == "x" else (long_ / 3, fine * 3)
-    b = _unit(ndimage.gaussian_filter(rng.standard_normal(shape), sig2, mode="wrap"))
-    sheen = _unit(ndimage.gaussian_filter(rng.standard_normal(shape), 18 * SS, mode="wrap"))
-    return _unit(0.7 * a + 0.35 * b + 0.18 * sheen)
+def poly_mask(w, h, pts, soften=0.6):
+    """Coverage of a polygon (in final px) on the 4x grid, its corners eased a little."""
+    img = Image.new("L", (w * SS, h * SS), 0)
+    ImageDraw.Draw(img).polygon([(x * SS, y * SS) for x, y in pts], fill=255)
+    a = np.asarray(img).astype(np.float64) / 255
+    if soften:
+        a = ndimage.gaussian_filter(a, soften * SS)
+    return a > 0.5
 
 
-def spun(x, y, cx, cy):
-    """Concentric brushing (a spun finish) around a point, for corner brackets and round faces."""
-    r = np.hypot(x - cx, y - cy) * SS
-    rings = _unit(ndimage.gaussian_filter1d(rng.standard_normal(int(r.max()) + 4), 0.8))
-    return np.interp(r, np.arange(len(rings)), rings)
+def ellipse_mask(w, h, box):
+    img = Image.new("L", (w * SS, h * SS), 0)
+    ImageDraw.Draw(img).ellipse([v * SS for v in box], fill=255)
+    return np.asarray(img) > 127
 
 
-# A scene: height map, albedo, coverage and how shiny each pixel is ----------------------------
-
-class Scene:
-    def __init__(self, w, h):
-        self.w, self.h = w, h
-        self.x, self.y = grid(w, h)
-        shape = self.x.shape
-        self.height = np.zeros(shape)
-        self.albedo = np.zeros(shape + (3,))
-        self.alpha = np.zeros(shape)
-        self.spec = np.zeros(shape)  # specular strength
-        self.gloss = np.full(shape, 18.0)  # specular exponent
-        self.overlay = []  # (rgb, alpha) layers painted over the lit result
-
-    def paint(self, mask, rgb):
-        m = mask[..., None]
-        self.albedo = np.where(m, rgb, self.albedo)
-
-    def rivet(self, cx, cy, r, base, dome=None, shade=1.0):
-        """A round-headed rivet: a dome with a crisp highlight, seated in a dark ring."""
-        dome = r * 0.62 if dome is None else dome
-        d = np.hypot(self.x - cx, self.y - cy)
-        inside = d < r
-        t = np.clip(1 - (d / r) ** 2, 0, 1)
-        top = base + dome * np.sqrt(t)
-        self.height = np.where(inside, np.maximum(self.height, top), self.height)
-        col = STEEL * 1.08 * shade
-        self.albedo = np.where(inside[..., None], col, self.albedo)
-        self.spec = np.where(inside, 1.1, self.spec)
-        self.gloss = np.where(inside, 55.0, self.gloss)
-        # the seat: a hairline of shadow where the head meets the plate
-        ring = np.clip(1 - np.abs(d - r) / 0.9, 0, 1) * 0.55
-        self.overlay.append((np.zeros(3), ring))
+def dist_in(mask):
+    return ndimage.distance_transform_edt(mask) / SS
 
 
-def shadows(height, length=10.0):
-    """How much of the light each pixel loses to raised things between it and the light."""
-    dxy = -LIGHT[:2] / np.linalg.norm(LIGHT[:2])  # towards the light, in the image plane
-    rise = LIGHT[2] / np.linalg.norm(LIGHT[:2])  # height a light ray gains per pixel
-    pad = int(length * SS) + 2
-    hp = np.pad(height, pad, mode="edge")
-    h, w = height.shape
-    best = np.full(height.shape, -1e9)
-    steps = int(length * 2)
-    for i in range(1, steps + 1):
-        t = i * 0.5
-        ox, oy = int(round(dxy[0] * t * SS)), int(round(dxy[1] * t * SS))
-        sample = hp[pad + oy : pad + oy + h, pad + ox : pad + ox + w]
-        best = np.maximum(best, sample - height - t * rise)
-    occl = np.clip(best / 1.2, 0, 1)
-    return ndimage.gaussian_filter(occl, 0.7 * SS)
+def dist_out(mask):
+    return ndimage.distance_transform_edt(~mask) / SS
 
 
-def light(scene, ambient=0.28, shadow=0.55, ao=0.07):
-    """Lights the height map from the top left; returns straight RGB and alpha (supersampled)."""
-    h = scene.height
-    gy, gx = np.gradient(h, 1.0 / SS)
-    nz = 1.0 / np.sqrt(gx * gx + gy * gy + 1.0)
-    nx, ny = -gx * nz, -gy * nz
-    ndl = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]
-    # a flat surface is lit at exactly 1; the power makes lit bevels shine like polished edges
-    diffuse = (np.clip(ndl, 0, None) / LIGHT[2]) ** 1.25
-    ndh = np.clip(nx * HALF[0] + ny * HALF[1] + nz * HALF[2], 0, 1)
-    # specular measured against a flat surface's, so flat plates stay matte and domes and slopes
-    # facing the light catch it
-    spec = scene.spec * np.clip(ndh**scene.gloss - HALF[2] ** scene.gloss, 0, None)
-    occl = shadows(h)
-    cavity = np.clip(blur(h, 1.5) - h, 0, None)
-    lit = (ambient + (1 - ambient) * diffuse) * (1 - shadow * occl) * (1 - np.clip(ao * cavity, 0, 0.5))
-    rgb = scene.albedo * lit[..., None] + spec[..., None] * np.array([1.0, 0.98, 0.95])
-    for col, a in scene.overlay:
-        a = np.clip(a, 0, 1)[..., None]
-        rgb = rgb * (1 - a) + np.asarray(col) * a
-    return np.clip(rgb, 0, 1), np.clip(scene.alpha, 0, 1)
+def edge_facing(mask):
+    """For each pixel, how much the nearest edge of `mask` faces the light (-1..1)."""
+    d = blur(dist_in(mask) - dist_out(mask), 1.2)
+    gy, gx = np.gradient(d)
+    n = np.hypot(gx, gy) + 1e-9
+    # (the gradient points inwards: the outward normal is its opposite)
+    return (-gx / n) * LIGHT2[0] + (-gy / n) * LIGHT2[1]
+
+
+def mix(a, b, t):
+    t = np.asarray(t)[..., None] if np.ndim(t) else t
+    return a * (1 - t) + b * t
 
 
 def downsample(rgb, alpha, f=SS):
@@ -196,235 +120,210 @@ def downsample(rgb, alpha, f=SS):
     return Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA")
 
 
+def over(layers, shape):
+    """Composites (rgb, alpha) layers bottom to top (straight alpha)."""
+    rgb = np.zeros(shape + (3,))
+    a = np.zeros(shape)
+    for col, al in layers:
+        col = np.broadcast_to(col, shape + (3,))
+        na = al + a * (1 - al)
+        rgb = (col * al[..., None] + rgb * (a * (1 - al))[..., None]) / np.maximum(na, 1e-6)[..., None]
+        a = na
+    return rgb, a
+
+
 # Frames -----------------------------------------------------------------------------------------
 
-def outline_and_cover(s, sd, width=1.6):
-    """Coverage of a shape (antialiased by the 4x grid) and a thin dark rim just inside it."""
-    s.alpha = np.maximum(s.alpha, (sd < 0).astype(float))
-    rim = np.clip((sd + width) / 0.6, 0, 1) * (sd < 0)
-    s.overlay.append((OUTLINE, rim))
+def slab(w, h, top, bottom, side, outline=7.0, depth=8.0, tl=14.0, br=14.0, margin=1.0, rim=3.5,
+         pressed=False, gloss=0.14, sheen=True, shadow=0.0):
+    """A chunky cartoon slab: a chamfered face (lighter at the top, with a lit rim up and left and a
+    shaded one down and right), a darker side showing below it, a thick navy outline round both."""
+    x, y = grid(w, h)
+    m, o = margin, outline
+    x0, y0, x1, y1 = m + o, m + o, w - m - o, h - m - o - depth
+    if pressed:
+        # (pushed in: the face sinks onto its side, which barely shows)
+        y0 += depth * 0.75
+        y1 += depth * 0.75
+    face = poly_mask(w, h, chamfer_pts(x0, y0, x1, y1, tl, br))
+    body = face.copy()
+    reach = depth * (0.25 if pressed else 1.0)
+    for k in np.arange(0.5, reach + 0.01, 0.5):
+        body |= poly_mask(w, h, chamfer_pts(x0, y0 + k, x1, y1 + k, tl, br))
+    sil_out = dist_out(body)
+    outline_a = np.clip(o + 0.5 - sil_out, 0, 1) * (~body)
+    # the face: a vertical gradient, a glossy upper half, the lit and shaded rims, a diagonal sheen
+    t = np.clip((y - y0) / max(1.0, y1 - y0), 0, 1)
+    col = mix(top, bottom, t)
+    col = mix(col, WHITE, gloss * np.clip((0.5 - t) / 0.12, 0, 1))
+    d = dist_in(face)
+    facing = edge_facing(face)
+    band = np.clip(rim + 0.5 - d, 0, 1)
+    col = mix(col, WHITE, 0.42 * band * np.clip(facing * 1.6, 0, 1))
+    col = mix(col, side, 0.55 * band * np.clip(-facing * 1.6, 0, 1))
+    if sheen:
+        u = (x - x0) + (y - y0) * 1.05
+        stripe = np.clip(1 - np.abs(u - 22) / 7, 0, 1) * (u < 60)
+        col = mix(col, WHITE, 0.16 * stripe)
+    # the side: darker towards the bottom
+    ts = np.clip((y - y1) / max(1.0, depth), 0, 1)
+    side_col = mix(side, side * 0.78, ts)
+    layers = []
+    if shadow > 0:
+        sh = ndimage.shift(body.astype(float), (3 * SS, 2 * SS), order=0)
+        layers.append((NAVY, blur(sh, 1.5) * shadow))
+    layers += [(NAVY, outline_a), (side_col, (body & ~face).astype(float)), (col, face.astype(float))]
+    rgb, a = over(layers, body.shape)
+    return downsample(rgb, a)
 
 
-def draw_panel(w=256, h=256, border=26, frame_only=False):
-    """The window: a riveted steel frame of four brushed plates with corner brackets."""
-    s = Scene(w, h)
-    x, y = s.x, s.y
-    outer = sd_box(x, y, 0, 0, w, h, 11)
-    inner = sd_box(x, y, border, border, w - border, h - border, 6)
-    d_out, d_in = -outer, inner  # distance in from the outside edge / out from the window's hole
-    plate_h = 5.5
-    frame = np.minimum(ramp(d_out - 1.5, 6.5), ramp(d_in, 4.5)) * plate_h
-    on_frame = d_in > 0
-    s.height = np.where(on_frame, frame, 0.0)
-
-    # brushed plates: top and bottom brushed sideways, left and right up and down (so stretching
-    # a plate along its length never smears its grain)
-    xm, ym = np.minimum(x, w - x), np.minimum(y, h - y)
-    across = ym < xm
-    grain = np.where(across, brushed(x.shape, "x"), brushed(x.shape, "y"))
-    sheen = 1.08 - 0.16 * (y / h) - 0.06 * (x / w)  # the top left of the frame a little brighter
-    steel = STEEL * (sheen * (1 + 0.075 * grain))[..., None]
-    s.albedo = np.where(on_frame[..., None], steel, s.albedo)
-    s.spec = np.where(on_frame, 0.3, 0.0)
-
-    # corner brackets: L-shaped plates bolted over the frame's corners; their ends are the seams
-    # where the frame's plates meet (all inside the 9-slice corners so nothing stretches)
-    arm = 58
-    cut = np.minimum(arm - xm, arm - ym)
-    bracket = (cut > 0) & on_frame
-    bh = 2.0
-    s.height = np.where(bracket, s.height + ramp(cut, 1.5) * bh, s.height)
-    for cx, cy in ((0, 0), (w, 0), (0, h), (w, h)):
-        near = (np.abs(x - cx) < arm) & (np.abs(y - cy) < arm)
-        hub = (cx + (border / 2 if cx == 0 else -border / 2), cy + (border / 2 if cy == 0 else -border / 2))
-        g = spun(x, y, *hub)
-        col = STEEL * 0.88 * (sheen * (1 + 0.06 * g))[..., None]
-        s.albedo = np.where((bracket & near)[..., None], col, s.albedo)
-    # a hairline seam at the end of each bracket arm
-    seam = np.clip(1 - np.abs(cut) / 0.55, 0, 1) * on_frame * (np.minimum(xm, ym) < border)
-    s.overlay.append((OUTLINE, seam * 0.7))
-
-    # rivets: one in each bracket's corner and one on each arm
-    top = plate_h + bh
-    c = border / 2 + 1.0
-    for px, py in ((c, c), (arm - 13, c), (c, arm - 13)):
-        for fx, fy in ((False, False), (True, False), (False, True), (True, True)):
-            s.rivet(w - px if fx else px, h - py if fy else py, 5.2, top)
-
-    # the window's floor: dark, faintly lit from above, with a hairline lip where the frame drops
-    fill = ~on_frame & (outer < 0)
-    t = np.clip(y / h, 0, 1)[..., None]
-    floor = FILL_TOP * (1 - t) + FILL_BOTTOM * t
-    floor = floor * (1 + 0.012 * brushed(x.shape, "x"))[..., None]
-    s.albedo = np.where(fill[..., None], floor, s.albedo)
-    lip = np.clip(1 - np.abs(d_in - 0.3) / 0.8, 0, 1)
-    s.overlay.append((OUTLINE, lip * 0.8))
-    outline_and_cover(s, outer)
+def draw_panel(w=256, h=256, frame_only=False):
+    """The window: a bright teal slab with a thick navy outline and cut corners."""
+    img = slab(w, h, rgb8(86, 196, 232), rgb8(54, 162, 210), rgb8(30, 104, 150), outline=7, depth=0,
+               tl=30, br=30, rim=4.5, gloss=0.0, sheen=False)
     if frame_only:
-        # the hole is see-through, with a soft shadow just inside the frame so whatever shows
-        # through still looks set into it
-        rgb, a = light(s)
-        shade = np.clip(1 - (-inner) / 9.0, 0, 1) ** 2 * 0.55
-        rgb = np.where(fill[..., None], 0.0, rgb)
-        a = np.where(fill, shade, a)
-        return downsample(rgb, a)
-    return downsample(*light(s))
+        a = np.asarray(img).copy()
+        x, y = np.mgrid[0:h, 0:w][::-1]
+        inner = (x > 20) & (x < w - 20) & (y > 20) & (y < h - 20)
+        a[inner, 3] = 0
+        img = Image.fromarray(a, "RGBA")
+    return img
 
 
-def plate_tone(x, y, h, base, along="x"):
-    """Brushed steel albedo for a button face: lighter at the top, grain along the plate."""
-    t = np.clip(y / h, 0, 1)
-    tone = base * (1.14 - 0.3 * t) * (1 + 0.07 * brushed(x.shape, along))
-    return (STEEL / STEEL.mean())[None, None, :] * tone[..., None]
+BUTTONS = {
+    # name: (face top, face bottom, side)
+    "Button": (rgb8(120, 140, 196), rgb8(84, 104, 158), rgb8(42, 52, 94)),  # slate blue (tabs, plain)
+    "ButtonHot": (rgb8(160, 238, 252), rgb8(78, 198, 236), rgb8(28, 118, 162)),  # light cyan: hover, chosen
+    "Go": (rgb8(156, 236, 98), rgb8(86, 196, 58), rgb8(36, 122, 38)),  # green: buy, play, confirm
+    "GoHot": (rgb8(188, 248, 132), rgb8(112, 218, 80), rgb8(44, 140, 46)),
+    "Bad": (rgb8(255, 118, 100), rgb8(228, 62, 52), rgb8(130, 26, 34)),  # red: close, give up
+    "BadHot": (rgb8(255, 150, 132), rgb8(244, 86, 70), rgb8(150, 34, 40)),
+    "Tile": (rgb8(168, 138, 252), rgb8(116, 88, 218), rgb8(60, 40, 134)),  # purple: the HUD's rail
+    "TileHot": (rgb8(198, 176, 255), rgb8(142, 114, 240), rgb8(72, 50, 150)),
+}
 
 
-def draw_button(w=128, h=128, state="up"):
-    """A raised steel plate with four small corner rivets; 'down' is pressed in, 'hot' glows."""
-    s = Scene(w, h)
-    x, y = s.x, s.y
-    sd = sd_box(x, y, 0, 0, w, h, 14)
-    d = -sd
-    plate = 6.0
-    if state == "down":
-        # the rim stays up and the face sinks: the bevel faces the other way
-        s.height = plate - ramp(d - 2.5, 6.5) * plate * 0.8 - (1 - ramp(d - 1.2, 1.3)) * plate
-        s.albedo = plate_tone(x, y, h, 0.42)
-    else:
-        s.height = ramp(d - 1.2, 7.5) * plate
-        s.albedo = plate_tone(x, y, h, 0.5)
-    s.spec = np.full(x.shape, 0.3)
-    base = plate if state != "down" else plate * 0.2
-    for cx in (15.5, w - 15.5):
-        for cy in (15.5, h - 15.5):
-            s.rivet(cx, cy, 4.4, base, shade=1.05)
-    outline_and_cover(s, sd, 1.8)
-    if state == "hot":
-        # warm amber light along the edges (inside the image, so swapping images never shifts)
-        glow = np.exp(-np.clip(d - 2.0, 0, None) / 5.0) * (d > 1.8)
-        s.overlay.append((AMBER, np.clip(glow * 0.75, 0, 1)))
-        s.overlay.append((AMBER, np.clip((d - 0.1) / 0.6, 0, 1) * (d < 2.4)))
-    return downsample(*light(s))
+def draw_button(name="Button", pressed=False):
+    top, bottom, side = BUTTONS[name]
+    return slab(128, 128, top, bottom, side, outline=7, depth=9, tl=16, br=16, pressed=pressed)
+
+
+def draw_card():
+    """A raised slate card for rows and tiles inside a window's well."""
+    return slab(128, 128, rgb8(88, 108, 160), rgb8(66, 84, 130), rgb8(34, 42, 76), outline=6, depth=5,
+                tl=14, br=14, rim=3.0, gloss=0.08)
+
+
+def draw_rarity():
+    """A white slab to be tinted (ImageColor3) with a rarity's colour: move cards. The navy outline
+    stays dark under any tint."""
+    return slab(128, 128, rgb8(255, 255, 255), rgb8(206, 206, 206), rgb8(120, 120, 120), outline=7, depth=8,
+                tl=16, br=16, gloss=0.0)
+
+
+def draw_burst(size=128):
+    """A sunburst for the picture on a card: light rays turning about the middle, darker towards the
+    corners, in a navy rim. White, to be tinted like the card. 9-sliced so the rim stays thin."""
+    x, y = grid(size, size)
+    o = 3.0
+    face = poly_mask(size, size, chamfer_pts(o, o, size - o, size - o, 10, 10))
+    outline_a = np.clip(o + 0.5 - dist_out(face), 0, 1) * (~face)
+    cx, cy = size / 2, size * 0.46
+    ang = np.arctan2(y - cy, x - cx)
+    rays = 0.5 + 0.5 * np.cos(ang * 14)
+    ray = np.clip((rays - 0.45) * 6, 0, 1)
+    r = np.hypot(x - cx, y - cy) / (size * 0.7)
+    base = 0.80 + 0.2 * ray
+    shade = np.clip(1.06 - 0.38 * r ** 1.6, 0.55, 1)
+    glow = np.clip(1 - r / 0.32, 0, 1) ** 2 * 0.25
+    v = np.clip(base * shade + glow, 0, 1)
+    col = np.dstack([v, v, v])
+    rgb, a = over([(NAVY, outline_a), (col, face.astype(float))], face.shape)
+    return downsample(rgb, a)
 
 
 def draw_round(size=256):
-    """A round button: a riveted steel ring around a dark, sunken face."""
-    s = Scene(size, size)
-    x, y = s.x, s.y
-    c = size / 2
-    r_out, r_in = c - 1, c * 0.74
-    d = np.hypot(x - c, y - c)
-    sd = d - r_out
-    ring_h = 7.0
-    outer = ramp(-sd - 1.6, 9.0)
-    inner = ramp(d - r_in, 6.0)
-    on_ring = d > r_in
-    s.height = np.where(on_ring, np.minimum(outer, inner) * ring_h, 0.0)
-    g = spun(x, y, c, c)
-    t = np.clip(y / size, 0, 1)
-    s.albedo = STEEL * ((1.1 - 0.22 * t) * (1 + 0.07 * g))[..., None]
-    s.spec = np.where(on_ring, 0.35, 0.1)
-    face = ~on_ring
-    ft = FILL_TOP * 1.05 * (1 - t[..., None]) + FILL_BOTTOM * t[..., None]
-    s.albedo = np.where(face[..., None], ft * (1 + 0.012 * g)[..., None], s.albedo)
-    rr = (r_out + r_in) / 2 + 1
-    for i in range(8):
-        a = (i + 0.5) * np.pi / 4
-        s.rivet(c + rr * np.cos(a), c + rr * np.sin(a), 6.5, ring_h)
-    lip = np.clip(1 - np.abs(d - r_in + 0.4) / 1.0, 0, 1)
-    s.overlay.append((OUTLINE, lip * 0.8))
-    outline_and_cover(s, sd, 2.0)
-    return downsample(*light(s))
+    """A round cartoon button: a slate disc on a dark side, ringed in navy. Not sliced."""
+    x, y = grid(size, size)
+    o, depth, m = 12.0, 12.0, 2.0
+    face = ellipse_mask(size, size, (m + o, m + o, size - m - o, size - m - o - depth))
+    body = face.copy()
+    for k in np.arange(0.5, depth + 0.01, 0.5):
+        body |= ellipse_mask(size, size, (m + o, m + o + k, size - m - o, size - m - o - depth + k))
+    outline_a = np.clip(o + 0.5 - dist_out(body), 0, 1) * (~body)
+    t = np.clip((y - m - o) / (size - 2 * m - 2 * o - depth), 0, 1)
+    col = mix(rgb8(126, 148, 204), rgb8(80, 100, 156), t)
+    col = mix(col, WHITE, 0.14 * np.clip((0.48 - t) / 0.1, 0, 1))
+    d = dist_in(face)
+    facing = edge_facing(face)
+    band = np.clip(7 + 0.5 - d, 0, 1)
+    col = mix(col, WHITE, 0.42 * band * np.clip(facing * 1.6, 0, 1))
+    col = mix(col, rgb8(42, 52, 94), 0.55 * band * np.clip(-facing * 1.6, 0, 1))
+    rgb, a = over([(NAVY, outline_a), (rgb8(42, 52, 94), (body & ~face).astype(float)),
+                   (col, face.astype(float))], body.shape)
+    return downsample(rgb, a)
 
 
 def draw_bar(w=512, h=128):
-    """A long steel bar button with bolted end caps; only the plain middle stretches."""
-    s = Scene(w, h)
-    x, y = s.x, s.y
-    sd = sd_box(x, y, 0, 0, w, h, 22)
-    d = -sd
-    plate = 6.0
-    s.height = ramp(d - 1.4, 8.0) * plate
-    s.albedo = plate_tone(x, y, h, 0.5)
-    s.spec = np.full(x.shape, 0.3)
-    # end caps: thicker plates over each end, brushed up and down, seamed where they stop
-    cap = 84
-    cut = cap - np.minimum(x, w - x)
-    on_cap = (cut > 0) & (d > 0)
-    s.height = np.where(on_cap, s.height + ramp(cut, 1.8) * 2.0, s.height)
-    s.albedo = np.where(on_cap[..., None], plate_tone(x, y, h, 0.44, "y"), s.albedo)
-    seam = np.clip(1 - np.abs(cut) / 0.55, 0, 1) * (d > 6)
-    s.overlay.append((OUTLINE, seam * 0.75))
-    for cx in (34, w - 34):
-        for cy in (34, h - 34):
-            s.rivet(cx, cy, 7.0, plate + 2.0)
-    outline_and_cover(s, sd, 2.0)
-    return downsample(*light(s))
+    """A long green bar button (play, big confirm)."""
+    top, bottom, side = BUTTONS["Go"]
+    return slab(w, h, top, bottom, side, outline=8, depth=12, tl=26, br=26, rim=4)
 
 
 def draw_inset(w=64, h=64):
-    """A sunken dark well (slots, text boxes, progress tracks): shadowed at the top left, its
-    lower right wall catching the light."""
-    s = Scene(w, h)
-    x, y = s.x, s.y
-    sd = sd_box(x, y, 0, 0, w, h, 10)
-    d = -sd
-    depth = 5.0
-    s.height = (1 - ramp(d - 1.0, 5.5)) * depth
-    t = np.clip(y / h, 0, 1)
-    wall = d < 6.5
-    well = np.array([20, 21, 24]) / 255 * (0.92 + 0.12 * t)[..., None]
-    s.albedo = np.where(wall[..., None], np.array([0.22, 0.23, 0.25]), well)
-    s.spec = np.where(wall, 0.25, 0.04)
-    outline_and_cover(s, sd, 1.2)
-    rgb, a = light(s, ambient=0.4, shadow=0.7)
+    """A dark navy well, shaded at the top as if cut in: slots, text boxes, tracks, lists."""
+    x, y = grid(w, h)
+    o, m = 2.5, 0.5
+    x0, y0, x1, y1 = m + o, m + o, w - m - o, h - m - o
+    face = poly_mask(w, h, chamfer_pts(x0, y0, x1, y1, 7, 7))
+    outline_a = np.clip(o + 0.5 - dist_out(face), 0, 1) * (~face)
+    t = np.clip((y - y0) / (y1 - y0), 0, 1)
+    col = mix(rgb8(16, 28, 50), rgb8(24, 40, 66), t)
+    d = dist_in(face)
+    facing = edge_facing(face)
+    # (in a hollow the light falls the other way: the far rim is lit, the near one shaded)
+    col = mix(col, rgb8(6, 10, 22), 0.7 * np.clip(4.5 - d, 0, 1) / 4 * np.clip(facing * 1.6, 0, 1))
+    col = mix(col, rgb8(70, 116, 160), 0.55 * np.clip(2.0 - d, 0, 1) * np.clip(-facing * 1.6, 0, 1))
+    rgb, a = over([(rgb8(8, 12, 26), outline_a), (col, face.astype(float))], face.shape)
     return downsample(rgb, a)
 
 
 def draw_rivet(size=32):
-    """One rivet with its shadow, to dot along long edges that 9-slicing would stretch."""
-    s = Scene(size, size)
-    c = size / 2 - 1.2
-    r = 9.0
-    s.rivet(c, c, r, 0.0, dome=5.6)
-    d = np.hypot(s.x - c, s.y - c)
-    s.alpha = np.clip(r + 0.3 - d, 0, 1)
-    rgb, a = light(s)
-    # a soft cast shadow down-right, under the rivet
-    sh = blur((np.hypot(s.x - c - 2.2, s.y - c - 2.8) < r).astype(float), 1.2) * 0.6
-    a2 = a + sh * (1 - a)
-    rgb = rgb * (a / np.maximum(a2, 1e-6))[..., None]
-    return downsample(rgb, a2)
+    """A small round knob (slider handles): white, navy ring. Not sliced."""
+    x, y = grid(size, size)
+    o, m = 3.0, 1.0
+    face = ellipse_mask(size, size, (m + o, m + o, size - m - o, size - m - o - 2))
+    body = face | ellipse_mask(size, size, (m + o, m + o + 2, size - m - o, size - m - o))
+    outline_a = np.clip(o + 0.5 - dist_out(body), 0, 1) * (~body)
+    t = np.clip((y - m - o) / (size - 2 * m - 2 * o), 0, 1)
+    col = mix(rgb8(255, 255, 255), rgb8(206, 216, 236), t)
+    rgb, a = over([(NAVY, outline_a), (rgb8(120, 134, 170), (body & ~face).astype(float)),
+                   (col, face.astype(float))], body.shape)
+    return downsample(rgb, a)
 
 
 def draw_header(w=512, h=96):
-    """A dark riveted title plate for window headers; only the middle stretches."""
-    s = Scene(w, h)
-    x, y = s.x, s.y
-    sd = sd_box(x, y, 0, 0, w, h, 12)
-    d = -sd
-    s.height = ramp(d - 1.3, 5.0) * 4.0
-    s.albedo = plate_tone(x, y, h, 0.32)
-    s.spec = np.full(x.shape, 0.25)
-    cut = 74 - np.minimum(x, w - x)
-    on_cap = (cut > 0) & (d > 0)
-    s.height = np.where(on_cap, s.height + ramp(cut, 1.5) * 1.5, s.height)
-    s.albedo = np.where(on_cap[..., None], plate_tone(x, y, h, 0.36, "y"), s.albedo)
-    seam = np.clip(1 - np.abs(cut) / 0.55, 0, 1) * (d > 4)
-    s.overlay.append((OUTLINE, seam * 0.8))
-    for cx in (26, w - 26):
-        for cy in (26, h - 26):
-            s.rivet(cx, cy, 6.0, 5.5)
-    outline_and_cover(s, sd, 1.8)
-    return downsample(*light(s))
+    """A title banner: deep teal, navy outline, cut ends."""
+    return slab(w, h, rgb8(44, 140, 186), rgb8(30, 108, 152), rgb8(18, 70, 108), outline=6, depth=6,
+                tl=20, br=20, rim=3.5, gloss=0.06, sheen=False)
 
 
 # How each frame is cut for 9-slicing (Rect: left, top, right, bottom of the stretchy middle)
 FRAMES = {
     "Panel": (lambda: draw_panel(), (72, 72, 184, 184)),
     "PanelFrame": (lambda: draw_panel(frame_only=True), (72, 72, 184, 184)),
-    "Button": (lambda: draw_button(state="up"), (32, 32, 96, 96)),
-    "ButtonDown": (lambda: draw_button(state="down"), (32, 32, 96, 96)),
-    "ButtonHot": (lambda: draw_button(state="hot"), (32, 32, 96, 96)),
+    "Button": (lambda: draw_button("Button"), (32, 32, 96, 96)),
+    "ButtonDown": (lambda: draw_button("Button", pressed=True), (32, 32, 96, 96)),
+    "ButtonHot": (lambda: draw_button("ButtonHot"), (32, 32, 96, 96)),
+    "Go": (lambda: draw_button("Go"), (32, 32, 96, 96)),
+    "GoHot": (lambda: draw_button("GoHot"), (32, 32, 96, 96)),
+    "Bad": (lambda: draw_button("Bad"), (32, 32, 96, 96)),
+    "BadHot": (lambda: draw_button("BadHot"), (32, 32, 96, 96)),
+    "Tile": (lambda: draw_button("Tile"), (32, 32, 96, 96)),
+    "TileHot": (lambda: draw_button("TileHot"), (32, 32, 96, 96)),
+    "Card": (lambda: draw_card(), (32, 32, 96, 96)),
+    "Rarity": (lambda: draw_rarity(), (32, 32, 96, 96)),
+    "Burst": (lambda: draw_burst(), (16, 16, 112, 112)),
     "Round": (lambda: draw_round(), (0, 0, 0, 0)),
     "Bar": (lambda: draw_bar(), (112, 48, 400, 80)),
     "Inset": (lambda: draw_inset(), (16, 16, 48, 48)),
@@ -434,22 +333,30 @@ FRAMES = {
 
 # What each frame is for, written into the Luau module
 FRAME_NOTES = {
-    "Panel": "Window body: a 26 px riveted frame around a dark floor. Corners are 72 px: SliceScale 1 "
-    "for windows over ~150 px each way, 0.5-0.75 for smaller ones.",
-    "PanelFrame": "The Panel's frame with a see-through middle, to lay over an existing frame.",
-    "Button": "Raised steel button. Corners are 32 px: SliceScale 0.5 under ~72 px, 0.35 under ~48.",
+    "Panel": "Window body: bright teal with a 7 px navy outline and the top-left and bottom-right "
+    "corners cut. Corners are 72 px: SliceScale 0.8-1 for windows, 0.4-0.6 for smaller panels.",
+    "PanelFrame": "The Panel with a see-through middle, to lay over an existing frame.",
+    "Button": "Slate-blue slab with a dark side below: plain buttons and tabs. Corners are 32 px: "
+    "SliceScale 0.5 under ~72 px, 0.3 under ~40.",
     "ButtonDown": "Button pressed in (same size and slice as Button: swap Image on press).",
-    "ButtonHot": "Button with an amber edge glow: hover and gamepad selection.",
-    "Round": "Round button with a riveted rim and dark face. Not sliced: ScaleType Fit.",
-    "Bar": "Long bar button, bolted caps at both ends; only the middle stretches. SliceScale 0.5 "
-    "at 64 px tall.",
-    "Inset": "Sunken dark well: slots, text boxes, progress tracks. SliceScale 0.5 under ~32 px.",
-    "Rivet": "One rivet with its shadow (32 px, rivet centred 1 px up-left of the middle): dot "
-    "along long edges. Not sliced.",
-    "Header": "Dark riveted title plate for window headers; only the middle stretches. SliceScale "
-    "0.5 at 48 px tall.",
+    "ButtonHot": "Light cyan Button: hover, gamepad selection and the chosen tab.",
+    "Go": "Green Button: buying, playing, confirming (GoHot under the mouse).",
+    "GoHot": "Go, lit.",
+    "Bad": "Red Button: closing and giving up (BadHot under the mouse).",
+    "BadHot": "Bad, lit.",
+    "Tile": "Purple Button: the HUD's icon rail (TileHot under the mouse).",
+    "TileHot": "Tile, lit.",
+    "Card": "Raised slate card for rows and tiles in a window's well. Corners are 32 px.",
+    "Rarity": "White Button to tint (ImageColor3) with a rarity's colour: move cards.",
+    "Burst": "White sunburst picture well in a thin navy rim, tinted like its card. Corners are 16 px.",
+    "Round": "Round slate button ringed in navy. Not sliced: ScaleType Fit.",
+    "Bar": "Long green bar button; only the middle stretches. SliceScale 0.5 at 64 px tall.",
+    "Inset": "Dark navy well, shaded as if cut in: slots, text boxes, progress tracks, lists. "
+    "SliceScale 0.5 under ~32 px.",
+    "Rivet": "A small round white knob with a navy ring (slider handles). Not sliced.",
+    "Header": "Deep teal title banner with cut ends; only the middle stretches. SliceScale 0.5 at "
+    "48 px tall.",
 }
-
 
 # Icons ------------------------------------------------------------------------------------------
 
@@ -919,45 +826,59 @@ ICONS = [
 ]
 
 
-def stamp(draw, fill_holes):
-    """Turns a glyph's shape into stamped steel: bevelled gradient fill, dark outline, shadow."""
+# Each icon's colour, top to bottom of the glyph (cut-outs and details show the navy outline)
+WHITE_ICON = (rgb8(255, 255, 255), rgb8(196, 212, 236))
+GOLD = (rgb8(255, 232, 92), rgb8(246, 160, 28))
+ORANGE = (rgb8(255, 196, 104), rgb8(240, 126, 44))
+SKIN = (rgb8(255, 214, 160), rgb8(236, 152, 92))
+CYAN = (rgb8(150, 238, 255), rgb8(40, 172, 232))
+GREEN = (rgb8(170, 244, 110), rgb8(66, 186, 56))
+RED = (rgb8(255, 132, 112), rgb8(226, 56, 50))
+PINK = (rgb8(255, 150, 232), rgb8(196, 70, 206))
+PURPLE = (rgb8(196, 170, 255), rgb8(128, 92, 232))
+BLUE = (rgb8(140, 196, 255), rgb8(56, 116, 236))
+STEELY = (rgb8(226, 234, 246), rgb8(140, 158, 190))
+ICON_COLORS = {
+    "Menu": WHITE_ICON, "Moves": ORANGE, "Training": RED, "Arena": GOLD, "Controls": WHITE_ICON,
+    "Admin": STEELY, "Build": WHITE_ICON, "Shop": GREEN, "Codes": PINK, "Close": WHITE_ICON,
+    "Back": WHITE_ICON, "Next": WHITE_ICON, "Punch": ORANGE, "Kick": ORANGE, "Grab": SKIN,
+    "Jump": CYAN, "Lock": RED, "Run": CYAN, "Crouch": CYAN, "Respawn": GREEN, "GiveUp": WHITE_ICON,
+    "Taunt": GOLD, "Spin": PINK, "Help": WHITE_ICON, "Coin": GOLD, "Star": GOLD, "Settings": STEELY,
+    "Sound": WHITE_ICON, "Mute": WHITE_ICON, "Check": GREEN, "Plus": GREEN, "Minus": RED,
+    "Padlock": GOLD, "Trophy": GOLD, "Play": GREEN, "Info": CYAN, "Shield": BLUE, "Person": WHITE_ICON,
+    "Bolt": GOLD, "Eye": WHITE_ICON,
+}
+ICON_OUTLINE = 6.0  # px of navy round each glyph
+
+
+def stamp(draw, fill_holes, colors=WHITE_ICON):
+    """Turns a glyph's shape into a cartoon icon: a glossy two-tone fill, a lit rim up and left, a
+    thick navy outline (filling small enclosed holes, so cut-outs read as navy detail) and a hard
+    navy shadow underneath."""
     g = Glyph()
     draw(g)
     raw = np.asarray(g.img).astype(np.float64) / 255
     # round off sharp corners a touch (the cuts are wide enough to survive it)
     m = ndimage.gaussian_filter(raw, 0.7 * SS) > 0.5
     sil = ndimage.binary_fill_holes(m) if fill_holes else m
-    # the outline: 4 px round the silhouette (filling small enclosed holes, so cut-outs read dark)
-    outline = np.clip(4.0 * SS + 0.5 - ndimage.distance_transform_edt(~sil), 0, 1)
-    in_d = ndimage.distance_transform_edt(m) / SS
-    bevel = 3.2
-    height = np.clip(in_d / bevel, 0, 1) * bevel * 0.9
-    gy, gx = np.gradient(height, 1.0 / SS)
-    nz = 1.0 / np.sqrt(gx * gx + gy * gy + 1.0)
-    ndl = (-gx * nz) * LIGHT[0] + (-gy * nz) * LIGHT[1] + nz * LIGHT[2]
-    diffuse = np.clip(ndl, 0, None) / LIGHT[2]
+    outline = np.clip(ICON_OUTLINE * SS + 0.5 - ndimage.distance_transform_edt(~sil), 0, 1)
     n = g.n
-    yy = (np.arange(n)[:, None] / SS - 10) / 100  # 0 at the top of the glyph box, 1 at the bottom
-    t = np.clip(yy, 0, 1)
-    top, bottom = np.array([244, 246, 249]) / 255, np.array([122, 127, 134]) / 255
-    base = top * (1 - t[..., None]) + bottom * t[..., None]
-    base = np.broadcast_to(base, (n, n, 3))
-    grain = 1 + 0.035 * brushed((n, n), "x")
-    lit = (0.38 + 0.62 * diffuse) * grain
-    ndh = np.clip((-gx * nz) * HALF[0] + (-gy * nz) * HALF[1] + nz * HALF[2], 0, 1)
-    spec = np.clip(ndh ** 30 - HALF[2] ** 30, 0, None) * 1.4
-    fill_rgb = np.clip(base * lit[..., None] + spec[..., None], 0, 1)
+    rows = np.where(m.any(axis=1))[0]
+    y0, y1 = (rows[0], rows[-1]) if len(rows) else (0, n)
+    yy = np.arange(n)[:, None].astype(np.float64)
+    t = np.clip((yy - y0) / max(1, y1 - y0), 0, 1)
+    top, bottom = colors
+    col = mix(top, bottom, np.broadcast_to(t, (n, n)))
+    col = mix(col, WHITE, 0.16 * np.broadcast_to(np.clip((0.45 - t) / 0.1, 0, 1), (n, n)))
+    d = ndimage.distance_transform_edt(m) / SS
+    facing = edge_facing(m)
+    band = np.clip(3.2 + 0.5 - d, 0, 1)
+    col = mix(col, WHITE, 0.5 * band * np.clip(facing * 1.6, 0, 1))
+    col = mix(col, bottom * 0.7, 0.45 * band * np.clip(-facing * 1.6, 0, 1))
     fill_a = m.astype(float)
-    # drop shadow: the outlined shape pushed down-right and softened
-    sh = ndimage.shift(np.maximum(outline, fill_a), (4.0 * SS, 3.0 * SS), order=1, mode="constant")
-    sh = ndimage.gaussian_filter(sh, 2.0 * SS) * 0.7
-    # composite fill over outline over shadow (straight alpha)
-    rgb = np.zeros((n, n, 3))
-    a = sh.copy()
-    for col, al in ((np.broadcast_to(OUTLINE, (n, n, 3)), outline), (fill_rgb, fill_a)):
-        na = al + a * (1 - al)
-        rgb = (col * al[..., None] + rgb * (a * (1 - al))[..., None]) / np.maximum(na, 1e-6)[..., None]
-        a = na
+    shape = np.maximum(outline, fill_a)
+    sh = ndimage.shift(shape, (4.0 * SS, 1.5 * SS), order=0, mode="constant") * 0.55
+    rgb, a = over([(NAVY, sh), (NAVY, outline), (col, fill_a)], (n, n))
     return downsample(rgb, a)
 
 
@@ -967,7 +888,7 @@ def draw_icons():
     cells = {}
     for i, (name, fn, holes) in enumerate(ICONS):
         cx, cy = (i % COLS) * CELL, (i // COLS) * CELL
-        sheet.paste(stamp(fn, holes), (cx, cy))
+        sheet.paste(stamp(fn, holes, ICON_COLORS.get(name, WHITE_ICON)), (cx, cy))
         cells[name] = (cx, cy)
     return sheet, cells
 
@@ -998,9 +919,9 @@ def preview(frames, sheet, cells, path):
     W, H = 1500, 1180
     bg = np.zeros((H, W, 4), np.uint8)
     yy = np.linspace(0, 1, H)[:, None]
-    bg[..., 0] = (58 - 30 * yy).astype(np.uint8)
-    bg[..., 1] = (66 - 34 * yy).astype(np.uint8)
-    bg[..., 2] = (80 - 40 * yy).astype(np.uint8)
+    bg[..., 0] = (92 - 30 * yy).astype(np.uint8)
+    bg[..., 1] = (104 - 34 * yy).astype(np.uint8)
+    bg[..., 2] = (132 - 40 * yy).astype(np.uint8)
     bg[..., 3] = 255
     canvas = Image.fromarray(bg, "RGBA")
 
@@ -1015,61 +936,73 @@ def preview(frames, sheet, cells, path):
     r = {k: v[1] for k, v in frames.items()}
     font = ImageFont.truetype(FONT_BOLD, 22)
     small = ImageFont.truetype(FONT_BOLD, 15)
-
-    # a window: panel, header, an inset well with a progress bar, buttons
-    put(nine(f["Panel"], r["Panel"], (600, 400)), 20, 20)
-    put(nine(f["Header"], r["Header"], (420, 48), 0.5), 110, 40)
     d = ImageDraw.Draw(canvas)
-    d.text((320, 64), "KNUCKLEDUST", font=font, fill=(240, 236, 228), anchor="mm", stroke_width=2,
-           stroke_fill=(10, 10, 12))
-    put(nine(f["Inset"], r["Inset"], (520, 40), 0.5), 60, 110)
-    put(nine(f["Inset"], r["Inset"], (300, 22), 0.35), 60, 166)
-    fillbar = Image.new("RGBA", (180, 14), (232, 170, 60, 255))
-    put(fillbar, 64, 170)
+
+    def label(x, y, s, fnt=font):
+        d.text((x, y), s, font=fnt, fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(16, 24, 46))
+
+    # a window: panel, header, a well with a progress bar, buttons in every state
+    put(nine(f["Panel"], r["Panel"], (600, 400), 0.8), 20, 20)
+    put(nine(f["Header"], r["Header"], (420, 48), 0.5), 110, 36)
+    label(320, 58, "KNUCKLEDUST")
+    put(nine(f["Inset"], r["Inset"], (520, 40), 0.5), 60, 104)
+    put(nine(f["Inset"], r["Inset"], (300, 22), 0.35), 60, 160)
+    fillbar = Image.new("RGBA", (180, 12), (255, 196, 40, 255))
+    put(fillbar, 64, 165)
     x = 60
     for name in ("Button", "ButtonDown", "ButtonHot"):
-        put(nine(f[name], r[name], (96, 96)), x, 210)
-        put(icon("Punch", 64), x + 16, 226)
-        x += 108
-    for name in ("Button", "ButtonDown", "ButtonHot"):
-        put(nine(f[name], r[name], (56, 56), 0.5), x, 230)
-        put(icon("Moves", 40), x + 8, 238)
+        put(nine(f[name], r[name], (88, 88), 0.75), x, 200)
+        put(icon("Punch", 56), x + 16, 212)
+        x += 100
+    for name in ("Tile", "TileHot", "Card"):
+        put(nine(f[name], r[name], (56, 56), 0.45), x, 216)
+        put(icon("Moves", 36), x + 10, 222)
         x += 66
-    put(nine(f["Bar"], r["Bar"], (400, 64), 0.5), 60, 324)
-    d.text((260, 356), "PLAY", font=font, fill=(245, 240, 230), anchor="mm", stroke_width=2,
-           stroke_fill=(10, 10, 12))
-    for i in range(5):
-        put(f["Rivet"].resize((20, 20), Image.LANCZOS), 480 + i * 24, 340)
+    put(nine(f["Bar"], r["Bar"], (300, 64), 0.5), 60, 310)
+    label(210, 336, "PLAY")
+    x = 380
+    for name in ("Go", "Bad"):
+        put(nine(f[name], r[name], (100, 48), 0.4), x, 316)
+        label(x + 50, 336, "BUY" if name == "Go" else "QUIT", small)
+        x += 112
 
     # loose parts on the right
     put(f["Round"].resize((150, 150), Image.LANCZOS), 650, 30)
-    put(icon("Respawn", 80), 685, 65)
+    put(icon("Respawn", 80), 685, 58)
     put(f["Round"].resize((84, 84), Image.LANCZOS), 820, 40)
-    put(icon("Punch", 52), 836, 56)
+    put(icon("Punch", 52), 836, 52)
     put(f["Rivet"], 930, 50)
-    put(nine(f["Bar"], r["Bar"], (300, 96), 0.75), 650, 200)
     put(nine(f["PanelFrame"], r["PanelFrame"], (220, 150), 0.6), 1000, 30)
-    put(nine(f["Button"], r["Button"], (220, 56), 0.5), 650, 320)
-    d.text((760, 348), "BACK TO ARENA", font=small, fill=(245, 240, 230), anchor="mm", stroke_width=2,
-           stroke_fill=(10, 10, 12))
-    put(nine(f["ButtonHot"], r["ButtonHot"], (220, 56), 0.5), 880, 320)
-    d.text((990, 348), "SHOP", font=small, fill=(255, 236, 200), anchor="mm", stroke_width=2,
-           stroke_fill=(10, 10, 12))
-    put(nine(f["Inset"], r["Inset"], (200, 120)), 1000, 190)
+    for i, name in enumerate(("Button", "ButtonHot", "Go", "GoHot", "Bad", "BadHot", "Tile", "TileHot")):
+        bx, by = 650 + (i % 4) * 160, 200 + (i // 4) * 70
+        put(nine(f[name], r[name], (150, 56), 0.5), bx, by)
+        label(bx + 75, by + 26, name.upper(), small)
+    put(nine(f["Card"], r["Card"], (300, 80), 0.5), 650, 350)
+    def tinted(img, tint):
+        a = np.asarray(img).astype(float)
+        a[..., :3] *= np.array(tint) / 255
+        return Image.fromarray(a.astype(np.uint8))
+
+    for i, tint in enumerate(((190, 190, 196), (80, 160, 255), (190, 90, 255), (255, 186, 48))):
+        bx, by = 1000 + i * 96, 330
+        put(tinted(nine(f["Rarity"], r["Rarity"], (84, 100), 0.45), tint), bx, by)
+        put(tinted(nine(f["Burst"], r["Burst"], (66, 62), 0.5), tint), bx + 9, by + 9)
+        put(icon("Punch", 44), bx + 20, by + 18)
+        label(bx + 42, by + 82, "Jab", small)
+    put(nine(f["Inset"], r["Inset"], (200, 120)), 1250, 30)
 
     # every icon at 48 px on a 64 px button, then at 32 px on the panel floor
-    put(nine(f["Panel"], r["Panel"], (1460, 700), 0.75), 20, 450)
+    put(nine(f["Panel"], r["Panel"], (1460, 700), 0.75), 20, 460)
     for i, (name, _, _) in enumerate(ICONS):
         col, row = i % 14, i // 14
-        bx, by = 60 + col * 100, 490 + row * 118
-        put(nine(f["Button"], r["Button"], (64, 64), 0.5), bx, by)
-        put(icon(name, 48), bx + 8, by + 7)
-        d.text((bx + 32, by + 78), name, font=small, fill=(200, 204, 210), anchor="mm")
+        bx, by = 60 + col * 100, 500 + row * 118
+        put(nine(f["Tile"], r["Tile"], (64, 64), 0.45), bx, by)
+        put(icon(name, 48), bx + 8, by + 6)
+        label(bx + 32, by + 82, name, small)
     for i, (name, _, _) in enumerate(ICONS):
         col, row = i % 20, i // 20
-        put(icon(name, 32), 60 + col * 70, 1050 + row * 44)
+        put(icon(name, 32), 60 + col * 70, 1060 + row * 44)
     canvas.convert("RGB").save(path)
-
 
 # Upload (Open Cloud) ------------------------------------------------------------------------
 
@@ -1198,15 +1131,15 @@ def write_luau(path, manifest, frames, cells):
 
     lines = [
         "--!strict",
-        "-- The steel interface's images: riveted frames for windows, buttons and bars, and one",
-        "-- sheet of stamped-steel icons. Drawn and uploaded by tools/make_ui_art.py, which also",
+        "-- The cartoon interface's images: chunky outlined frames for windows, buttons and banners,",
+        "-- and one sheet of icons. Drawn and uploaded by tools/make_ui_art.py, which also",
         "-- writes this file from its upload manifest (change the script, not this file). An image",
         '-- that never finished uploading is "", and SetFrame/SetIcon return false so callers can',
         "-- fall back to plain frames and text.",
         "--",
         "-- Frames are 9-sliced: ScaleType Slice, SliceCenter = slice, and SliceScale shrinks the",
         "-- corners on small elements (keep each corner under half the element's size). Every frame",
-        "-- is lit from the top left, so they all sit together.",
+        "-- is lit from the top left and outlined in the same navy, so they all sit together.",
         "",
         "export type Slice = { image: string, slice: Rect, size: Vector2 }",
         "export type Icon = { image: string, offset: Vector2, size: Vector2 }",
@@ -1228,8 +1161,8 @@ def write_luau(path, manifest, frames, cells):
     lines += [
         "} :: { [string]: Slice }",
         "",
-        "-- Icons share one sheet of 128 px cells: light steel glyphs with a dark outline and a",
-        "-- shadow down-right, on a see-through background. Drawn to read at 32-48 px.",
+        "-- Icons share one sheet of 128 px cells: glossy coloured glyphs in a thick navy outline",
+        "-- with a shadow below, on a see-through background. Drawn to read at 28-48 px.",
         "UIAssets.Icons = {",
     ]
     sheet = rid("Icons")

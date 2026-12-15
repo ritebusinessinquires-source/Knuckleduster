@@ -330,7 +330,7 @@ end
 -- Touch --------------------------------------------------------------------------------------
 
 local TOUCH_SWING = 2.2 -- mouse pixels per pixel a thumb drags from a fist pad (a thumb travels less than a mouse)
-local AMBER = Color3.fromRGB(255, 196, 92) -- (a switch that's on, a hand that holds: like ButtonHot's glow)
+local AMBER = Color3.fromRGB(255, 214, 72) -- (a switch that's on, a hand that holds: the menu's yellow accent)
 local PRESS = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 -- A finger down on a touch button; `hand` is set for a fist pad (its drag swings that fist).
@@ -358,9 +358,9 @@ local function release(input: InputObject)
 	end
 end
 
--- One touch button: a riveted steel disc (or a square plate for the small switches) with a
--- stamped icon on it, or the word when the art isn't there. Returns the button and its icon or
--- word (tinted amber when it's on).
+-- One touch button: a round slate button (or a square plate for the small switches) with an
+-- outlined icon on it, or the word when the art isn't there. Returns the button and its icon or
+-- word (tinted yellow when it's on).
 local function touchButton(parent: GuiObject, name: string, icon: string, at: Vector2, size: number, round: boolean): (ImageButton, GuiObject)
 	local b: ImageButton = UI.new("ImageButton", {
 		Name = name,
@@ -410,7 +410,7 @@ local function touchButton(parent: GuiObject, name: string, icon: string, at: Ve
 	return b, word
 end
 
--- Tints an icon (or the fallback word) amber while what it stands for is on.
+-- Tints an icon (or the fallback word) yellow while what it stands for is on.
 local function tint(g: GuiObject, on: boolean)
 	local color = if on then AMBER else Color3.new(1, 1, 1)
 	if g:IsA("ImageLabel") then
@@ -507,7 +507,7 @@ local function buildTouchControls()
 	onPress(grab, FighterController.GrabBoth)
 	local jump = touchButton(holder, "Jump", "Jump", Vector2.new(252, 110), 66, true)
 	onPress(jump, FighterController.Jump)
-	-- the switches along the top: square plates that glow amber while on
+	-- the switches along the top: square plates that glow yellow while on
 	local run, runIcon = touchButton(holder, "Run", "Run", Vector2.new(150, 30), 54, false)
 	onPress(run, toggleRun)
 	local crouch, crouchIcon = touchButton(holder, "Crouch", "Crouch", Vector2.new(210, 30), 54, false)

@@ -33,7 +33,7 @@ require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tuning")).Follow(
 State.Start()
 task.spawn(Sfx.Start) -- (preloads the sound sheet without holding anything up)
 task.spawn(function()
-	-- the steel frames and the icon sheet, so the first window doesn't open bare
+	-- the frames and the icon sheet, so the first window doesn't open bare
 	pcall(function()
 		ContentProvider:PreloadAsync(UIAssets.Preload)
 	end)

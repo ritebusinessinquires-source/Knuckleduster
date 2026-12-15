@@ -1,8 +1,8 @@
 --!strict
 -- Main menu (M, Select on a controller, or the rail's Menu button): Moves (spins, equip, preview:
--- client/MovesPanel), Build (roll your fighter's trade-off stats), the Shop and Codes. A riveted
--- steel window (client/UI): a title plate, the player's level, Cash, spins and knockdowns on dark
--- chips, the tabs down its left side with stamped icons, and the open tab in a sunken well. It
+-- client/MovesPanel), Build (roll your fighter's trade-off stats), the Shop and Codes. A teal
+-- cartoon window (client/UI): a title plate, the player's level, Cash, spins and knockdowns on dark
+-- chips, the tabs down its left side with outlined icons, and the open tab in a sunken well. It
 -- opens and shuts with a sound, tabs flick, every button clicks and a refused action buzzes.
 -- Controller: it opens with the open tab's button selected, LB / RB switch tabs while it's open,
 -- B closes it (Main) with the lighter Back sound, and a redraw puts the selection back on the
@@ -76,7 +76,7 @@ type Dims = {
 }
 local NORMAL: Dims = { top = 44, plate = Vector2.new(320, 44), chip = 30, tabW = 150, tabH = 52, btn = 36, text = 15, row = 64, label = 26 }
 local TOUCH: Dims = { top = 68, plate = Vector2.new(320, 54), chip = 40, tabW = 168, tabH = 72, btn = 68, text = 19, row = 90, label = 32 }
-local PAD = 22 -- inside the window's frame (its steel border is ~21 px)
+local PAD = 22 -- inside the window's frame (its frame's border is ~21 px)
 local RAIL = 94 -- px the HUD's left rail takes, with a gap (client/HUD: 10 + 76 + 8)
 local RAIL_TOUCH = 68 -- (10 + 52 + 6)
 local TAB_ACTION = "KD_MenuTabs"
@@ -112,10 +112,10 @@ local function report(r: { [string]: any }, okText: string?, okSound: string?)
 	end
 end
 
--- A riveted steel plate for one item in a list (the rivets shrink with the plate).
+-- A raised slate card for one item in a list.
 local function card(parent: Instance, height: number, order: number?): Frame
-	local c = UI.panel({ Size = UDim2.new(1, -10, 0, height), BackgroundColor3 = T.Panel, LayoutOrder = order or 0, Parent = parent })
-	UI.steelFrame(c, "Panel", 0.4)
+	local c = UI.panel({ Size = UDim2.new(1, -10, 0, height), LayoutOrder = order or 0, Parent = parent })
+	UI.steelFrame(c, "Card", 0.5)
 	UI.pad(10).Parent = c
 	return c
 end
@@ -134,7 +134,7 @@ local function sectionLabel(text: string, parent: Instance, order: number): Text
 	return l
 end
 
--- A list that scrolls, with room at its edges for its plates' steel to show.
+-- A list that scrolls, with room at its edges for its plates' outlines to show.
 local function scrollList(parent: Instance, gap: number, props: { [string]: any }?): ScrollingFrame
 	local list = UI.scroll({ Size = UDim2.fromScale(1, 1), Parent = parent })
 	if props then
@@ -214,8 +214,11 @@ renderers.Build = function(frame)
 	top.Size = UDim2.new(1, -4, 0, topH)
 	top.Position = UDim2.fromOffset(2, 2)
 	local textW = -(rollW + 14)
-	UI.label(b.name:upper(), { Font = T.Title, TextSize = 26, TextColor3 = tierColor, Size = UDim2.new(1, textW, 0, 30), TextTruncate = Enum.TextTruncate.AtEnd, Parent = top })
-	UI.label(`{b.tier} build`, { Font = T.Bold, TextSize = 14, TextColor3 = tierColor, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, textW, 0, 18), Parent = top })
+	-- (in the tier's colour, outlined: a blue or purple would sink into the slate card)
+	local nameLabel = UI.label(b.name:upper(), { Font = T.Title, TextSize = 26, TextColor3 = tierColor, Size = UDim2.new(1, textW, 0, 30), TextTruncate = Enum.TextTruncate.AtEnd, Parent = top })
+	UI.outline(nameLabel, 3)
+	local tierLabel = UI.label(`{b.tier} build`, { Font = T.Title, TextSize = 15, TextColor3 = tierColor, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, textW, 0, 18), Parent = top })
+	UI.outline(tierLabel, 2)
 	UI.label(string.format("Height ×%.2f · Width ×%.2f · Mass ×%.2f · Speed ×%.2f", fx.height, fx.width, fx.mass, fx.speed), {
 		TextSize = 13,
 		Font = T.Bold,
@@ -243,9 +246,9 @@ renderers.Build = function(frame)
 		Font = T.Title,
 		TextSize = d.text + 1,
 		Sound = "Roll",
+		Role = "Go",
 		Parent = top,
 	})
-	UI.accent(roll)
 	local rolling = false
 	roll.Activated:Connect(function()
 		if rolling then
@@ -353,17 +356,15 @@ renderers.Shop = function(frame)
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = c,
 		})
-		local b = UI.button(button, {
+		UI.button(button, {
 			Name = key,
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, 0, 0.5, 0),
 			Size = UDim2.fromOffset(bw, d.btn),
 			TextSize = d.text - 1,
+			Role = if active then "Go" else nil,
 			Parent = c,
 		}, onClick)
-		if active then
-			UI.accent(b)
-		end
 	end
 
 	section(`Move spins · you have {p.spins or 0}`)
@@ -465,7 +466,7 @@ renderers.Codes = function(frame)
 		Parent = c,
 	})
 	local redeemW = if big then 190 else 160
-	-- (a text box can't wear the steel image, which would hide what's typed: it sits in a well)
+	-- (a text box can't wear the frame image, which would hide what's typed: it sits in a well)
 	local well = UI.new("Frame", {
 		Name = "Well",
 		BackgroundColor3 = T.Bg,
@@ -498,9 +499,9 @@ renderers.Codes = function(frame)
 		Size = UDim2.fromOffset(redeemW, boxH),
 		Font = T.Title,
 		TextSize = d.text + 1,
+		Role = "Go",
 		Parent = c,
 	})
-	UI.accent(redeem)
 	local busy = false
 	local function go()
 		if busy then
@@ -576,13 +577,14 @@ renderers.Codes = function(frame)
 		Parent = t,
 	})
 	local running = Menu.TutorialRunning()
-	local tb = UI.iconButton(if running then "GiveUp" else "Play", if running then "Skip" elseif p.tutorial == "done" then "Replay" else "Start", {
+	UI.iconButton(if running then "GiveUp" else "Play", if running then "Skip" elseif p.tutorial == "done" then "Replay" else "Start", {
 		Name = "Tutorial",
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, 0, 0.5, 0),
 		Size = UDim2.fromOffset(tbW, if big then d.btn else 38),
 		Font = T.Title,
 		TextSize = d.text + 1,
+		Role = if running then "Bad" elseif p.tutorial ~= "done" then "Go" else nil,
 		Parent = t,
 	}, function()
 		Menu.Close()
@@ -592,9 +594,6 @@ renderers.Codes = function(frame)
 			Menu.OnTutorial()
 		end
 	end)
-	if p.tutorial ~= "done" and not running then
-		UI.accent(tb)
-	end
 end
 
 -- Shell -----------------------------------------------------------------------------------
@@ -643,19 +642,24 @@ local function headerText()
 	chip("Trophy", if short then `{kos}` else `{kos} Knockdowns`, T.Text, 4)
 end
 
--- Size and place the window: clear of the rail (and the tutorial card), a steel box of at most
--- 980 x 700 on a big screen, all of the screen on a touch one.
+-- Size and place the window: clear of the rail (and the tutorial card), a box of at most
+-- 980 x 700 on a big screen, all of the screen on a touch one. (A UIScale on a ScreenGui shrinks
+-- each of its frames about its anchor point, Scale parts and all: so the window's size is worked
+-- out in design px from the screen's, not given as a share of it, which would shrink with it.)
 local function place()
 	local r = math.max(reserve, if big then RAIL_TOUCH else RAIL)
+	local s = UI.screenScale()
+	local abs = gui.AbsoluteSize
+	local screen = if abs.X > 1 and abs.Y > 1 then abs / s else Vector2.new(1280, 720)
 	if big then
-		window.Size = UDim2.new(1, -(r + 16), 1, -16)
+		window.Size = UDim2.fromOffset(screen.X - (r + 16), screen.Y - 16)
 		limit.MaxSize = Vector2.new(100000, 100000)
 	else
-		window.Size = UDim2.new(1, -(r + 24), 0.88, 0)
+		window.Size = UDim2.fromOffset(screen.X - (r + 24), screen.Y * 0.88)
 		limit.MaxSize = Vector2.new(980, 700)
 	end
 	-- (centred in what's left right of `r`: its left edge never comes nearer than r + 8)
-	window.Position = UDim2.new(0.5, r / 2, 0.5, 0)
+	window.Position = UDim2.new(0.5, s * r / 2, 0.5, 0)
 end
 
 -- Put the controller's selection on the open tab's button.
@@ -719,6 +723,7 @@ local function buildShell()
 	UI.goldText(title)
 	UI.iconButton("Close", "", {
 		Name = "Close",
+		Role = "Bad",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
 		Size = UDim2.fromOffset(d.top, d.top),
@@ -956,7 +961,11 @@ function Menu.Start()
 	UI.pad(PAD).Parent = window
 	pop = UI.new("UIScale", { Name = "Pop", Parent = window })
 	limit = UI.new("UISizeConstraint", { Parent = window })
-	place()
+	-- (now, on a new screen size and on a new scale: either can come first when the screen changes)
+	UI.onScale(function()
+		place()
+	end)
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
 	buildShell()
 
 	-- a phone and a computer get different layouts; a controller shows its tab keys

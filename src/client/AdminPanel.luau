@@ -7,8 +7,8 @@
 -- SetUIOpen). The box at the bottom lists every value that differs from the defaults, ready to
 -- copy and send back. The sliders sit under category tabs (Combat, Body, Balance, Moving, Hands,
 -- Grabs, World: Tuning.Categories), each tab showing how many of its values are changed.
--- A riveted steel panel down the right side (client/UI): steel tabs and buttons, sunken slider
--- tracks with a rivet for a knob; it opens and shuts with a sound and shrinks to fit a phone.
+-- A teal window down the right side (client/UI): slate tabs and buttons, sunken slider
+-- tracks with a white knob; it opens and shuts with a sound and shrinks to fit a phone.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -180,7 +180,7 @@ local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
 		ZIndex = 2,
 		Parent = track,
 	})
-	-- the knob: a steel rivet (an amber dot if the art is missing)
+	-- the knob: a white knob (a yellow dot if the art is missing)
 	local dot = UI.new("ImageLabel", {
 		Name = "Knob",
 		BackgroundTransparency = 1,
@@ -235,7 +235,7 @@ local function makeRow(k: Tuning.Knob, order: number, parent: Instance): Row
 	return row
 end
 
--- A sunken steel well (lists and the copy box sit in one).
+-- A sunken navy well (lists and the copy box sit in one).
 local function well(props: { [string]: any }): Frame
 	local w = UI.new("Frame", { BackgroundColor3 = T.Bg, BorderSizePixel = 0 })
 	for key, v in props do
@@ -265,11 +265,22 @@ local function build()
 		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -16, 0.5, 0),
-		Size = UDim2.new(0, 420, 0.9, 0),
+		Size = UDim2.fromOffset(420, 640),
 		Visible = false,
 		Active = true,
 		Parent = gui,
 	})
+	-- nine tenths of the screen's height, in design px (a share of the screen would shrink with
+	-- the screen's UIScale, as it scales each frame Scale parts and all)
+	local function fitHeight()
+		local s = UI.screenScale()
+		local h = gui.AbsoluteSize.Y
+		panel.Size = UDim2.fromOffset(420, if h > 1 then h / s * 0.9 else 640)
+	end
+	UI.onScale(function()
+		fitHeight()
+	end)
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitHeight)
 	UI.steelFrame(panel, "Panel", 0.7)
 	UI.pad(20).Parent = panel
 	UI.icon("Admin", { Size = UDim2.fromOffset(30, 30), Parent = panel })
@@ -298,11 +309,11 @@ local function build()
 	}, function()
 		Remotes.Event("AdminAction"):FireServer("ResetDummies")
 	end)
-	UI.label("Physics: changes apply to everyone in this server right away; keep walking and fighting with the keys. Nothing is saved: copy the box at the bottom and send it. Amber = changed; the grey tick is the default.", {
+	UI.label("Changes apply to everyone in this server at once. Nothing is saved: copy the box at the bottom and send it. Yellow = changed; the tick puts back the default.", {
 		Position = UDim2.fromOffset(0, 78),
 		Size = UDim2.new(1, 0, 0, 44),
 		TextSize = 12,
-		TextColor3 = T.Sub,
+		TextColor3 = T.OnPanel,
 		TextWrapped = true,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		Parent = panel,
@@ -365,7 +376,7 @@ local function build()
 	showCategory(Tuning.Categories[1].name)
 
 	local foot = UI.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, FOOT - 8), Parent = panel })
-	UI.label("Changed values: click the box, Ctrl+A, Ctrl+C", { Size = UDim2.new(1, 0, 0, 18), TextSize = 13, TextColor3 = T.Sub, Parent = foot })
+	UI.label("Changed values: click the box, Ctrl+A, Ctrl+C", { Size = UDim2.new(1, 0, 0, 18), TextSize = 13, TextColor3 = T.OnPanel, Parent = foot })
 	local copyWell = well({ Position = UDim2.fromOffset(0, 20), Size = UDim2.new(1, 0, 1, -62), Parent = foot })
 	copyBox = UI.new("TextBox", {
 		Position = UDim2.fromOffset(4, 4),

@@ -1,7 +1,7 @@
 --!strict
 -- Menu > Moves: the four equipped moves (R / T / C / X on a keyboard, X / Y / ◀ / ▶ on a
 -- controller, the hotbar's slots 1-4 on a touch screen), the Move spin and the collection of
--- every pool move (shared/MovePool), on riveted steel (client/UI). A spin rolls a reel of move
+-- every pool move (shared/MovePool), as cards in their rarity's colour (client/UI). A spin rolls a reel of move
 -- cards that slows onto the move the server picked, then the move plays in the preview. Any
 -- owned move can be previewed and put on a key; locked ones show greyed out under a padlock.
 -- During a spin the whole screen behind the reel dims (a ScreenGui of its own above the menu);
@@ -152,7 +152,7 @@ local function playPreview(vp: ViewportFrame, move: Move)
 	floor.Anchored = true
 	floor.Size = Vector3.new(6, 0.2, span + 3)
 	floor.CFrame = CFrame.new(0, -0.1, center.Z)
-	floor.Color = Color3.fromRGB(86, 90, 98) -- (brushed steel, like the menu)
+	floor.Color = Color3.fromRGB(70, 86, 130) -- (slate, like the cards)
 	floor.Material = Enum.Material.SmoothPlastic
 	floor.Transparency = 0.3
 	floor.Parent = vp
@@ -191,18 +191,20 @@ local function playPreview(vp: ViewportFrame, move: Move)
 	end)
 end
 
--- The preview: a viewport in a sunken steel well (the well takes the props; the viewport is
+-- The preview: a viewport on a sunburst well (the well takes the props; the viewport is
 -- returned).
-local function makePreview(props: { [string]: any }): ViewportFrame
-	local well = UI.new("Frame", { Name = "Preview", BackgroundColor3 = T.Bg, BorderSizePixel = 0 })
+-- The move plays on a sunburst in its rarity's colour.
+local function makePreview(props: { [string]: any }, color: Color3): ViewportFrame
+	local well = UI.new("Frame", { Name = "Preview", BackgroundColor3 = color, BorderSizePixel = 0 })
 	for k, v in props do
 		if k ~= "Parent" then
 			(well :: any)[k] = v
 		end
 	end
-	UI.steelFrame(well, "Inset", 0.6)
+	UI.steelFrame(well, "Burst", 0.6)
+	UI.tint(well, color)
 	local vp = UI.new("ViewportFrame", {
-		BackgroundColor3 = Color3.fromRGB(30, 32, 37),
+		BackgroundTransparency = 1,
 		Ambient = Color3.fromRGB(170, 170, 180),
 		LightColor = Color3.fromRGB(255, 250, 240),
 		LightDirection = Vector3.new(-1, -2, -1),
@@ -223,48 +225,52 @@ local function slotKey(i: number): string
 	return if key ~= "" then key else tostring(i)
 end
 
--- A move's face on a steel card: its pose icon, a strip and its name in its rarity's colour, and
--- a padlock over a locked one.
+-- A locked move's card: a cool grey, so the owned ones' colours stand out.
+local LOCKED = Color3.fromRGB(122, 132, 156)
+
+-- A move's face on a card in its rarity's colour: its pose on a sunburst of the same colour, its
+-- name in outlined white lettering, and a padlock over a locked one.
 local function cardFace(c: GuiObject, id: string, locked: boolean?)
 	local move = MovePool.ById[id]
-	local color = if locked then T.Sub else colorOf(id)
-	local icon = IconRenderer.Create(Icons.For(move), {
-		Position = UDim2.fromOffset(9, 9),
-		Size = UDim2.new(1, -18, 1, -36),
-		Parent = c,
-	})
-	UI.corner(5).Parent = icon
-	UI.new("Frame", {
-		Name = "Rarity",
+	local color = if locked then LOCKED else colorOf(id)
+	UI.steelFrame(c, "Rarity")
+	UI.tint(c, color)
+	local burst = UI.new("Frame", {
+		Name = "Burst",
 		BackgroundColor3 = color,
 		BorderSizePixel = 0,
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 9, 1, -25),
-		Size = UDim2.new(1, -18, 0, 3),
+		Position = UDim2.fromOffset(8, 8),
+		Size = UDim2.new(1, -16, 1, -32),
 		Parent = c,
 	})
-	UI.label(if move then move.name else id, {
+	UI.steelFrame(burst, "Burst", 0.5)
+	UI.tint(burst, color)
+	local icon = IconRenderer.Create(Icons.For(move), {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(3, 3),
+		Size = UDim2.new(1, -6, 1, -6),
+		Parent = burst,
+	})
+	local name = UI.label(if move then move.name else id, {
 		Name = "MoveName",
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 6, 1, -5),
-		Size = UDim2.new(1, -12, 0, 18),
-		TextSize = 12,
-		Font = T.Bold,
+		Position = UDim2.new(0, 5, 1, -5),
+		Size = UDim2.new(1, -10, 0, 18),
+		TextSize = 13,
+		Font = T.Title,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextXAlignment = Enum.TextXAlignment.Center,
-		TextColor3 = color,
-		TextStrokeColor3 = T.Ink,
-		TextStrokeTransparency = 0.2,
+		TextColor3 = T.Text,
 		Parent = c,
 	})
+	UI.outline(name, 2)
 	if locked then
 		icon.ImageTransparency = 0.75
-		icon.BackgroundTransparency = 0.6
-		UI.icon("Padlock", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -12), Size = UDim2.fromOffset(28, 28), Parent = c })
+		UI.icon("Padlock", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -12), Size = UDim2.fromOffset(30, 30), Parent = c })
 	end
 end
 
--- A move card to press (it previews the move): a steel button that lights up and clicks.
+-- A move card to press (it previews the move): a button that lights up and clicks.
 local function moveButton(id: string, size: UDim2, parent: Instance, locked: boolean?): TextButton
 	local c = UI.button("", { Name = `Move{id}`, Size = size, Parent = parent })
 	cardFace(c, id, locked)
@@ -353,7 +359,6 @@ local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
 			Size = UDim2.new(0, CARD_W, 1, 0),
 			Parent = strip,
 		})
-		UI.steelFrame(c, "Button")
 		cardFace(c, id)
 	end
 	UI.new("Frame", { -- the marker the winner lands under
@@ -365,7 +370,7 @@ local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
 		ZIndex = 5,
 		Parent = window,
 	})
-	for _, edge in { 0, 1 } do -- little amber pointers above and below the marker
+	for _, edge in { 0, 1 } do -- little yellow pointers above and below the marker
 		local tip = UI.new("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, edge),
@@ -382,12 +387,11 @@ local function spinReel(_ctx: Ctx, winner: string, done: () -> ())
 		Font = T.Title,
 		TextSize = 22,
 		TextXAlignment = Enum.TextXAlignment.Center,
-		TextStrokeColor3 = T.Ink,
-		TextStrokeTransparency = 0.3,
 		Position = UDim2.new(0, 0, 1, -52),
 		Size = UDim2.new(1, 0, 0, 26),
 		Parent = panel,
 	})
+	UI.outline(result, 3)
 	-- land the winner's centre (a little off-centre at random) under the marker
 	local winCenter = (winAt - 1) * (CARD_W + CARD_GAP) + CARD_W / 2 + rand:NextNumber(-CARD_W * 0.35, CARD_W * 0.35)
 	local landAt = UDim2.fromOffset(REEL_W / 2 - winCenter, 6)
@@ -501,7 +505,7 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		owned += 1
 	end
 
-	-- left: equipped keys + collection; right: preview + spin, on a riveted plate
+	-- left: equipped keys + collection; right: preview + spin, on a slate card
 	local left = UI.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0.58, -6, 1, 0), Parent = frame })
 	local right = UI.new("Frame", {
 		Name = "Preview",
@@ -512,7 +516,7 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		Size = UDim2.new(0.42, -8, 1, -4),
 		Parent = frame,
 	})
-	UI.steelFrame(right, "Panel", 0.5)
+	UI.steelFrame(right, "Card", 0.5)
 	UI.pad(14).Parent = right
 
 	heading("EQUIPPED", 0, left)
@@ -598,11 +602,9 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		Font = T.Title,
 		TextSize = if big then 21 else 18,
 		Sound = false, -- (the reel has its own sounds)
+		Role = if (p.spins or 0) > 0 then "Go" else nil,
 		Parent = right,
 	})
-	if (p.spins or 0) > 0 then
-		UI.accent(spinBtn)
-	end
 	local function shop()
 		ctx.openTab("Shop")
 	end
@@ -670,18 +672,33 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 	local INFO_H = 94
 	local keysAt = spinRows + 8
 	local infoAt = keysAt + keysH + 8
-	local vp = makePreview({ Size = UDim2.new(1, 0, 1, -(infoAt + INFO_H + 8)), Parent = right })
+	-- (a phone on its side is too short for the preview over the words: it goes beside them)
+	local layer = frame:FindFirstAncestorWhichIsA("LayerCollector")
+	local side = big and layer ~= nil and layer.AbsoluteSize.Y / UI.screenScale() < 720
+	local vp, info
+	if side then
+		vp = makePreview({ Size = UDim2.new(0.5, -4, 1, -infoAt), Parent = right }, colorOf(id))
+		info = UI.new("Frame", {
+			BackgroundTransparency = 1,
+			Position = UDim2.new(0.5, 4, 0, 0),
+			Size = UDim2.new(0.5, -4, 1, -infoAt),
+			Parent = right,
+		})
+	else
+		vp = makePreview({ Size = UDim2.new(1, 0, 1, -(infoAt + INFO_H + 8)), Parent = right }, colorOf(id))
+		info = UI.new("Frame", {
+			BackgroundTransparency = 1,
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, -infoAt),
+			Size = UDim2.new(1, 0, 0, INFO_H),
+			Parent = right,
+		})
+	end
 	playPreview(vp, move)
-	local info = UI.new("Frame", {
-		BackgroundTransparency = 1,
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 0, 1, -infoAt),
-		Size = UDim2.new(1, 0, 0, INFO_H),
-		Parent = right,
-	})
 	local nameLabel = UI.label(move.name, { Font = T.Title, TextSize = 20, Size = UDim2.new(1, 0, 0, 22), TextTruncate = Enum.TextTruncate.AtEnd, Parent = info })
 	UI.goldText(nameLabel)
-	UI.label(rarityOf(id):upper(), { Font = T.Bold, TextSize = 12, TextColor3 = colorOf(id), Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 16), Parent = info })
+	local rarity = UI.label(rarityOf(id):upper(), { Font = T.Title, TextSize = 13, TextColor3 = colorOf(id), Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 16), Parent = info })
+	UI.outline(rarity, 2)
 	local stats = MoveMath.Analyze(move)
 	local extra = {}
 	if move.trip then
@@ -702,12 +719,21 @@ function MovesPanel.Render(frame: Frame, ctx: Ctx)
 		TextColor3 = T.Text,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		Position = UDim2.fromOffset(0, 40),
-		Size = UDim2.new(1, 0, 0, 34),
+		Size = if side then UDim2.new(1, 0, 1, -76) else UDim2.new(1, 0, 0, 34),
 		Parent = info,
 	})
 	UI.label(
 		string.format("%.2fs · cooldown %.1fs%s", stats.duration, move.cooldown or 0, if #extra > 0 then " · " .. table.concat(extra, ", ") else ""),
-		{ TextSize = 12, TextColor3 = T.Sub, Position = UDim2.fromOffset(0, 76), Size = UDim2.new(1, 0, 0, 16), Parent = info }
+		{
+			TextSize = 12,
+			TextColor3 = T.Sub,
+			TextWrapped = side,
+			TextYAlignment = Enum.TextYAlignment.Bottom,
+			AnchorPoint = Vector2.new(0, 1),
+			Position = if side then UDim2.fromScale(0, 1) else UDim2.fromOffset(0, 92),
+			Size = UDim2.new(1, 0, 0, if side then 32 else 16),
+			Parent = info,
+		}
 	)
 	local keys = UI.new("Frame", {
 		Name = "Keys",

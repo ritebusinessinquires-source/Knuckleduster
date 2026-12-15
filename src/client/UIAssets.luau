@@ -1,13 +1,13 @@
 --!strict
--- The steel interface's images: riveted frames for windows, buttons and bars, and one
--- sheet of stamped-steel icons. Drawn and uploaded by tools/make_ui_art.py, which also
+-- The cartoon interface's images: chunky outlined frames for windows, buttons and banners,
+-- and one sheet of icons. Drawn and uploaded by tools/make_ui_art.py, which also
 -- writes this file from its upload manifest (change the script, not this file). An image
 -- that never finished uploading is "", and SetFrame/SetIcon return false so callers can
 -- fall back to plain frames and text.
 --
 -- Frames are 9-sliced: ScaleType Slice, SliceCenter = slice, and SliceScale shrinks the
 -- corners on small elements (keep each corner under half the element's size). Every frame
--- is lit from the top left, so they all sit together.
+-- is lit from the top left and outlined in the same navy, so they all sit together.
 
 export type Slice = { image: string, slice: Rect, size: Vector2 }
 export type Icon = { image: string, offset: Vector2, size: Vector2 }
@@ -15,129 +15,192 @@ export type Icon = { image: string, offset: Vector2, size: Vector2 }
 local UIAssets = {}
 
 UIAssets.Frames = {
-	-- Window body: a 26 px riveted frame around a dark floor. Corners are 72 px: SliceScale 1 for windows
-	-- over ~150 px each way, 0.5-0.75 for smaller ones.
+	-- Window body: bright teal with a 7 px navy outline and the top-left and bottom-right corners cut.
+	-- Corners are 72 px: SliceScale 0.8-1 for windows, 0.4-0.6 for smaller panels.
 	Panel = {
-		image = "rbxassetid://78134848829210",
+		image = "rbxassetid://124170186599731",
 		slice = Rect.new(72, 72, 184, 184),
 		size = Vector2.new(256, 256),
 	},
-	-- The Panel's frame with a see-through middle, to lay over an existing frame.
+	-- The Panel with a see-through middle, to lay over an existing frame.
 	PanelFrame = {
-		image = "rbxassetid://83069768765990",
+		image = "rbxassetid://81682287196993",
 		slice = Rect.new(72, 72, 184, 184),
 		size = Vector2.new(256, 256),
 	},
-	-- Raised steel button. Corners are 32 px: SliceScale 0.5 under ~72 px, 0.35 under ~48.
+	-- Slate-blue slab with a dark side below: plain buttons and tabs. Corners are 32 px: SliceScale 0.5
+	-- under ~72 px, 0.3 under ~40.
 	Button = {
-		image = "rbxassetid://82980558731806",
+		image = "rbxassetid://86043657735812",
 		slice = Rect.new(32, 32, 96, 96),
 		size = Vector2.new(128, 128),
 	},
 	-- Button pressed in (same size and slice as Button: swap Image on press).
 	ButtonDown = {
-		image = "rbxassetid://109222828705333",
+		image = "rbxassetid://112635264050960",
 		slice = Rect.new(32, 32, 96, 96),
 		size = Vector2.new(128, 128),
 	},
-	-- Button with an amber edge glow: hover and gamepad selection.
+	-- Light cyan Button: hover, gamepad selection and the chosen tab.
 	ButtonHot = {
-		image = "rbxassetid://73779525787856",
+		image = "rbxassetid://80946270287658",
 		slice = Rect.new(32, 32, 96, 96),
 		size = Vector2.new(128, 128),
 	},
-	-- Round button with a riveted rim and dark face. Not sliced: ScaleType Fit.
+	-- Green Button: buying, playing, confirming (GoHot under the mouse).
+	Go = {
+		image = "rbxassetid://74541230034991",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- Go, lit.
+	GoHot = {
+		image = "rbxassetid://82744709627623",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- Red Button: closing and giving up (BadHot under the mouse).
+	Bad = {
+		image = "rbxassetid://135213146700201",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- Bad, lit.
+	BadHot = {
+		image = "rbxassetid://120797100724875",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- Purple Button: the HUD's icon rail (TileHot under the mouse).
+	Tile = {
+		image = "rbxassetid://118868563240721",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- Tile, lit.
+	TileHot = {
+		image = "rbxassetid://72542909602963",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- Raised slate card for rows and tiles in a window's well. Corners are 32 px.
+	Card = {
+		image = "rbxassetid://84608737470260",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- White Button to tint (ImageColor3) with a rarity's colour: move cards.
+	Rarity = {
+		image = "rbxassetid://107042173595626",
+		slice = Rect.new(32, 32, 96, 96),
+		size = Vector2.new(128, 128),
+	},
+	-- White sunburst picture well in a thin navy rim, tinted like its card. Corners are 16 px.
+	Burst = {
+		image = "rbxassetid://85972340452218",
+		slice = Rect.new(16, 16, 112, 112),
+		size = Vector2.new(128, 128),
+	},
+	-- Round slate button ringed in navy. Not sliced: ScaleType Fit.
 	Round = {
-		image = "rbxassetid://90133597993341",
+		image = "rbxassetid://110897638583811",
 		slice = Rect.new(0, 0, 0, 0),
 		size = Vector2.new(256, 256),
 	},
-	-- Long bar button, bolted caps at both ends; only the middle stretches. SliceScale 0.5 at 64 px tall.
+	-- Long green bar button; only the middle stretches. SliceScale 0.5 at 64 px tall.
 	Bar = {
-		image = "rbxassetid://102416632873318",
+		image = "rbxassetid://128200516452498",
 		slice = Rect.new(112, 48, 400, 80),
 		size = Vector2.new(512, 128),
 	},
-	-- Sunken dark well: slots, text boxes, progress tracks. SliceScale 0.5 under ~32 px.
+	-- Dark navy well, shaded as if cut in: slots, text boxes, progress tracks, lists. SliceScale 0.5 under
+	-- ~32 px.
 	Inset = {
-		image = "rbxassetid://132135881012770",
+		image = "rbxassetid://119099080132626",
 		slice = Rect.new(16, 16, 48, 48),
 		size = Vector2.new(64, 64),
 	},
-	-- One rivet with its shadow (32 px, rivet centred 1 px up-left of the middle): dot along long edges.
-	-- Not sliced.
+	-- A small round white knob with a navy ring (slider handles). Not sliced.
 	Rivet = {
-		image = "rbxassetid://105623666800360",
+		image = "rbxassetid://101813036600892",
 		slice = Rect.new(0, 0, 0, 0),
 		size = Vector2.new(32, 32),
 	},
-	-- Dark riveted title plate for window headers; only the middle stretches. SliceScale 0.5 at 48 px
-	-- tall.
+	-- Deep teal title banner with cut ends; only the middle stretches. SliceScale 0.5 at 48 px tall.
 	Header = {
-		image = "rbxassetid://80977777289066",
+		image = "rbxassetid://136484534040740",
 		slice = Rect.new(96, 40, 416, 56),
 		size = Vector2.new(512, 96),
 	},
 } :: { [string]: Slice }
 
--- Icons share one sheet of 128 px cells: light steel glyphs with a dark outline and a
--- shadow down-right, on a see-through background. Drawn to read at 32-48 px.
+-- Icons share one sheet of 128 px cells: glossy coloured glyphs in a thick navy outline
+-- with a shadow below, on a see-through background. Drawn to read at 28-48 px.
 UIAssets.Icons = {
-	Menu = { image = "rbxassetid://132569073449062", offset = Vector2.new(0, 0), size = Vector2.new(128, 128) },
-	Moves = { image = "rbxassetid://132569073449062", offset = Vector2.new(128, 0), size = Vector2.new(128, 128) },
-	Training = { image = "rbxassetid://132569073449062", offset = Vector2.new(256, 0), size = Vector2.new(128, 128) },
-	Arena = { image = "rbxassetid://132569073449062", offset = Vector2.new(384, 0), size = Vector2.new(128, 128) },
-	Controls = { image = "rbxassetid://132569073449062", offset = Vector2.new(512, 0), size = Vector2.new(128, 128) },
-	Admin = { image = "rbxassetid://132569073449062", offset = Vector2.new(640, 0), size = Vector2.new(128, 128) },
-	Build = { image = "rbxassetid://132569073449062", offset = Vector2.new(768, 0), size = Vector2.new(128, 128) },
-	Shop = { image = "rbxassetid://132569073449062", offset = Vector2.new(896, 0), size = Vector2.new(128, 128) },
-	Codes = { image = "rbxassetid://132569073449062", offset = Vector2.new(0, 128), size = Vector2.new(128, 128) },
-	Close = { image = "rbxassetid://132569073449062", offset = Vector2.new(128, 128), size = Vector2.new(128, 128) },
-	Back = { image = "rbxassetid://132569073449062", offset = Vector2.new(256, 128), size = Vector2.new(128, 128) },
-	Next = { image = "rbxassetid://132569073449062", offset = Vector2.new(384, 128), size = Vector2.new(128, 128) },
-	Punch = { image = "rbxassetid://132569073449062", offset = Vector2.new(512, 128), size = Vector2.new(128, 128) },
-	Kick = { image = "rbxassetid://132569073449062", offset = Vector2.new(640, 128), size = Vector2.new(128, 128) },
-	Grab = { image = "rbxassetid://132569073449062", offset = Vector2.new(768, 128), size = Vector2.new(128, 128) },
-	Jump = { image = "rbxassetid://132569073449062", offset = Vector2.new(896, 128), size = Vector2.new(128, 128) },
-	Lock = { image = "rbxassetid://132569073449062", offset = Vector2.new(0, 256), size = Vector2.new(128, 128) },
-	Run = { image = "rbxassetid://132569073449062", offset = Vector2.new(128, 256), size = Vector2.new(128, 128) },
-	Crouch = { image = "rbxassetid://132569073449062", offset = Vector2.new(256, 256), size = Vector2.new(128, 128) },
-	Respawn = { image = "rbxassetid://132569073449062", offset = Vector2.new(384, 256), size = Vector2.new(128, 128) },
-	GiveUp = { image = "rbxassetid://132569073449062", offset = Vector2.new(512, 256), size = Vector2.new(128, 128) },
-	Taunt = { image = "rbxassetid://132569073449062", offset = Vector2.new(640, 256), size = Vector2.new(128, 128) },
-	Spin = { image = "rbxassetid://132569073449062", offset = Vector2.new(768, 256), size = Vector2.new(128, 128) },
-	Help = { image = "rbxassetid://132569073449062", offset = Vector2.new(896, 256), size = Vector2.new(128, 128) },
-	Coin = { image = "rbxassetid://132569073449062", offset = Vector2.new(0, 384), size = Vector2.new(128, 128) },
-	Star = { image = "rbxassetid://132569073449062", offset = Vector2.new(128, 384), size = Vector2.new(128, 128) },
-	Settings = { image = "rbxassetid://132569073449062", offset = Vector2.new(256, 384), size = Vector2.new(128, 128) },
-	Sound = { image = "rbxassetid://132569073449062", offset = Vector2.new(384, 384), size = Vector2.new(128, 128) },
-	Mute = { image = "rbxassetid://132569073449062", offset = Vector2.new(512, 384), size = Vector2.new(128, 128) },
-	Check = { image = "rbxassetid://132569073449062", offset = Vector2.new(640, 384), size = Vector2.new(128, 128) },
-	Plus = { image = "rbxassetid://132569073449062", offset = Vector2.new(768, 384), size = Vector2.new(128, 128) },
-	Minus = { image = "rbxassetid://132569073449062", offset = Vector2.new(896, 384), size = Vector2.new(128, 128) },
-	Padlock = { image = "rbxassetid://132569073449062", offset = Vector2.new(0, 512), size = Vector2.new(128, 128) },
-	Trophy = { image = "rbxassetid://132569073449062", offset = Vector2.new(128, 512), size = Vector2.new(128, 128) },
-	Play = { image = "rbxassetid://132569073449062", offset = Vector2.new(256, 512), size = Vector2.new(128, 128) },
-	Info = { image = "rbxassetid://132569073449062", offset = Vector2.new(384, 512), size = Vector2.new(128, 128) },
-	Shield = { image = "rbxassetid://132569073449062", offset = Vector2.new(512, 512), size = Vector2.new(128, 128) },
-	Person = { image = "rbxassetid://132569073449062", offset = Vector2.new(640, 512), size = Vector2.new(128, 128) },
-	Bolt = { image = "rbxassetid://132569073449062", offset = Vector2.new(768, 512), size = Vector2.new(128, 128) },
-	Eye = { image = "rbxassetid://132569073449062", offset = Vector2.new(896, 512), size = Vector2.new(128, 128) },
+	Menu = { image = "rbxassetid://126099742134277", offset = Vector2.new(0, 0), size = Vector2.new(128, 128) },
+	Moves = { image = "rbxassetid://126099742134277", offset = Vector2.new(128, 0), size = Vector2.new(128, 128) },
+	Training = { image = "rbxassetid://126099742134277", offset = Vector2.new(256, 0), size = Vector2.new(128, 128) },
+	Arena = { image = "rbxassetid://126099742134277", offset = Vector2.new(384, 0), size = Vector2.new(128, 128) },
+	Controls = { image = "rbxassetid://126099742134277", offset = Vector2.new(512, 0), size = Vector2.new(128, 128) },
+	Admin = { image = "rbxassetid://126099742134277", offset = Vector2.new(640, 0), size = Vector2.new(128, 128) },
+	Build = { image = "rbxassetid://126099742134277", offset = Vector2.new(768, 0), size = Vector2.new(128, 128) },
+	Shop = { image = "rbxassetid://126099742134277", offset = Vector2.new(896, 0), size = Vector2.new(128, 128) },
+	Codes = { image = "rbxassetid://126099742134277", offset = Vector2.new(0, 128), size = Vector2.new(128, 128) },
+	Close = { image = "rbxassetid://126099742134277", offset = Vector2.new(128, 128), size = Vector2.new(128, 128) },
+	Back = { image = "rbxassetid://126099742134277", offset = Vector2.new(256, 128), size = Vector2.new(128, 128) },
+	Next = { image = "rbxassetid://126099742134277", offset = Vector2.new(384, 128), size = Vector2.new(128, 128) },
+	Punch = { image = "rbxassetid://126099742134277", offset = Vector2.new(512, 128), size = Vector2.new(128, 128) },
+	Kick = { image = "rbxassetid://126099742134277", offset = Vector2.new(640, 128), size = Vector2.new(128, 128) },
+	Grab = { image = "rbxassetid://126099742134277", offset = Vector2.new(768, 128), size = Vector2.new(128, 128) },
+	Jump = { image = "rbxassetid://126099742134277", offset = Vector2.new(896, 128), size = Vector2.new(128, 128) },
+	Lock = { image = "rbxassetid://126099742134277", offset = Vector2.new(0, 256), size = Vector2.new(128, 128) },
+	Run = { image = "rbxassetid://126099742134277", offset = Vector2.new(128, 256), size = Vector2.new(128, 128) },
+	Crouch = { image = "rbxassetid://126099742134277", offset = Vector2.new(256, 256), size = Vector2.new(128, 128) },
+	Respawn = { image = "rbxassetid://126099742134277", offset = Vector2.new(384, 256), size = Vector2.new(128, 128) },
+	GiveUp = { image = "rbxassetid://126099742134277", offset = Vector2.new(512, 256), size = Vector2.new(128, 128) },
+	Taunt = { image = "rbxassetid://126099742134277", offset = Vector2.new(640, 256), size = Vector2.new(128, 128) },
+	Spin = { image = "rbxassetid://126099742134277", offset = Vector2.new(768, 256), size = Vector2.new(128, 128) },
+	Help = { image = "rbxassetid://126099742134277", offset = Vector2.new(896, 256), size = Vector2.new(128, 128) },
+	Coin = { image = "rbxassetid://126099742134277", offset = Vector2.new(0, 384), size = Vector2.new(128, 128) },
+	Star = { image = "rbxassetid://126099742134277", offset = Vector2.new(128, 384), size = Vector2.new(128, 128) },
+	Settings = { image = "rbxassetid://126099742134277", offset = Vector2.new(256, 384), size = Vector2.new(128, 128) },
+	Sound = { image = "rbxassetid://126099742134277", offset = Vector2.new(384, 384), size = Vector2.new(128, 128) },
+	Mute = { image = "rbxassetid://126099742134277", offset = Vector2.new(512, 384), size = Vector2.new(128, 128) },
+	Check = { image = "rbxassetid://126099742134277", offset = Vector2.new(640, 384), size = Vector2.new(128, 128) },
+	Plus = { image = "rbxassetid://126099742134277", offset = Vector2.new(768, 384), size = Vector2.new(128, 128) },
+	Minus = { image = "rbxassetid://126099742134277", offset = Vector2.new(896, 384), size = Vector2.new(128, 128) },
+	Padlock = { image = "rbxassetid://126099742134277", offset = Vector2.new(0, 512), size = Vector2.new(128, 128) },
+	Trophy = { image = "rbxassetid://126099742134277", offset = Vector2.new(128, 512), size = Vector2.new(128, 128) },
+	Play = { image = "rbxassetid://126099742134277", offset = Vector2.new(256, 512), size = Vector2.new(128, 128) },
+	Info = { image = "rbxassetid://126099742134277", offset = Vector2.new(384, 512), size = Vector2.new(128, 128) },
+	Shield = { image = "rbxassetid://126099742134277", offset = Vector2.new(512, 512), size = Vector2.new(128, 128) },
+	Person = { image = "rbxassetid://126099742134277", offset = Vector2.new(640, 512), size = Vector2.new(128, 128) },
+	Bolt = { image = "rbxassetid://126099742134277", offset = Vector2.new(768, 512), size = Vector2.new(128, 128) },
+	Eye = { image = "rbxassetid://126099742134277", offset = Vector2.new(896, 512), size = Vector2.new(128, 128) },
 } :: { [string]: Icon }
 
 -- Every image above, for ContentProvider:PreloadAsync.
 UIAssets.Preload = {
-	"rbxassetid://78134848829210",
-	"rbxassetid://83069768765990",
-	"rbxassetid://82980558731806",
-	"rbxassetid://109222828705333",
-	"rbxassetid://73779525787856",
-	"rbxassetid://90133597993341",
-	"rbxassetid://102416632873318",
-	"rbxassetid://132135881012770",
-	"rbxassetid://105623666800360",
-	"rbxassetid://80977777289066",
-	"rbxassetid://132569073449062",
+	"rbxassetid://124170186599731",
+	"rbxassetid://81682287196993",
+	"rbxassetid://86043657735812",
+	"rbxassetid://112635264050960",
+	"rbxassetid://80946270287658",
+	"rbxassetid://74541230034991",
+	"rbxassetid://82744709627623",
+	"rbxassetid://135213146700201",
+	"rbxassetid://120797100724875",
+	"rbxassetid://118868563240721",
+	"rbxassetid://72542909602963",
+	"rbxassetid://84608737470260",
+	"rbxassetid://107042173595626",
+	"rbxassetid://85972340452218",
+	"rbxassetid://110897638583811",
+	"rbxassetid://128200516452498",
+	"rbxassetid://119099080132626",
+	"rbxassetid://101813036600892",
+	"rbxassetid://136484534040740",
+	"rbxassetid://126099742134277",
 } :: { string }
 
 -- Put a named icon on an image; false (and nothing changes) if there is no such icon or

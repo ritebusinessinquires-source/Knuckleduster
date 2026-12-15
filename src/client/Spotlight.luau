@@ -2,12 +2,12 @@
 -- The tutorial's pointers (client/Tutorial): a spotlight on the thing to press next and an outline
 -- on the thing to hit.
 --   Spotlight.Set(find, dim)  each frame `find` names the button (any GuiObject on any screen);
---                             it gets a pulsing amber ring, and with `dim` everything else on the
+--                             it gets a pulsing yellow ring, and with `dim` everything else on the
 --                             screen goes dark round it (a cut-out: four dark panels round the
 --                             button, so it stays bright and clickable). Nothing found, or the
 --                             button hidden: no ring and no dimming. Set(nil) clears it.
 --   Spotlight.World(find)     every quarter second `find` names a model in the world (the dummy
---                             to hit); it's outlined amber through walls (a Highlight). nil clears.
+--                             to hit); it's outlined yellow through walls (a Highlight). nil clears.
 -- The dark panels sink no clicks: the dimming points the way, it doesn't trap anyone.
 
 local Players = game:GetService("Players")
@@ -18,7 +18,7 @@ local UI = require(script.Parent.UI)
 
 local Spotlight = {}
 
-local AMBER = Color3.fromRGB(255, 178, 56)
+local AMBER = Color3.fromRGB(255, 204, 51) -- (the menu's yellow accent)
 local DIM = 0.42 -- the dark panels' transparency at full dim
 local PAD = 6 -- px of room round the button inside the ring
 local BIG = 4000 -- px: the dark panels reach well past every edge of the screen

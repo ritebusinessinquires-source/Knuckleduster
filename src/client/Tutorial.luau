@@ -1,5 +1,5 @@
 --!strict
--- The tutorial: a riveted steel card (client/UI) beside the HUD's left rail walks a new player
+-- The tutorial: a teal card (client/UI) beside the HUD's left rail walks a new player
 -- through
 --   1. their Moves: spinning for starter moves (the server makes sure there are spins for it)
 --      and putting one on a key (equipping is free),
@@ -16,9 +16,9 @@
 -- the top, off the thumbstick. With a controller, the card's button is selected when there's
 -- one to press, and stays selected until it's pressed. It pops up and shuts with a sound and
 -- ticks off each step.
--- Each step points the way (client/Spotlight): the button to press next glows amber and, in the
+-- Each step points the way (client/Spotlight): the button to press next glows yellow and, in the
 -- menu steps, the rest of the screen dims round it; in the fighting steps the nearest dummy is
--- outlined amber, and on a touch screen the pad to use glows. The last card's Fight! button gets
+-- outlined yellow, and on a touch screen the pad to use glows. The last card's Fight! button gets
 -- the spotlight too. Each finished step is an onboarding funnel step (client/Funnel).
 
 local GuiService = game:GetService("GuiService")
@@ -381,7 +381,7 @@ local STEPS: { Step } = {
 -- The card --------------------------------------------------------------------------------
 
 local CARD_W = 300
-local PAD = 18 -- inside the card's steel border
+local PAD = 18 -- inside the card's border
 local LEFT = 100 -- px from the left edge: clear of the HUD's rail (client/HUD: 10 + 76 + 14)
 local LEFT_TOUCH = 70 -- (10 + 52 + 8)
 
@@ -398,6 +398,8 @@ local pop: UIScale
 type Shown = { step: string, title: string, says: Says, progress: number, button: string? }
 local shown: Shown? = nil
 local mainAction: (() -> ())? = nil
+
+local layout: () -> () -- (below)
 
 local function build()
 	if gui then
@@ -424,30 +426,35 @@ local function build()
 	UI.pad(PAD).Parent = c
 	pop = UI.new("UIScale", { Name = "Pop", Parent = c })
 	card = c
-	stepLabel = UI.label("TUTORIAL", { Font = T.Bold, TextSize = 12, TextColor3 = T.Accent, Size = UDim2.new(1, -30, 0, 16), Parent = c })
+	stepLabel = UI.label("TUTORIAL", { Font = T.Title, TextSize = 13, TextColor3 = T.OnPanelSub, Size = UDim2.new(1, -30, 0, 16), Parent = c })
 	UI.icon("Training", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(26, 26), Parent = c })
 	titleLabel = UI.label("", { Font = T.Title, TextSize = 24, TextWrapped = true, Parent = c })
 	UI.goldText(titleLabel)
-	bodyLabel = UI.label("", { TextSize = 15, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, Parent = c })
+	bodyLabel = UI.label("", { TextSize = 15, TextColor3 = T.OnPanel, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, Parent = c })
 	barTrack, barFill = UI.track({ Size = UDim2.new(1, 0, 0, 10), Parent = c })
 	-- (built with words, so the icon sits beside them; fill() sets what it says)
-	mainButton = UI.iconButton("Play", "Fight!", { Name = "Go", Size = UDim2.new(0.55, -4, 0, 34), Font = T.Title, Parent = c })
-	UI.accent(mainButton)
+	mainButton = UI.iconButton("Play", "Fight!", { Name = "Go", Size = UDim2.new(0.5, -4, 0, 34), Font = T.Title, Role = "Go", Parent = c })
 	skipButton = UI.iconButton("GiveUp", "Skip tutorial", {
 		Name = "Skip",
 		AnchorPoint = Vector2.new(1, 0),
-		Size = UDim2.new(0.45, -4, 0, 34),
+		Size = UDim2.new(0.5, -4, 0, 34),
 		TextSize = 13,
 		Parent = c,
 	}, function()
 		Tutorial.Skip()
 	end)
+	-- (its place is in design px: it moves when the screen's scale changes)
+	UI.onScale(function()
+		if card and card.Parent then
+			layout()
+		end
+	end)
 end
 
--- Fit the card to its words (measured: the steel frame can't size itself to its contents), and
+-- Fit the card to its words (measured: the frame can't size itself to its contents), and
 -- put it where it goes for the device: right of the rail half way down, or at the top on a touch
 -- screen, where a thumb on the stick won't cover it.
-local function layout()
+function layout()
 	local c = card :: Frame
 	local touch = Device.Kind() == "Touch"
 	local btnH = if touch then 68 else 34
@@ -464,17 +471,17 @@ local function layout()
 	barTrack.Position = UDim2.fromOffset(0, y)
 	y += 10 + 12
 	mainButton.Position = UDim2.fromOffset(0, y)
-	mainButton.Size = UDim2.new(0.55, -4, 0, btnH)
+	mainButton.Size = UDim2.new(0.5, -4, 0, btnH)
 	skipButton.Position = UDim2.new(1, 0, 0, y)
-	skipButton.Size = UDim2.new(0.45, -4, 0, btnH)
+	skipButton.Size = UDim2.new(0.5, -4, 0, btnH)
 	y += btnH
 	c.Size = UDim2.fromOffset(CARD_W, y + 2 * PAD)
 	if touch then
 		c.AnchorPoint = Vector2.new(0, 0)
-		c.Position = UDim2.fromOffset(LEFT_TOUCH, 8)
+		c.Position = UDim2.fromOffset(math.floor(LEFT_TOUCH * UI.screenScale() + 0.5), 8)
 	else
 		c.AnchorPoint = Vector2.new(0, 0.5)
-		c.Position = UDim2.new(0, LEFT, 0.5, 0)
+		c.Position = UDim2.new(0, math.floor(LEFT * UI.screenScale() + 0.5), 0.5, 0)
 	end
 	Menu.Reserve((if touch then LEFT_TOUCH else LEFT) + CARD_W + 8)
 end
