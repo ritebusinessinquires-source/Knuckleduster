@@ -3,16 +3,19 @@
 -- drop behind it, and its meeting room). MapBuilder builds each pane as one anchored part tagged
 -- KD_Window (attribute KD_Map: its map).
 --
--- A launched body flying into a pane takes the damage it would take from a wall off the pane
--- (shared/Impact.SlamDamage: the body's mass and its speed into the glass, as for any slam). Once a
--- pane has taken Config.WindowHealth it smashes and the body goes on through; until then the
--- body slams into it as into a wall, and the pane cracks where it hit.
+-- Whatever goes into a pane takes a hit's damage off it (server/SlamService works it out: the
+-- weight behind it and its speed into the glass, shared/HitMath.Damage): a flying, held or downed
+-- body, or a fist or a foot swung into it. Once a pane has taken Config.WindowHealth it smashes
+-- and whatever hit it goes on through; until then it cracks where it was hit, and a body slams into
+-- it as into a wall.
 --
 -- The server looks ahead of every flying body (Config.WindowLookahead seconds along the curve it
--- is falling on) and smashes a pane it is about to go through before it gets there: the body is
--- simulated on a player's machine, and if the pane were still there when it arrived it would
--- bounce off before the server heard of it. If it bounced anyway (lag), SlamService smashes the
--- pane from the slam and sends the body on through (WindowService.Hit, then CombatService.Fling).
+-- is falling on, WindowService.Ahead), and of every hit's knockback the moment it is dealt, and
+-- smashes a pane the body is about to go through before it gets there: the body is simulated on
+-- a player's machine, and if the pane were still there when it arrived it would bounce off before
+-- the server heard of it. Fists, feet and held bodies are caught a moment before they touch the
+-- glass (WindowService.Near). If a body bounced anyway (lag), SlamService smashes the pane from
+-- the slam and sends the body on through (WindowService.Hit, then CombatService.Fling).
 --
 -- A smashed pane comes back after Config.WindowRespawn seconds, once nobody is in the gap, and
 -- every pane on a map is mended at the start of a round (WindowService.Reset).
@@ -45,6 +48,11 @@ local ahead = RaycastParams.new()
 ahead.CollisionGroup = Body.ProbeGroup
 ahead.FilterType = Enum.RaycastFilterType.Include
 ahead.FilterDescendantsInstances = {}
+-- (the same panes, for a box round a moving part)
+local near = OverlapParams.new()
+near.CollisionGroup = Body.ProbeGroup
+near.FilterType = Enum.RaycastFilterType.Include
+near.FilterDescendantsInstances = {}
 local liveDirty = true
 
 local function refreshLive()
@@ -59,6 +67,7 @@ local function refreshLive()
 		end
 	end
 	ahead.FilterDescendantsInstances = live
+	near.FilterDescendantsInstances = live
 end
 
 local EffectRemote: RemoteEvent? = nil
@@ -217,6 +226,23 @@ function WindowService.Ahead(from: Vector3, velocity: Vector3, blocker: RaycastP
 		pos = nextPos
 	end
 	return nil, 0, from
+end
+
+-- The panes still standing that reach into a box (a moving part's, padded by how far it goes
+-- in a moment): what it may be about to hit.
+function WindowService.Near(cf: CFrame, size: Vector3): { BasePart }
+	local out: { BasePart } = {}
+	if next(panes) == nil then
+		return out
+	end
+	refreshLive()
+	for _, p in Workspace:GetPartBoundsInBox(cf, size, near) do
+		local pane = panes[p]
+		if pane and not pane.brokenAt then
+			table.insert(out, p)
+		end
+	end
+	return out
 end
 
 -- Every pane on a map whole again (the start of a round).

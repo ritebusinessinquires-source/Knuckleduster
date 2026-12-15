@@ -4,7 +4,7 @@
 local Config = {}
 
 Config.SchemaVersion = 1
-Config.BuildNumber = 57 -- shown in the corner of the HUD; bump with every published version
+Config.BuildNumber = 58 -- shown in the corner of the HUD; bump with every published version
 
 -- Active ragdoll muscles (Ragdoll.luau) -------------------------------------
 -- Each joint's muscle torque at strength 1 is a few times the gravity torque of everything below
@@ -267,12 +267,19 @@ Config.PropHealth = { Crate = 45, Barrel = 60, Chair = 30, Table = 70 }
 Config.PropMinSpeed = 16 -- studs/s (relative) before a hit hurts a prop
 Config.PropRespawn = 30 -- s before a broken prop comes back
 
--- Glass (server/WindowService): the Office's windows. A launched body flying into a pane takes
--- what it would take from a wall off the pane instead (its mass and speed into it); a pane that
--- has taken WindowHealth smashes and the body goes on through (a throw at about 37 studs/s does it
--- at once; a slower one cracks it and slams). Smashed panes come back after WindowRespawn
+-- Glass (server/WindowService): the Office's windows give way easily (build 58). Whatever goes
+-- into a pane takes a hit's damage off it: the weight behind it at its speed into the glass
+-- (shared/HitMath.Damage). A flying, held or downed body counts from WindowMinSpeed, and a held
+-- body has its holder's weight behind it too (run someone into the glass and it smashes); a
+-- fighter's own fists and feet count when they're swung (any attack, or a mouse-held fist) at
+-- WindowStrikeSpeed or more (a good punch smashes a pane, a soft one cracks it). Walking or
+-- running into the glass yourself never breaks it. A pane that has taken WindowHealth smashes and
+-- whatever hit it goes on through (a body knocked into it at about 27 studs/s, or thrown); a body
+-- that doesn't break it slams into it as into a wall. Smashed panes come back after WindowRespawn
 -- seconds, and all of them whenever the map changes.
-Config.WindowHealth = 30
+Config.WindowHealth = 14
+Config.WindowMinSpeed = 12 -- studs/s into the glass: a flying, held or downed body
+Config.WindowStrikeSpeed = 20 -- studs/s into the glass: a swung fist or foot
 Config.WindowRespawn = 25
 -- How far ahead of a flying body (seconds of flight) the server smashes a pane it will go
 -- through: the body's own machine must hear the pane is gone before it gets there.

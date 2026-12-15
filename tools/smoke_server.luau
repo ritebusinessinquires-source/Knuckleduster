@@ -544,5 +544,119 @@ step("a body thrown into the Office's glass smashes it and goes through", functi
 	M.MapBuilder.ResetProps("Office")
 	assert(WS.Is(north) and north.CanCollide and WS.Left(other) == Config.WindowHealth and #other:GetChildren() == 0, "the round's reset didn't mend the glass")
 end)
+step("punches, a body run into it and a hit's knockback break the Office's glass", function()
+	local WS, SS, CS = M.WindowService, M.SlamService, M.CombatService
+	local HitMath = require(Shared.HitMath)
+	local office = M.MapBuilder.Get("Office")
+	local c = office.center
+	local row = {}
+	for _, p in CollectionService:GetTagged(WS.Tag) do
+		if p:IsDescendantOf(office.model) and math.abs(p.Position.Z - (c.Z - 48)) < 1 then
+			table.insert(row, p)
+		end
+	end
+	table.sort(row, function(a, b)
+		return a.Position.X < b.Position.X
+	end)
+	assert(#row >= 5, `only {#row} panes on the north wall`)
+	for _, p in row do
+		assert(WS.Is(p) and WS.Left(p) == Config.WindowHealth, "the north wall doesn't start whole")
+	end
+	local ds = {}
+	for model, g in CS.All() do
+		if g.isDummy and model.Parent and not model:GetAttribute("KD_Burning") and not g.downed and not g.grab and not g.grabbedBy then
+			table.insert(ds, g)
+		end
+	end
+	assert(#ds >= 2, "need two dummies")
+	local f, g = ds[1], ds[2]
+	local saved = {}
+	for _, d in { f, g } do
+		saved[d] = { pivot = d.model:GetPivot(), anchored = {} }
+		for _, p in d.model:GetDescendants() do
+			if p:IsA("BasePart") then
+				saved[d].anchored[p] = p.Anchored
+				p.Anchored = true
+			end
+		end
+		d.lastHit = -math.huge
+	end
+	local function still(d)
+		for _, p in d.model:GetDescendants() do
+			if p:IsA("BasePart") then
+				p.AssemblyLinearVelocity = Vector3.zero
+				p.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+	end
+	-- (stands `back` studs inside the glass, facing it)
+	local function stand(d, pane: BasePart, back: number)
+		still(d)
+		local at = CFrame.lookAt(Vector3.new(pane.Position.X, 3.3, pane.Position.Z + back), Vector3.new(pane.Position.X, 3.3, pane.Position.Z - 20))
+		d.model:PivotTo(at * d.root.CFrame:ToObjectSpace(d.model:GetPivot()))
+	end
+	local function part(d, name: string): BasePart
+		local p = d.model:FindFirstChild(name)
+		assert(p and p:IsA("BasePart"), `no {name}`)
+		return p
+	end
+	local into = Vector3.new(0, 0, -1)
+	local ok, err = pcall(function()
+		-- running into the glass yourself doesn't break it
+		stand(f, row[2], 2.2)
+		for _, p in f.model:GetChildren() do
+			if p:IsA("BasePart") then
+				p.AssemblyLinearVelocity = into * 23
+			end
+		end
+		task.wait(0.25)
+		still(f)
+		assert(WS.Left(row[2]) == Config.WindowHealth, `running into the glass hurt it ({WS.Left(row[2])} left)`)
+		-- a mouse-held fist swung into it smashes it
+		stand(f, row[3], 2.6)
+		f.holds.Right = { aim = Vector3.new(0.5, 1.1, -0.9), swing = nil, hits = {} } :: any
+		part(f, "RightLowerArm").AssemblyLinearVelocity = into * 40
+		assert(f.root.AssemblyLinearVelocity.Magnitude < 1, "the forearm moves the whole body (one assembly): the punch check proves nothing")
+		task.wait(0.25)
+		f.holds.Right = nil
+		still(f)
+		assert(not WS.Is(row[3]) and not row[3].CanCollide, `a 40 studs/s punch didn't smash the glass ({WS.Left(row[3])} left)`)
+		-- a launched body pushed into it at a run takes something off it...
+		stand(f, row[4], 2)
+		f.lastHit = os.clock()
+		for _, name in { "UpperTorso", "LowerTorso", "Head" } do
+			part(f, name).AssemblyLinearVelocity = into * 23
+		end
+		task.wait(0.25)
+		still(f)
+		f.lastHit = -math.huge
+		assert(WS.Left(row[4]) < Config.WindowHealth, "a body pushed into the glass at a run did nothing to it")
+		-- ...and held, its holder's weight is behind it: that smashes it at once
+		local held = SS.Behind({ model = f.model, grabbedBy = { model = g.model } })
+		local alone = SS.Behind({ model = f.model })
+		assert(held > alone * 1.5, "a holder's weight isn't behind a held body")
+		local dmg = HitMath.Damage(held, 23)
+		print(`  a body run into the glass: {string.format("%.1f", HitMath.Damage(alone, 23))} damage alone, {string.format("%.1f", dmg)} held (pane {Config.WindowHealth})`)
+		assert(dmg >= Config.WindowHealth, "running someone into the glass doesn't smash it")
+		-- a hit's knockback on a body standing against the glass smashes it before it moves
+		stand(g, row[5], 1.6)
+		CS.Fling(g, into * 45)
+		assert(not WS.Is(row[5]), "a body knocked into the glass didn't smash it")
+	end)
+	for _, d in { f, g } do
+		still(d)
+		d.holds.Right = nil
+		d.lastHit = -math.huge
+		d.model:PivotTo(saved[d].pivot)
+		for p, was in saved[d].anchored do
+			p.Anchored = was
+		end
+	end
+	M.MapBuilder.ResetProps("Office")
+	assert(ok, err)
+	for _, p in row do
+		assert(WS.Is(p), "the reset didn't mend the north wall")
+	end
+end)
 print(if failures == 0 then "SMOKE OK" else `SMOKE FAILED: {failures}`)
 return failures

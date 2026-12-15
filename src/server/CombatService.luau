@@ -596,7 +596,21 @@ end
 -- players whose body the server holds). The whole body is shoved (it has to step or brake, or
 -- it falls over), the struck part snaps away from the hit and the muscles pull it back; a
 -- knockdown flings the whole limp body.
+local knockbackCallbacks: { (Fighter, Vector3) -> () } = {}
+
+-- Runs fn(fighter, velocity) whenever a body is about to be knocked back or flung (before it
+-- moves: SlamService smashes a pane of glass it will go through).
+function CombatService.OnKnockback(fn: (Fighter, Vector3) -> ())
+	table.insert(knockbackCallbacks, fn)
+end
+
 local function knockback(f: Fighter, velocity: Vector3, loosen: number, partName: string?)
+	for _, fn in knockbackCallbacks do
+		local ok, err = pcall(fn :: any, f, velocity)
+		if not ok then
+			warn("knockback callback failed: " .. tostring(err))
+		end
+	end
 	-- the speed check waits until the body could have slid to a stop (big hits throw you far)
 	f.allowFastUntil = math.max(f.allowFastUntil, now() + 1 + velocity.Magnitude / 80)
 	local owner = simOwner(f)
